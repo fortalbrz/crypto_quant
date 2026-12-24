@@ -1579,6 +1579,11 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | Cross margin | checked once per instant, after all marks of that instant (8.3) |
 | Recording of option trades | every 12 hours (7.3) |
 | Additions from the plans of M0 | table `coverage`, column `valid_from_basis`, key `[recorder] option_assets` |
+| Heartbeat, stop distance | Healthchecks.io; 10 % |
+| Numbers of the personal file (16.2, row 10) | given by the author and kept in that file, not here |
+| First venue in demo | Binance spot, then OKX |
+| Wallet for KyberSwap | a new one, apart from other funds, in its own browser profile |
+| CME history at Databento | not bought: in the author's edition the CME part of notebook 07 has no real rows |
 
 ### 16.2 Open, with the default used until the author says otherwise
 
@@ -1593,7 +1598,7 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | 7 | Paid connectors in v1 | Databento and Tardis, labelled `experimental` |
 | 8 | Limits: 100 USD gross and 10 USD daily loss are read as **totals** over all venues and the wallet | totals; a breach halts every run |
 | 9 | A coin bought through KyberSwap has no stop, and while halted `wallet swap` does not sell it either; after a daily loss breach that lasts at least until 00:00 UTC | accepted: a warning before each buy states both, size bounded by `max_position_notional`; the user can still sell outside the package |
-| 10 | Numbers that the author has not given: `max_drawdown` (total loss, so that small daily losses cannot add up without end), `max_position_notional`, `max_open_orders`, `max_orders_per_minute`, `max_daily_cost`, `max_live_vs_sim` (a breach halts every run) and `capital` per run | the keys exist; demo and live refuse to start until the author types them, and the run of M4 needs the limits |
+| 10 | Numbers that only the user can give (the author gave theirs on 2026-12-24): `max_drawdown` (total loss, so that small daily losses cannot add up without end), `max_position_notional`, `max_open_orders`, `max_orders_per_minute`, `max_daily_cost`, `max_live_vs_sim` (a breach halts every run) and `capital` per run | the keys exist; demo and live refuse to start until the author types them, and the run of M4 needs the limits |
 | 11 | HALTED, and the venue refuses the missing stop | nothing is sold; repeated alert; the operator closes that run with `trade halt --flatten --run <name>` (without `--run` it closes the positions of **every** run) |
 | 12 | May a run enter again after its stop fired? | only after the target was 0 or changed sign, or the operator clears it |
 | 13 | Width of the price collar and age of its reference | 1 % and 10 s |
