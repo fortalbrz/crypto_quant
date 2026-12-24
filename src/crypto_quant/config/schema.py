@@ -165,7 +165,9 @@ def _version_issue(version: int, wanted: int) -> Issue:
     else:
         advice = "Update the package: this release cannot read a newer file."
         code = "new_version"
-    message = f"config_version is {version} and this release reads {wanted}. {advice}"
+    # A huge number is not quoted: it says nothing, and Python refuses to print one of more than 4300 digits.
+    shown = version if abs(version) < 1000 else "a very large number"
+    message = f"config_version is {shown} and this release reads {wanted}. {advice}"
     return Issue(code, "config_version", None, message)
 
 
@@ -377,15 +379,19 @@ def _line_finder(text: str) -> Callable[[str], int | None]:
 def _parse(text: str) -> dict[str, Any] | None:
     try:
         return tomllib.loads(text)
-    except tomllib.TOMLDecodeError:
+    except (ValueError, RecursionError):  # bad TOML, a number of too many digits, or names nested too deep
         return None
 
 
-def _walk(table: Mapping[str, Any], parts: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], Any]]:
-    for name, value in table.items():
-        yield (*parts, name), value
-        if isinstance(value, dict):
-            yield from _walk(value, (*parts, name))
+def _walk(data: Mapping[str, Any]) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """Name every path of the data with its value, without recursion: tomllib accepts 1000 nested tables."""
+    pending: list[tuple[tuple[str, ...], Mapping[str, Any]]] = [((), data)]
+    while pending:
+        parts, table = pending.pop()
+        for name, value in table.items():
+            yield (*parts, name), value
+            if isinstance(value, dict):
+                pending.append(((*parts, name), value))
 
 
 def _chain(data: object) -> tuple[str, ...]:
