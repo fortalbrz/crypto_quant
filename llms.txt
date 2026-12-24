@@ -21,6 +21,9 @@ The research notes are of 2026-12-24; where the body of a note and its own Verif
 - [Full machine-oriented reference](llms-full.txt): interfaces, configuration keys, commands, formulas, safety rules and data traps in one file, each block marked implemented or planned
 - [Rules for agents and contributors](AGENTS.md): what may be done now, hard rules, workflow, quality gates
 - [README](README.md): short introduction for people, with the install from the source checkout
+- [Quickstart](docs/quickstart.md): installation, first configuration, basic commands; accounts at the providers and next milestones, marked planned
+- [Python SDK guide](docs/sdk.md): every public module with examples that a test runs; the planned services apart, by milestone
+- [Command line guide](docs/cli.md): every command with options, output, exit codes and problems; the planned commands apart, by milestone
 - [Architecture](docs/architecture.md): layers, packages, how a value flows, what exists today
 - [Roadmap](docs/roadmap.md): the milestones, what is done and what is next
 - [Configuration reference](docs/configuration.md): every key of the TOML file that exists today, with its default (generated)

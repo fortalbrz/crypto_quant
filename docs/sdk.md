@@ -1,0 +1,1729 @@
+# Python SDK guide
+
+Every service of the Python package `crypto_quant`: those that exist, each with an example, and those that are planned. The guide has
+two parts:
+
+- [Works today](#works-today): what you can import and run now. Every example of this part was run, and the output is real.
+- [Planned](#planned): what later milestones will add. Nothing of that part can be run or imported yet.
+
+Other guides: [the quickstart](quickstart.md), with the installation, the first configuration and the accounts;
+[every command](cli.md); [every configuration key](configuration.md).
+
+**How to read the examples**
+
+- A `python` block runs today, unless its first line starts with `# planned:`. An `assert` line holds what is true; a comment after
+  a `print` holds the output.
+- A `text` block that starts with `planned:` cannot be run yet.
+
+## Start
+
+The package runs from a source checkout: see [Install](quickstart.md#install).
+
+Save this as `first.py` in the checkout:
+
+```python
+from crypto_quant.config.loader import parse_text, profile_text
+
+shipped = parse_text(profile_text())  # the profile that ships with the package
+print(shipped["mode"])  # paper
+```
+
+Run it with the Python of the checkout:
+
+```bash
+uv run python first.py
+```
+
+To run a script from another folder, [name the checkout](cli.md#from-another-folder): `uv run --project <checkout> python first.py`.
+
+### The import
+
+`import crypto_quant` gives the function `load_settings`, the class `Settings` and the error classes. Import everything else from
+its own module, as the examples do. The import reads no configuration, no environment variable and no network, and it does not
+load the GPU library. A name that is not in the `__all__` of its module is private and can change without notice.
+
+### Results
+
+- A result is a new value. A function never changes the table or the text that you pass to it.
+- The dataclasses are frozen: assigning to a field is an error. Use `dataclasses.replace` to get a changed copy.
+- A table is a pandas `DataFrame`. Money and sizes in a specification are `Decimal`, never `float`.
+- Every stamp has a time zone and is held in UTC. A stamp without a zone is an error, not a guess.
+- A function that needs the time takes it as an argument, so that you can test it with a fixed time.
+- Warnings go to the standard `logging` module, under names that start with `crypto_quant`.
+
+### Errors
+
+Every error that the package raises on purpose derives from `CryptoQuantError`. Catch that class to catch them all, or one of
+its [subclasses](#crypto_quanterrors). Python errors such as `TypeError` mean that a call was wrong.
+
+```python
+from crypto_quant import BackendError, CryptoQuantError
+from crypto_quant.backend import array_module
+
+try:
+    array_module("tpu")
+except CryptoQuantError as error:
+    caught = error
+
+assert isinstance(caught, BackendError)
+assert str(caught) == "unknown device 'tpu'; expected one of cpu, cuda"
+```
+
+Missing market data will not be an error. A provider will return the rows that it has, and a list of [gaps](#crypto_quantmodels).
+
+## Contents
+
+| Service | Module | State |
+|---|---|---|
+| [Package](#crypto_quant): load the settings, catch errors | `crypto_quant` | works today |
+| [Errors](#crypto_quanterrors) | `errors` | works today |
+| [Settings](#crypto_quantconfigloader): find, read and check the TOML file | `config.loader` | works today |
+| [Secrets](#crypto_quantconfigsecrets): `.env` and the environment | `config.secrets` | works today |
+| [Schema](#crypto_quantconfigschema): what the file may hold | `config.schema` | works today |
+| [Comparison](#crypto_quantconfigreference): your file and the profile | `config.reference` | works today |
+| [First file](#crypto_quantconfigwizard): build a configuration from answers | `config.wizard` | works today |
+| [Doctor](#crypto_quantconfigdoctor): repair the file, check the machine | `config.doctor` | works today |
+| [Compute](#crypto_quantbackend): NumPy or an NVIDIA GPU | `backend` | works today |
+| [Normal distribution](#crypto_quantspecial) | `special` | works today |
+| [Time and tables](#crypto_quantmodels) | `models` | works today |
+| [Instruments](#crypto_quantinstruments): dated specifications, assets, fees | `instruments` | works today |
+| [Profiles](#crypto_quantprofiles) | `profiles` | works today |
+| [Licences](#licences) | `licence` | planned, M0b |
+| [Store and coverage](#store-and-coverage) | `storage`, `coverage` | planned, M0b |
+| [Providers](#providers): protocols, registry, synthetic market | `providers` | planned, M0b |
+| [Tests for a data provider](#tests-for-a-data-provider) | `testing` | planned, M0b |
+| [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
+| [Recorder](#recorder) | `recorder` | planned, M0c |
+| [Charts](#charts) | `charts` | planned, M0c |
+| [Free data](#free-data) | `providers` | planned, M1 |
+| [Point-in-time reads](#point-in-time-reads) | `asof` | planned, M1 |
+| [Data quality](#data-quality) | `quality` | planned, M1 |
+| [Calendars and universe](#calendars-and-universe) | `calendars`, `universe` | planned, M1 |
+| [Ledger](#ledger) | `ledger` | planned, M2 |
+| [Funding](#funding) | `funding` | planned, M2 |
+| [Margin and liquidation](#margin-and-liquidation) | `margin` | planned, M2 |
+| [Strategy](#strategy) | `strategy` | planned, M2 |
+| [Planner and orders](#planner-and-orders) | `planner`, `brokers` | planned, M2 |
+| [Runner](#runner) | `runner` | planned, M2 |
+| [Backtest](#backtest) | `panel`, `backtest`, `sweep`, `performance` | planned, M2 |
+| [Simulate](#simulate) | `engine_nt` | planned, M2 |
+| [Validation](#validation) | `validation` | planned, M2 |
+| [Study protocol](#study-protocol) | `study` | planned, M2 |
+| [Trend](#trend) | `signals` | planned, M3a |
+| [Carry](#carry) | `carry` | planned, M3a |
+| [Volatility](#volatility) | `vol_forecast`, `realized`, `overlay` | planned, M3a |
+| [Tail risk](#tail-risk) | not named yet | planned, M3a |
+| [Pipelines](#pipelines) | `pipeline` | planned, M3a |
+| [Paper trading](#paper-trading) | `engine_nt`, `brokers` | planned, M4 |
+| [Trade](#trade) | `brokers`, `monitor` | planned, M4 |
+| [Alerts and records](#alerts-and-records) | `ops` | planned, M4 |
+| [Index](#index) | `index` | planned, M3b |
+| [Factors](#factors) | `characteristics`, `sorts`, `influence` | planned, M3b |
+| [Portfolio](#portfolio) | `portfolio` | planned, M3b |
+| [Dated futures and paid data](#dated-futures-and-paid-data) | `rolls`, `providers` | planned, M3b |
+| [HTTP API](#http-api) | `api` | planned, M3b |
+| [Exchanges in demo](#exchanges-in-demo) | `engine_nt`, `brokers` | planned, M5a |
+| [Wallet](#wallet) | `brokers` | planned, M5b |
+
+## Works today
+
+Run the examples in this order, in one Python process and in a new, empty folder: later examples use names and files of earlier
+ones. They need no network. `AAA` and `BBB` are invented coins, and every number is invented too.
+
+This first block writes the configuration file that the others read. It is the shipped profile, unchanged. For real use, let
+`crypto-quant init` write your file.
+
+```python
+from pathlib import Path
+
+from crypto_quant.config.doctor import create_file
+from crypto_quant.config.loader import profile_text
+
+create_file(Path("config.toml"), profile_text().encode())
+```
+
+### crypto_quant
+
+The package itself holds the names that most scripts need. Both `load_settings` and `Settings` are described under
+[crypto_quant.config.loader](#crypto_quantconfigloader), and the errors under [crypto_quant.errors](#crypto_quanterrors):
+`AmbiguousSpecError`, `BackendError`, `ConfigError`, `ConfigExistsError`, `ConfigMissingError`, `CryptoQuantError`,
+`DataNotFoundError`, `DependencyError`, `SchemaError`, `StorageError`. `__version__` is the version as a text.
+
+```python
+import crypto_quant
+from crypto_quant import Settings, load_settings
+
+settings = load_settings("config.toml")
+
+assert isinstance(settings, Settings)
+assert settings.table("compute")["device"] == "cpu"
+print(crypto_quant.__version__)  # 0.1.0.dev0
+```
+
+### crypto_quant.errors
+
+The error classes. They take a message, like every Python exception.
+
+| Class | Derives from | Meaning |
+|---|---|---|
+| `CryptoQuantError` | `Exception` | the base of all the others |
+| `BackendError` | `CryptoQuantError` | an unknown compute device, or a GPU that cannot be used |
+| `ConfigError` | `CryptoQuantError` | the configuration cannot be read or is wrong |
+| `ConfigMissingError` | `ConfigError` | there is no configuration file |
+| `ConfigExistsError` | `ConfigError` | something is already where a new file would go; it is never overwritten |
+| `DependencyError` | `CryptoQuantError`, `ImportError` | an optional library is not installed; the message has the command that adds it |
+| `DataNotFoundError` | `CryptoQuantError` | the data that you named does not exist |
+| `SchemaError` | `CryptoQuantError` | a row, an id or a stamp has the wrong form |
+| `StorageError` | `CryptoQuantError` | a write to the store failed; nothing raises it before M0b |
+| `AmbiguousSpecError` | `CryptoQuantError` | an instrument has several specifications and you gave no date |
+
+One more class lives beside the loader: [`ConfigInvalidError`](#crypto_quantconfigloader), a `ConfigError` with the list of what is wrong.
+
+```python
+from crypto_quant.errors import (
+    AmbiguousSpecError,
+    ConfigError,
+    ConfigExistsError,
+    ConfigMissingError,
+    CryptoQuantError,
+    DataNotFoundError,
+    DependencyError,
+    SchemaError,
+    StorageError,
+)
+
+try:
+    load_settings("missing.toml")
+except ConfigMissingError as error:
+    message = str(error)
+
+assert "Run `crypto-quant init` to write one." in message
+assert issubclass(ConfigMissingError, ConfigError) and issubclass(ConfigExistsError, ConfigError)
+assert issubclass(DependencyError, ImportError)
+assert all(issubclass(kind, CryptoQuantError) for kind in (AmbiguousSpecError, DataNotFoundError, SchemaError, StorageError))
+```
+
+### crypto_quant.config
+
+The package of the configuration modules. It exports nothing itself: its `__all__` is empty. Import from the six modules below.
+The [configuration reference](configuration.md) explains each key of the file.
+
+```python
+import crypto_quant.config
+
+assert crypto_quant.config.__all__ == []
+```
+
+### crypto_quant.config.loader
+
+Finds the TOML file, reads it, checks it and freezes its values.
+
+**`load_settings(path: str | Path | None = None, *, schema: Schema = SCHEMA) -> Settings`**
+
+Loads the file and the `.env` file beside it. Without a `path` it takes the file that the variable `CRYPTO_QUANT_CONFIG` names,
+else `config.toml` in the current folder. A wrong name never falls back to another file. Raises `ConfigMissingError` when there
+is no file, `ConfigInvalidError` when it is not valid, and `ConfigError` when it cannot be read.
+
+**`Settings(source: Path, values: Mapping[str, Any], env: Env, digest: str)`**
+
+The checked configuration. You get it from `load_settings` and do not build it yourself.
+
+- `source` is the path of the file. `values` holds the tables, read-only, with lists as tuples.
+- `env` is an [`Env`](#crypto_quantconfigsecrets). `digest` is the SHA-256 of the values. A comment does not change it.
+- `.table(name: str) -> Mapping[str, Any]` returns one table. A table that is absent is a `ConfigError`.
+- `.path(name: str) -> Path` returns a path of the file as an absolute path. A relative path starts at the folder of the TOML file,
+  not at the working folder. An absent key, or a value that is not a text, is a `ConfigError`.
+
+```python
+compute = settings.table("compute")
+assert (compute["device"], compute["n_jobs"]) == ("cpu", 1)
+
+store = settings.path("paths.store")  # "data/store" in the file
+assert store.is_absolute() and store.parts[-2:] == ("data", "store")
+assert settings.values["paths"]["extra_stores"] == ()  # a list of the file is a tuple here
+assert len(settings.digest) == 64
+
+try:
+    settings.table("providers.aaa")
+except ConfigError as error:
+    message = str(error)
+assert "has no table [providers.aaa]" in message
+
+try:
+    compute["n_jobs"] = 8
+except TypeError as error:  # nothing in the settings can be changed
+    message = str(error)
+assert "does not support item assignment" in message
+```
+
+**`ConfigInvalidError(source: Path, issues: tuple[Issue, ...])`**
+
+Raised for a file that was read and is wrong. It is a `ConfigError`. `issues` holds every [`Issue`](#crypto_quantconfigschema) at once,
+and the text of the error lists each one with its line. No message quotes a value of the file.
+
+```python
+from crypto_quant.config.loader import ConfigInvalidError
+
+wrong = profile_text().replace("n_jobs = 1", "n_jobs = 0").replace("seed =", "sede =")
+create_file(Path("wrong.toml"), wrong.encode())
+
+try:
+    load_settings("wrong.toml")
+except ConfigInvalidError as error:
+    invalid = error
+
+assert invalid.source.name == "wrong.toml"
+assert [(issue.code, issue.path) for issue in invalid.issues] == [
+    ("bad_value", "compute.n_jobs"),
+    ("missing_key", "compute.seed"),
+    ("unknown_key", "compute.sede"),
+]
+assert invalid.issues[2].suggestion == "seed"
+```
+
+**`target(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Path`**
+
+Names the file that is meant, whether it exists or not: the argument, else `CRYPTO_QUANT_CONFIG` of `environ`, else `config.toml` in
+`cwd`. A `~` is replaced by the home folder. When no home folder is known, it raises `ConfigError`.
+
+**`locate(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Path`**
+
+The same choice, for a file that must exist. Raises `ConfigMissingError` when it does not, and `ConfigError` when the system
+refuses to look.
+
+```python
+from crypto_quant.config.loader import locate, target
+
+here = Path.cwd()
+assert target(None, {}, here) == here / "config.toml"
+assert target(None, {"CRYPTO_QUANT_CONFIG": "other.toml"}, here) == here / "other.toml"
+assert target("mine.toml", {"CRYPTO_QUANT_CONFIG": "other.toml"}, here) == here / "mine.toml"
+assert locate(None, {}, here) == here / "config.toml"
+
+try:
+    locate(None, {"CRYPTO_QUANT_CONFIG": "other.toml"}, here)
+except ConfigMissingError as error:
+    message = str(error)
+assert message.startswith("CRYPTO_QUANT_CONFIG names ")
+```
+
+**`read_document(source: Path) -> tuple[str, dict[str, Any]]`**
+
+Returns the text of a TOML file and its data, without a check against the schema. Raises `ConfigMissingError`, `ConfigError` when the
+file cannot be read, and `ConfigInvalidError` when it is not a UTF-8 TOML text.
+
+**`parse_text(text: str) -> dict[str, Any] | Issue`**
+
+The same for a text. It does not raise: a syntax error comes back as one `Issue` with the code `syntax`.
+
+**`profile_text(name: str = "paper-free") -> str`**
+
+Returns the text of a shipped profile. Another name is a `ConfigError`, which lists the profiles that exist.
+
+```python
+from crypto_quant.config.loader import parse_text, read_document
+
+text, data = read_document(Path("config.toml"))
+assert text == profile_text()
+assert data["mode"] == "paper"
+assert parse_text("depth = 5") == {"depth": 5}
+
+broken = parse_text("depth = ")
+assert (broken.code, broken.line) == ("syntax", 1)
+
+try:
+    profile_text("aaa")
+except ConfigError as error:
+    message = str(error)
+assert message == "there is no profile 'aaa'; the package ships: paper-free."
+```
+
+### crypto_quant.config.secrets
+
+Hands out the variables of the environment and of the `.env` file without showing a value by accident. Where a secret belongs:
+[Environment variables and .env](cli.md#environment-variables-and-env).
+
+**`read_env(folder: Path, environ: Mapping[str, str]) -> Env`**
+
+Reads `.env` in that folder, if there is one, beside `environ`. It searches no other folder and does not change `os.environ`. It does
+not expand `$`. Raises `ConfigError` when the file cannot be read or is not UTF-8. `load_settings` calls it for you: use
+`settings.env`.
+
+**`Env(environ: Mapping[str, str], file: Mapping[str, str])`**
+
+The variables of both places. The real environment wins. An empty variable counts as not set.
+
+- `.get(name: str) -> Secret | None` returns the value, wrapped.
+- `.origin(name: str)` returns `"environment"`, `"file"` or `None`.
+- `.names() -> tuple[str, ...]` returns the names in the file, never a value.
+
+**`Secret(value: str)`**
+
+One value. Its text form is `Secret(***)`, also in an f-string. `.reveal() -> str` returns the value: call it only where the value is
+used, and do not print it.
+
+```python
+from crypto_quant.config.secrets import Env, Secret, read_env
+
+folder = Path("env-demo")
+folder.mkdir()
+create_file(folder / ".env", b"AAA_API_KEY=invented-value\nBBB_API_KEY=\n")
+
+env = read_env(folder, {"CCC_API_KEY": "also-invented"})
+key = env.get("AAA_API_KEY")
+
+assert isinstance(env, Env) and isinstance(key, Secret)
+assert f"{key}" == "Secret(***)"
+assert key.reveal() == "invented-value"
+assert env.get("BBB_API_KEY") is None  # empty: not set
+assert (env.origin("AAA_API_KEY"), env.origin("CCC_API_KEY")) == ("file", "environment")
+assert env.names() == ("AAA_API_KEY", "BBB_API_KEY")
+```
+
+### crypto_quant.config.schema
+
+What a configuration file may contain, as data, and the check of a file against it. You need this module to check a file without loading
+it, or to use the loader for a file of your own.
+
+**`Key(kind, doc, choices=(), minimum=None, maximum=None, unset="never", protected=False)`**
+
+What one key may hold. `kind` is `"str"`, `"int"`, `"float"`, `"bool"`, `"date"` or `"list[str]"`. `doc` is one line of help. With
+`unset="paper"` the text `"unset"` is allowed while the mode is paper. The repair never changes a `protected` key.
+
+**`Schema(version, root, tables, named, rules=())`**
+
+The keys at the top (`root`), the tables that must be there (`tables`), and the tables that may be there (`named`: group, then name,
+then keys; the name `"*"` allows any). `rules` are checks across tables. `SCHEMA` is the schema of this release.
+
+**`Issue(code, path, line, message, suggestion=None)`**
+
+One thing that is wrong. `path` is such as `paths.store`, `line` counts from 1 or is `None`, and `suggestion` is a known name that looks
+alike. The codes are `syntax`, `missing_key`, `missing_table`, `unknown_key`, `unknown_table`, `wrong_type`, `bad_value`, `unset`,
+`old_version` and `new_version`.
+
+**`validate(data: Mapping[str, Any], text: str, schema: Schema = SCHEMA, *, today: date | None = None) -> tuple[Issue, ...]`**
+
+Checks parsed data and returns every issue at once, or an empty tuple. It raises nothing for a wrong file. `text` is the file itself and
+serves only to find the lines. `today` is the latest date that a key of the kind `date` accepts.
+
+```python
+from crypto_quant.config.schema import SCHEMA, Issue, Key, Schema, validate
+
+assert validate(data, text) == ()
+assert SCHEMA.version == 1
+
+own = Schema(
+    version=1,
+    root={"config_version": Key("int", "Version of this file")},
+    tables={
+        "study": {
+            "coin": Key("str", "Coin of the study", choices=("AAA", "BBB")),
+            "days": Key("int", "Length of the study", minimum=1),
+        }
+    },
+    named={},
+)
+study = 'config_version = 1\n\n[study]\ncoin = "AAA"\ndays = 0\n'
+issues = validate(parse_text(study), study, own)
+
+assert isinstance(issues[0], Issue)
+assert [(issue.code, issue.path, issue.line) for issue in issues] == [("bad_value", "study.days", 5)]
+assert issues[0].message == "study.days must be a whole number of at least 1."
+
+create_file(Path("study.toml"), study.replace("days = 0", "days = 30").encode())
+assert load_settings("study.toml", schema=own).table("study")["days"] == 30
+```
+
+**`join_path(parts: tuple[str, ...]) -> str`**
+
+Joins names with dots and quotes those that TOML wants in quotes.
+
+**`split_path(path: str) -> tuple[str, ...]`**
+
+The way back. A text that is not a path gives an empty tuple.
+
+**`statements(lines: Sequence[str]) -> Iterator[tuple[int, int, dict[str, Any]]]`**
+
+Cuts the lines of a valid TOML text into statements. Each item has the first line, the line after the last (both from 0), and the
+data of the text up to there. A blank line or a comment is a statement of its own.
+
+`CLOSE_MATCH` is the likeness, from 0 to 1, from which one name is suggested for another. None of these raises for a wrong text.
+
+```python
+from difflib import get_close_matches
+
+from crypto_quant.config.schema import CLOSE_MATCH, join_path, split_path, statements
+
+assert join_path(("runs", "my run", "venue")) == 'runs."my run".venue'
+assert split_path('runs."my run".venue') == ("runs", "my run", "venue")
+assert split_path("not a path") == ()
+
+cut = [(start, end) for start, end, _ in statements(["# coins", "coins = [", '  "AAA",', "]"])]
+assert cut == [(0, 1), (1, 4)]
+
+assert get_close_matches("sede", ["device", "seed"], cutoff=CLOSE_MATCH) == ["seed"]
+```
+
+### crypto_quant.config.reference
+
+Compares a configuration with a profile. The command `config diff` shows the same result.
+
+**`differences(settings_values: Mapping[str, Any], profile_values: Mapping[str, Any]) -> tuple[tuple[str, Any, Any], ...]`**
+
+Returns `(path, yours, shipped)` for each key whose value differs. A side that does not have the key is `None`. `10` and `10.0` are the
+same; `true` and `1` are not.
+
+**`plain(value: Any) -> Any`**
+
+Turns read-only tables and tuples into dicts and lists, so that `json` can write them. Neither function raises an error of the package.
+
+```python
+import json
+
+from crypto_quant.config.reference import differences, plain
+
+yours = {"compute": {"n_jobs": 4, "seed": 7}}
+shipped = {"compute": {"n_jobs": 1, "seed": 7}, "paths": {"store": "data/store"}}
+assert differences(yours, shipped) == (("compute.n_jobs", 4, 1), ("paths.store", None, "data/store"))
+assert differences(settings.values, data) == ()
+
+assert plain(settings.values)["paths"] == {"store": "data/store", "extra_stores": []}
+assert json.loads(json.dumps(plain(settings.values))) == data
+```
+
+### crypto_quant.config.wizard
+
+What `crypto-quant init` writes, from the answers to its questions. The functions ask nothing, print nothing and write no file.
+None raises an error of the package for a valid configuration text; pass them only such a text.
+
+**`Answers(goal: Literal["study", "paper"], store: str, device: Literal["cpu", "cuda"], n_jobs: int)`**
+
+The choices of the user. Both goals give the same file in this version.
+
+**`default_answers() -> Answers`**
+
+The values of the shipped profile.
+
+**`build_config(answers: Answers) -> str`**
+
+The shipped profile with the answers in it. Comments and order stay, and the mode stays `paper`.
+
+**`problem_with(answers: Answers, path: str) -> str | None`**
+
+Says in one line what is wrong with the answer for one key. `None` means that it is fine. It knows only the keys that `init` asks for:
+`paths.store`, `compute.device` and `compute.n_jobs`. Another key is a wrong call and ends in an `AttributeError`.
+
+**`extras_for(answers: Answers) -> tuple[str, ...]`**
+
+The optional extras that the choices need: `("gpu",)` for the device `cuda`, else empty.
+
+```python
+from dataclasses import replace
+
+from crypto_quant.config.wizard import Answers, build_config, default_answers, extras_for, problem_with
+
+answers = Answers(goal="study", store="data/aaa", device="cpu", n_jobs=2)
+built = parse_text(build_config(answers))
+
+assert built["paths"]["store"] == "data/aaa"
+assert (built["mode"], built["compute"]["n_jobs"]) == ("paper", 2)
+assert default_answers() == Answers(goal="paper", store="data/store", device="cpu", n_jobs=1)
+
+assert problem_with(answers, "compute.n_jobs") is None
+assert problem_with(replace(answers, n_jobs=0), "compute.n_jobs") == "compute.n_jobs must be a whole number of at least 1."
+
+assert extras_for(answers) == ()
+assert extras_for(replace(answers, device="cuda")) == ("gpu",)
+```
+
+**`env_template(text: str) -> str`**
+
+Writes a `.env` file with an empty line for each variable that the configuration names. It takes the keys that end in `_env`, but none
+of a table with `enabled = false`. No key of this release ends in `_env`; the first ones come with M0c.
+
+**`unusable_names(text: str) -> tuple[str, ...]`**
+
+Finds the `_env` keys whose value cannot be the name of a variable. That often means that somebody pasted the secret itself. It returns
+the paths of the keys, never the values.
+
+```python
+from crypto_quant.config.wizard import env_template, unusable_names
+
+named = '[providers.aaa]\nenabled = true\napi_key_env = "AAA_API_KEY"\n'
+assert env_template(named) == "# providers.aaa.api_key_env\nAAA_API_KEY=\n"
+assert unusable_names(named) == ()
+
+pasted = named.replace("AAA_API_KEY", "x1-invented-secret")
+assert env_template(pasted) == ""
+assert unusable_names(pasted) == ("providers.aaa.api_key_env",)
+```
+
+### crypto_quant.config.doctor
+
+What `crypto-quant doctor` does: repair a file, write a file safely, and check the machine.
+
+**`repair(text: str, schema: Schema, profile: str) -> Repair`**
+
+Proposes a repaired text and writes nothing. It renames a misspelled key, takes the quotes from a number, and adds what is
+missing from the profile. It never renames or converts a protected key, such as `mode`. It does not raise for a bad file.
+
+**`Repair(text: str, changes: tuple[Change, ...], left: tuple[Issue, ...])`**
+
+The result: the new text, what was changed, and what you have to decide.
+
+**`Change(path: str, line: int | None, what: str)`**
+
+One edit, such as `renamed sede to seed`. It names keys, never values. `line` is `None` for something that was added.
+
+`MIGRATIONS` maps a version of the file to the step that brings it to the next one. It is empty, because there is only one version.
+
+```python
+from crypto_quant.config.doctor import MIGRATIONS, Change, Repair, repair
+
+faulty = profile_text().replace("seed =", "sede =").replace("n_jobs = 1", 'n_jobs = "1"')
+repaired = repair(faulty, SCHEMA, profile_text())
+
+assert isinstance(repaired, Repair) and isinstance(repaired.changes[0], Change)
+assert [change.what for change in repaired.changes] == ["renamed sede to seed", "wrote compute.n_jobs without quotes"]
+assert repaired.left == ()
+assert repaired.text == profile_text()
+assert dict(MIGRATIONS) == {}
+
+live = repair(profile_text().replace('mode = "paper"', 'mode = "live"'), SCHEMA, profile_text())
+assert live.changes == ()  # the mode is yours to decide
+assert [issue.path for issue in live.left] == ["mode"]
+```
+
+**`check_free(path: Path) -> None`**
+
+Makes sure that a new file can be written. Raises `ConfigExistsError` when anything is there, and `ConfigError` when the folder does not
+exist.
+
+**`create_file(path: Path, data: bytes, mode: int = 0o666) -> None`**
+
+Writes a new file. Raises `ConfigExistsError` when something is there, and `ConfigError` when the system refuses. `mode` is the
+rights of the file on Linux.
+
+**`read_bytes(source: Path) -> bytes`**
+
+Reads a file as it is. Raises `ConfigMissingError` or `ConfigError`.
+
+**`write_atomic(path: Path, data: bytes) -> None`**
+
+Replaces the content of a file. The file holds the old content or the new one, never a part. Raises `ConfigError`, and then the old
+file stays.
+
+**`write_with_backup(source: Path, text: str, now: datetime) -> Path`**
+
+Copies the file beside itself, writes the new text and returns the path of the copy. Raises `ConfigMissingError` or `ConfigError`.
+
+```python
+from datetime import UTC, datetime
+
+from crypto_quant.config.doctor import check_free, read_bytes, write_atomic, write_with_backup
+
+note = Path("note.toml")
+check_free(note)  # returns nothing: the place is free
+create_file(note, b"depth = 5\n")
+write_atomic(note, b"depth = 6\n")
+
+backup = write_with_backup(note, "depth = 7\n", datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC))
+assert backup.name == "note.toml.bak-20260102-030405"
+assert (read_bytes(backup), read_bytes(note)) == (b"depth = 6\n", b"depth = 7\n")
+
+try:
+    create_file(note, b"depth = 8\n")
+except ConfigExistsError as error:
+    message = str(error)
+assert "init never overwrites" in message
+```
+
+**`check_machine(settings: Settings, checks: Iterable[Check] = CHECKS) -> tuple[Finding, ...]`**
+
+Runs the checks and returns what they found. It does not raise for a check that fails: that gives a finding with the status
+`problem`, and the others still run.
+
+**`Finding(name: str, status: Literal["ok", "warn", "problem"], detail: str)`**
+
+What a check found. It never holds the value of a variable.
+
+**`check_compute(settings: Settings) -> Iterator[Finding]`**
+
+Tries the device of `[compute]`.
+
+`Check` is the type of a check: a function that takes `Settings` and gives findings. `CHECKS` holds the checks that `doctor` runs:
+variables, compute device, store and free disk space, git, and on Linux the rights of `.env`. You can pass checks of your own.
+
+```python
+from crypto_quant.config.doctor import CHECKS, Check, Finding, check_compute, check_machine
+
+
+def check_jobs(settings):
+    jobs = settings.table("compute")["n_jobs"]
+    yield Finding("jobs", "ok" if jobs <= 4 else "warn", f"{jobs} parallel workers")
+
+
+mine: tuple[Check, ...] = (check_compute, check_jobs)
+assert check_machine(settings, mine) == (
+    Finding("compute", "ok", "device cpu works"),
+    Finding("jobs", "ok", "1 parallel workers"),
+)
+assert check_compute in CHECKS
+```
+
+### crypto_quant.backend
+
+Chooses where arrays are computed: with NumPy on the processor, or with CuPy on an NVIDIA GPU. NumPy is the reference. Code that takes
+the module as an argument runs on both. `DEVICES` holds the two names, `("cpu", "cuda")`.
+
+**`array_module(device: str) -> ModuleType`**
+
+Returns the module `numpy` or `cupy`. Raises `BackendError` for another name, or when the card or the driver cannot be used. Raises
+`DependencyError` when CuPy is not installed; its message has the command that adds it.
+
+**`gpu_available() -> bool`**
+
+Says whether `"cuda"` would work. It never raises.
+
+**`to_numpy(array: Any) -> np.ndarray`**
+
+Returns a NumPy array, copied from the card if needed. It also takes a list.
+
+```python
+from crypto_quant.backend import DEVICES, array_module, gpu_available, to_numpy
+
+assert DEVICES == ("cpu", "cuda")
+usable = gpu_available()  # True when "cuda" works on this machine
+assert isinstance(usable, bool)
+xp = array_module("cpu")  # with "cuda", the lines below run on the GPU
+
+prices = xp.asarray([100.0, 102.0, 101.0])
+steps = to_numpy(xp.diff(xp.log(prices)))
+assert steps.shape == (2,)
+print(steps.round(4))  # [ 0.0198 -0.0099]
+```
+
+### crypto_quant.special
+
+The normal distribution, without SciPy. Each function takes an array and the array module, and returns `float64` values of the same
+shape. A missing input gives a missing output. The functions raise no error of the package.
+
+**`norm_cdf(x: Any, xp: ModuleType) -> Any`**
+
+The probability of a value below `x`.
+
+**`norm_pdf(x: Any, xp: ModuleType) -> Any`**
+
+The density at `x`.
+
+**`norm_ppf(p: Any, xp: ModuleType) -> Any`**
+
+The value that has the probability `p` below it. NaN when `p` is not between 0 and 1, or is 0 or 1.
+
+**`erfc(x: Any, xp: ModuleType) -> Any`**
+
+The complementary error function.
+
+```python
+import numpy as np
+
+from crypto_quant.special import erfc, norm_cdf, norm_pdf, norm_ppf
+
+cpu = array_module("cpu")
+assert np.allclose(norm_cdf([0.0, 1.96], cpu), [0.5, 0.9750021])
+assert np.allclose(norm_pdf([0.0], cpu), [0.3989423])
+assert np.allclose(norm_ppf([0.01, 0.975], cpu), [-2.3263479, 1.9599640])
+assert np.isnan(norm_ppf([0.0, 1.0], cpu)).all()
+assert np.allclose(erfc([0.0, 1.0], cpu), [1.0, 0.1572992])
+```
+
+### crypto_quant.models
+
+The time vocabulary, the columns of each table, and the values that providers will return. The design lists
+[the time columns](superpowers/specs/2026-12-24-crypto-quant-design.md#61-time-vocabulary) and
+[every table](superpowers/specs/2026-12-24-crypto-quant-design.md#63-tables). Nothing stores a table yet.
+
+**`utc(value: datetime) -> datetime`**
+
+Converts a stamp to UTC. Raises `SchemaError` for a stamp without a time zone, one finer than a microsecond, or one out of range.
+
+**`SystemClock()`**
+
+The clock of the machine. `.now() -> datetime` returns the time in UTC.
+
+**`Clock`**
+
+The protocol behind it: any object with such a `now()`. Pass a fixed clock in a test.
+
+```python
+from datetime import timedelta, timezone
+
+from crypto_quant.models import Clock, SystemClock, utc
+
+noon = datetime(2026, 1, 1, 12, tzinfo=timezone(timedelta(hours=2)))
+assert utc(noon) == datetime(2026, 1, 1, 10, tzinfo=UTC)
+
+try:
+    utc(datetime(2026, 1, 1))
+except SchemaError as error:
+    message = str(error)
+assert message.startswith("not a stamp with a time zone")
+
+
+class FixedClock:
+    def now(self):
+        return datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def age(stamp: datetime, clock: Clock) -> timedelta:
+    return clock.now() - stamp
+
+
+assert age(datetime(2025, 12, 31, tzinfo=UTC), FixedClock()) == timedelta(days=1)
+assert age(datetime(2025, 12, 31, tzinfo=UTC), SystemClock()) > timedelta(0)
+```
+
+**`TableSchema(name, key, columns, time_column, versioned)`**
+
+Describes one table. `key` names the columns that tell rows apart, and `columns` maps each column to its type. `versioned` is true
+when every version of a row is kept.
+
+`TABLES` maps each name to its schema: `instruments`, `bars`, `funding`, `open_interest`, `option_quotes`, `trades`, `series`,
+`asset_daily`, `venue_status`, `book_snapshots`, `downloads` and `coverage`. It is read-only.
+
+**`empty_frame(table: str) -> pd.DataFrame`**
+
+A table without rows, with the right columns and types. An unknown name is a `SchemaError`.
+
+**`conform(table: str, frame: pd.DataFrame) -> pd.DataFrame`**
+
+Checks rows and returns them with the types of the table, sorted by the key. It converts a value only when that is exact. Everything
+else is a `SchemaError` that names the table, the column and the first wrong row: a missing or unknown column, a wrong type, a stamp
+without a zone, a missing value in the key, a duplicate key.
+
+```python
+import pandas as pd
+
+from crypto_quant.models import TABLES, TableSchema, conform, empty_frame
+
+bars = TABLES["bars"]
+assert isinstance(bars, TableSchema)
+assert bars.key == ("instrument_id", "price_type", "interval", "period_start")
+assert empty_frame("bars").empty and list(empty_frame("bars").columns) == list(bars.columns)
+
+start = datetime(2026, 1, 1, tzinfo=UTC)
+hour = timedelta(hours=1)
+row = {
+    "venue": "demo",
+    "instrument_id": "demo:spot:AAAUSDX",
+    "source": "demo:invented",
+    "available_at": start + hour,  # a bar is known when it ends
+    "first_seen_at": start + 2 * hour,
+    "retrieved_at": start + 2 * hour,
+    "pit": "rule",  # downloaded later; "seen" is for rows recorded live
+    "price_type": "trade",
+    "interval": "1h",
+    "period_start": start,
+    "period_end": start + hour,
+    "open": 100,
+    "high": 102,
+    "low": 99,
+    "close": 101,
+    "volume_base": 3.5,
+    "volume_quote": 351.0,
+    "trades": 7,
+    "taker_buy_base": 1.5,
+    "is_final": True,
+}
+rows = conform("bars", pd.DataFrame([row]))
+assert str(rows["close"].dtype) == "float64" and str(rows["period_start"].dtype) == "datetime64[us, UTC]"
+
+try:
+    conform("bars", rows.drop(columns="close"))
+except SchemaError as error:
+    message = str(error)
+assert message == "table bars: missing column 'close'"
+```
+
+**`Batch(frame: pd.DataFrame, gaps: tuple[Gap, ...] = (), downloads: tuple[Download, ...] = ())`**
+
+What a provider will return: the rows, what is missing and what was downloaded. The rows are not checked: pass them to `conform`.
+
+**`Gap(start: datetime, end: datetime, reason: GapReason, detail: str = "")`**
+
+A stretch of time without the rows that were asked for. Raises `SchemaError` for a stamp without a zone, or an end before the start.
+`GapReason` is the type of `reason`: `empty`, `geo`, `rate_limit`, `error`, `terms`, `retired`, `missed` or `disk`.
+
+**`Download(url: str, retrieved_at: datetime, bytes: int, sha256: str, terms_version: str, rows: int)`**
+
+One file or answer that was fetched. Raises `SchemaError` for a stamp without a zone.
+
+```python
+from typing import get_args
+
+from crypto_quant.models import Batch, Download, Gap, GapReason
+
+gap = Gap(start + hour, start + 3 * hour, "rate_limit", "the venue asked us to wait")
+download = Download("https://example.invalid/AAA.zip", start + 2 * hour, 1024, "0" * 64, "2026-01-01", 1)
+batch = Batch(rows, (gap,), (download,))
+
+assert len(batch.frame) == 1
+assert batch.gaps[0].end - batch.gaps[0].start == timedelta(hours=2)
+assert batch.downloads[0].bytes == 1024
+assert gap.reason in get_args(GapReason)
+
+try:
+    Gap(start + hour, start, "error")
+except SchemaError as error:
+    message = str(error)
+assert "before it starts" in message
+```
+
+### crypto_quant.instruments
+
+What an instrument was on a date: its tick size, its contract size and its fees. No provider fills it yet, so you write the
+specifications yourself.
+
+**`make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str`**
+
+Builds an `instrument_id`: venue, kind and symbol. A second listing of the same symbol for another coin gets `#2`. Raises `SchemaError`
+for a part that an id cannot hold.
+
+**`parse_id(instrument_id: str) -> tuple[str, Kind, str, int]`**
+
+Splits an id into venue, kind, symbol and listing. Raises `SchemaError` for anything else.
+
+**`canonical(value: Decimal) -> str`**
+
+The one text of a number, without an exponent and without zeros at the end. Raises `SchemaError` for anything but a finite `Decimal`.
+
+`Kind` is the type of a kind: `spot`, `perp`, `future`, `option` or `token`. `AssetClass` is the type of a class: `crypto`, `stable`,
+`wrapped`, `tradfi`, `index` or `premarket`.
+
+```python
+from decimal import Decimal
+
+from crypto_quant.instruments import AssetClass, Kind, canonical, make_id, parse_id
+
+assert make_id("demo", "perp", "AAAUSDX") == "demo:perp:AAAUSDX"
+assert make_id("demo", "spot", "BBBUSDX", listing=2) == "demo:spot:BBBUSDX#2"
+assert parse_id("demo:spot:BBBUSDX#2") == ("demo", "spot", "BBBUSDX", 2)
+assert canonical(Decimal("0.01000")) == "0.01"
+assert "perp" in get_args(Kind) and "stable" in get_args(AssetClass)
+
+try:
+    parse_id("AAAUSDX")
+except SchemaError as error:
+    message = str(error)
+assert message == "not an instrument id: 'AAAUSDX'"
+```
+
+**`Tick(size: Decimal)`**
+
+A price rule: prices are multiples of `size`.
+
+**`SignificantFigures(n: int, max_decimals: int)`**
+
+The other price rule: at most `n` figures and `max_decimals` decimals. `PriceRule` is the type that covers both.
+
+**`FundingSchedule(interval_h: int, cap: Decimal | None, floor: Decimal | None, interest: Decimal | None, payment_price: Literal["mark", "oracle"])`**
+
+How a perpetual pays funding: the interval in hours, and the limits and the interest as fractions.
+
+**`FeeSchedule(maker: Decimal, taker: Decimal, read_on: date)`**
+
+The fees as fractions of the traded value, and the day on which somebody read them.
+
+**`Tier(up_to: Decimal | None, rate: Decimal, amount: Decimal)`**
+
+A margin tier: the maintenance rate and the deducted amount up to a position value. `None` means no limit.
+
+**`InstrumentSpec(instrument_id, venue, symbol, kind, asset_id, asset_class, base, quote, settle, inverse, multiplier, qty_unit, qty_step, min_qty, min_notional, price_rule, calendar, expiry, strike, option_type, funding_schedule, fee_schedule, maintenance_tiers, valid_from, valid_to)`**
+
+The whole specification, valid from `valid_from` (included) to `valid_to` (excluded, or `None`). `asset_id` joins the same coin across
+venues. `qty_unit` is `base`, `contract` or `quote`.
+
+All six check their values and raise `SchemaError` for a wrong one, such as a `float` in place of a `Decimal`, a stamp without a time
+zone, or an id that does not fit the venue, kind and symbol.
+
+```python
+from datetime import date
+
+from crypto_quant.instruments import FeeSchedule, FundingSchedule, InstrumentSpec, PriceRule, SignificantFigures, Tick, Tier
+
+seen = datetime(2026, 1, 1, tzinfo=UTC)
+aaa = InstrumentSpec(
+    instrument_id="demo:perp:AAAUSDX",
+    venue="demo",
+    symbol="AAAUSDX",
+    kind="perp",
+    asset_id="aaa",
+    asset_class="crypto",
+    base="AAA",
+    quote="USDX",
+    settle="USDX",
+    inverse=False,
+    multiplier=Decimal(1),
+    qty_unit="base",
+    qty_step=Decimal("0.001"),
+    min_qty=Decimal("0.001"),
+    min_notional=Decimal(5),
+    price_rule=Tick(Decimal("0.01")),
+    calendar="24x7",
+    expiry=None,
+    strike=None,
+    option_type=None,
+    funding_schedule=FundingSchedule(8, Decimal("0.003"), Decimal("-0.003"), Decimal("0.0001"), "mark"),
+    fee_schedule=FeeSchedule(maker=Decimal("0.0002"), taker=Decimal("0.0005"), read_on=date(2026, 1, 1)),
+    maintenance_tiers=(Tier(Decimal(50000), Decimal("0.005"), Decimal(0)), Tier(None, Decimal("0.01"), Decimal(250))),
+    valid_from=seen,
+    valid_to=None,
+)
+figures = replace(aaa, price_rule=SignificantFigures(n=5, max_decimals=6))
+assert isinstance(aaa.price_rule, PriceRule) and isinstance(figures.price_rule, PriceRule)
+
+try:
+    Tick(0.01)
+except SchemaError as error:
+    message = str(error)
+assert message == "not a finite Decimal: 0.01"
+```
+
+**`to_rows(specs: Iterable[InstrumentSpec], *, source: str, basis: str, now: datetime) -> pd.DataFrame`**
+
+Turns the specifications that you saw at `now` into rows of the table `instruments`. `basis` is `"venue"` when `valid_from` is the listing
+date that the venue gives, or `"first_seen"` when it is only the time at which you first saw the instrument. Raises `SchemaError` for
+another basis, a time without a zone, or two rows with the same key.
+
+**`changes(stored: pd.DataFrame, snapshot: pd.DataFrame) -> pd.DataFrame`**
+
+Compares a new snapshot with the stored rows and returns only the rows to add. A new instrument is added as it is. One that did not
+change adds nothing. A changed value adds a version that starts now. An instrument that is absent from the snapshot is left alone.
+Raises `SchemaError` for rows that do not fit the table, or for two rows of one instrument in the snapshot.
+
+```python
+from crypto_quant.instruments import changes, to_rows
+
+stored = to_rows([aaa], source="demo:invented", basis="first_seen", now=seen)
+assert stored["price_rule"].tolist() == ['{"size":"0.01"}']
+
+later = seen + timedelta(days=10)
+same = to_rows([replace(aaa, valid_from=later)], source="demo:invented", basis="first_seen", now=later)
+assert changes(stored, same).empty
+
+finer = replace(aaa, valid_from=later, price_rule=Tick(Decimal("0.001")))
+added = changes(stored, to_rows([finer], source="demo:invented", basis="first_seen", now=later))
+assert len(added) == 1
+stored = pd.concat([stored, added], ignore_index=True)
+```
+
+**`Specs(rows: pd.DataFrame)`**
+
+Answers questions about rows of the table `instruments`. Rows that do not fit the table are a `SchemaError`.
+
+- `.at(instrument_id: str, t: datetime) -> SpecAt` returns the specification at `t`. Raises `DataNotFoundError` for an unknown
+  instrument, or one that was not listed at `t`. Raises `SchemaError` for a time without a zone or a row that cannot be read.
+- `.only(instrument_id: str) -> InstrumentSpec` returns the specification of an instrument that never changed. Raises
+  `AmbiguousSpecError` when there are several: use `.at`. Raises `DataNotFoundError` for an unknown instrument.
+
+**`SpecAt(spec: InstrumentSpec, assumed: bool)`**
+
+The answer of `.at`. `assumed` is true when nobody had seen such a specification by `t`. The result of a study must then say so.
+
+```python
+from crypto_quant.instruments import SpecAt, Specs
+
+specs = Specs(stored)
+before = specs.at("demo:perp:AAAUSDX", seen + timedelta(days=5))
+after = specs.at("demo:perp:AAAUSDX", seen + timedelta(days=15))
+
+assert isinstance(before, SpecAt) and not before.assumed
+assert before.spec.price_rule == Tick(Decimal("0.01"))
+assert after.spec.price_rule == Tick(Decimal("0.001"))
+
+try:
+    specs.only("demo:perp:AAAUSDX")
+except AmbiguousSpecError as error:  # there are two: ask for one at a time
+    caught = error
+assert isinstance(caught, AmbiguousSpecError)
+
+try:
+    specs.at("demo:perp:BBBUSDX", seen)
+except DataNotFoundError as error:
+    caught = error
+assert isinstance(caught, DataNotFoundError)
+```
+
+**`load_asset_map() -> AssetMap`**
+
+The map of assets that ships with the package, written by hand.
+
+**`AssetMap(reviewed_on: date, stables: frozenset[str], wrapped: Mapping[str, str], tradfi: frozenset[str], reused: tuple[Reuse, ...])`**
+
+Which assets are not plain coins, and which symbols a venue used twice.
+
+- `.asset_class(asset: str) -> AssetClass` returns the class of a ticker in capitals. A ticker of no list counts as `crypto`.
+- `.listing(venue: str, symbol: str, t: datetime) -> int` says which listing a symbol meant at `t`, for `make_id`. Raises `SchemaError`
+  for a time without a zone.
+
+**`Reuse(venue: str, symbol: str, start: datetime, listing: int)`**
+
+From `start` on, the symbol names another coin.
+
+**`standard_fees(venue: str, kind: Kind) -> FeeSchedule`**
+
+The public fees of the lowest tier at Binance or Deribit, for `spot`, `perp` and `future`, with the day on which they were read. They
+are not the fees of your account. Raises `DataNotFoundError` for another pair.
+
+```python
+from crypto_quant.instruments import AssetMap, Reuse, load_asset_map, standard_fees
+
+names = AssetMap(
+    reviewed_on=date(2026, 1, 1),
+    stables=frozenset({"USDX"}),
+    wrapped={"WAAA": "AAA"},
+    tradfi=frozenset(),
+    reused=(Reuse("demo", "BBBUSDX", datetime(2026, 1, 1, tzinfo=UTC), 2),),
+)
+assert [names.asset_class(asset) for asset in ("AAA", "USDX", "WAAA")] == ["crypto", "stable", "wrapped"]
+assert names.listing("demo", "BBBUSDX", datetime(2025, 6, 1, tzinfo=UTC)) == 1
+assert names.listing("demo", "BBBUSDX", datetime(2026, 6, 1, tzinfo=UTC)) == 2
+assert load_asset_map().asset_class("USDC") == "stable"
+
+fees = standard_fees("binance", "spot")
+print(fees.taker, fees.read_on)  # 0.001 2026-12-24
+
+try:
+    standard_fees("demo", "spot")
+except DataNotFoundError as error:
+    message = str(error)
+assert message == "no standard fees are known for 'demo', 'spot'"
+```
+
+### crypto_quant.profiles
+
+The folder of the shipped TOML files. It exports nothing: its `__all__` is empty. Today it holds one profile, `paper-free`. Read it with
+[`profile_text`](#crypto_quantconfigloader).
+
+```python
+import crypto_quant.profiles
+
+assert crypto_quant.profiles.__all__ == []
+assert 'mode = "paper"' in profile_text("paper-free")
+```
+
+## Planned
+
+**Nothing below this line can be run or imported today.** It is taken from the
+[design](superpowers/specs/2026-12-24-crypto-quant-design.md) and [llms-full.txt](../llms-full.txt), in the order of the
+[roadmap](roadmap.md). Names can still change until the code exists.
+
+- A Python example appears only where these two documents give the call. Where they do not, the text says what the service will do and shows
+  the planned command, or a worked number. The [command line guide](cli.md#planned) explains each planned command and its options.
+- **Real orders are impossible today.** The [roadmap](roadmap.md) says what has to come first.
+- [Only you accept the terms](quickstart.md#accounts-at-the-providers) of a source or a venue.
+- The studies are measurements, each with an interval and the number of trials. None of them promises a gain.
+
+### M0b: store, licences and a synthetic market
+
+M0b also adds the error `ProviderDisabledError`, a `ConfigError`: the provider has no table, is off, or you have not accepted its
+terms.
+
+#### Licences
+
+Says what you may do with the rows of a source: store, share, draw, use for an index or for machine learning. A permission that nobody
+stated counts as no. A value keeps the set of its sources, and a result takes the strictest one. A result whose sources are not known
+counts as private.
+
+```python
+# planned: M0b - does not run yet
+from crypto_quant.licence import Sourced, derive, output_class
+
+aaa = Sourced(100.0, frozenset({"demo:archive"}))
+bbb = Sourced(40.0, frozenset({"other:rest"}))
+total = derive(lambda x, y: x + y, aaa, bbb)  # keeps both sources
+output_class(total.sources, licences)  # "open", "chart-only" or "local"; licences maps a source to its Licence
+```
+
+#### Store and coverage
+
+The store keeps the tables in Parquet files on your disk. It only adds files and never rewrites one. A read takes the rows from
+`start` (included) to `end` (excluded), and resolves duplicates. A damaged file is skipped and reported. A failed write raises
+`StorageError`. `Coverage` remembers what was asked for, so that a gap is known and never looks like a zero.
+
+```python
+# planned: M0b - does not run yet
+from crypto_quant.coverage import Coverage
+from crypto_quant.storage import Store
+
+store = Store(settings.path("paths.store"))
+store.append("bars", rows)
+january = store.read("bars", venue="demo", start=first, end=last, columns=["period_start", "close"])
+store.unreadable()  # the files that could not be read
+
+coverage = Coverage(store)
+coverage.missing(item, venue, scope, interval)  # the intervals still to fetch
+coverage.gaps()
+```
+
+#### Providers
+
+A provider is a class that fetches and does nothing else. Each kind of data is a small protocol, such as `BarSource` or
+`FundingSource`, and each method returns a [`Batch`](#crypto_quantmodels). A refused request or a missing day comes back as a gap, not as
+an error. `build` makes a provider by name and refuses one that you did not enable. M0b brings one provider, `synthetic`: an
+invented market that needs no network and no account.
+
+```python
+# planned: M0b - does not run yet
+from crypto_quant.providers.registry import build
+
+source = build("synthetic", settings)
+batch = source.bars(spec, "trade", "1h", start, end)  # spec: an InstrumentSpec
+batch.frame, batch.gaps
+```
+
+You will add a provider without a change to the package: write the class, describe it with a `ProviderEntry`, and register that as an
+entry point of the group `crypto_quant.providers`. Design 5.2 lists every extension point.
+
+#### Tests for a data provider
+
+Checks that any provider must pass: columns, time zones, order of the times, gaps that are reported, licences. They need no pytest. The
+command `crypto-quant test providers` will run the same checks.
+
+```python
+# planned: M0b - does not run yet
+from crypto_quant.testing import data_checks, run_checks
+
+checks = data_checks(source, probe, now=now)  # probe: a Probe, the instrument and the period to ask for
+for result in run_checks(checks):
+    print(result)
+```
+
+### M0c: recorder and first real data
+
+#### Data fetch
+
+M0c brings the first providers of real data. Binance gives the specifications of its instruments and the status of the venue. Deribit
+gives option chains and option trades. [Deribit](quickstart.md#deribit) stays off until you accept its terms.
+
+```python
+# planned: M0c - does not run yet
+from crypto_quant.providers.registry import build
+
+binance = build("binance", settings)
+snapshot = binance.instruments()  # a Batch of the table instruments
+status = binance.status()  # a Batch of the table venue_status
+```
+
+A long download will first load one week, show the size of the whole, and refuse when the disk is too small. It continues where it
+stopped.
+
+```text
+planned: M0c - not available yet
+crypto-quant data fetch --source deribit --table trades --start 2025-01-01
+crypto-quant data status
+crypto-quant data gaps
+```
+
+#### Recorder
+
+Some data cannot be fetched later, such as the option chain of this hour. The recorder will take one snapshot of each item in
+`[recorder] items` and exit. A timer of your system calls it every hour. `schedule` prints that timer, and you install it. A
+missed hour is stored as a gap. The design gives no Python call for one pass, so the example is the command.
+
+```text
+planned: M0c - not available yet
+crypto-quant record
+crypto-quant schedule
+```
+
+#### Charts
+
+One chart template, light and dark, and two functions for notebooks. Both read the sources of the data and pick the form that the
+licences allow: an interactive chart, a picture, or only a text that says how to see it at home. They need the extra `viz`. The functions
+that draw a chart will take a table and return a plotly `Figure`; their names are not in the design.
+
+```python
+# planned: M0c - does not run yet
+from crypto_quant.charts import show, show_table
+
+show(fig)  # fig: a chart that knows its sources
+show_table(aggregate)  # aggregate: a summary table, never raw rows
+```
+
+### M1: free market data
+
+#### Free data
+
+Providers of spot and perpetual bars, funding, open interest, volatility indices, interest rates, exchange rates and coin supply. Design
+[7.2](superpowers/specs/2026-12-24-crypto-quant-design.md#72-providers-in-v1) lists them, and says which need your consent to their terms.
+The provider `csv` will read files that you downloaded yourself. From M1 on the services also enforce the licences: an index
+refuses a source that does not allow one.
+
+```python
+# planned: M1 - does not run yet
+from crypto_quant.providers.registry import build
+
+binance = build("binance", settings)
+bars = binance.bars(spec, "trade", "1h", start, end)
+funding = binance.funding(spec, start, end)
+interest = binance.open_interest(spec, start, end)
+```
+
+#### Point-in-time reads
+
+Every join of the package will go through `as_of`. It takes only rows that could be known at `t`, picks the latest period and then the
+latest version, and returns the value and its age. A value older than `max_age` becomes missing.
+
+```python
+# planned: M1 - does not run yet
+from crypto_quant.asof import as_of
+
+found = as_of(rows, t, latency, max_age)  # the value and its age
+```
+
+#### Data quality
+
+Compares bars with a reference, the median of at least two other venues, and returns flags: `outage`, `flat_tail`, `outlier`, `unit`,
+`duplicate` and `crossed`. It never changes the data. A study says what it left out.
+
+```python
+# planned: M1 - does not run yet
+from crypto_quant import quality
+
+flags = quality.check(bars, reference)
+```
+
+#### Calendars and universe
+
+Calendars will know when an instrument trades. The universe will choose the instruments of a study for each date, from what was known on
+that date, dead coins included. A list made today holds only the survivors and makes a study look too good. The design gives no
+Python call and no command for these two.
+
+```text
+planned: M1 - not available yet
+example: AAA is listed all year, BBB ends on 2025-06-30
+         universe on 2025-05-31: AAA, BBB
+         universe on 2025-07-31: AAA
+```
+
+### M2: backtests and validation
+
+#### Ledger
+
+The one book of the truth. Both backtest engines and live trading must agree with it. It will keep one wallet for each currency, and store
+every part of a change: price, funding, borrow, fees, slippage, currency of the collateral, liquidation and forced reduction. The design
+gives the formulas and no Python call. For a linear contract:
+
+```text
+planned: M2 - not available yet
+fill of dn at p      cash change = dn * m * (mark - p) - fee * |dn| * m * p
+mark moves           cash change = n * m * (mark_new - mark_old)
+
+example: buy 2 AAA at 50,000 with a mark of 50,000 and a fee of 0.0005
+         cash change = 2 * (50,000 - 50,000) - 0.0005 * 2 * 50,000 = -50
+```
+
+#### Funding
+
+Books the funding payments of perpetuals at the times and prices of each venue, on the position held just before the stamp. A rate above
+zero means that longs pay. A missing payment is a gap, never a zero.
+
+```text
+planned: M2 - not available yet
+linear contract      cash change = -n * m * price * rate
+
+example: long 2 AAA, mark price 50,100, rate 0.0001
+         cash change = -2 * 50,100 * 0.0001 = -10.02
+```
+
+#### Margin and liquidation
+
+Computes the price at which a position is liquidated, for isolated and for cross margin, always from the mark price. For a linear contract
+with isolated margin, `q` is the size, `P0` the entry price, `W` the margin and `mm` the maintenance rate:
+
+```text
+planned: M2 - not available yet
+long    (q * P0 - W) / (q * (1 - mm))
+short   (W + q * P0) / (q * (1 + mm))
+
+example: q = 2, P0 = 50,000, W = 10,000, mm = 0.005
+         long 45,226.13   short 54,726.37
+```
+
+#### Strategy
+
+A strategy is a class with a name, a lookback and one method. The method gets what was known at that time and returns targets. It reads no
+clock and no file, and takes random numbers only from `ctx.rng`. How a strategy reads its data from the context is not specified yet, so the
+example does not show it.
+
+```python
+# planned: M2 - does not run yet
+from datetime import timedelta
+
+from crypto_quant.strategy import Context, Targets
+
+
+class HalfAndHalf:
+    name = "half_and_half"
+    lookback = timedelta(days=30)
+
+    def on_bar(self, ctx: Context) -> Targets:
+        return Targets(
+            decided_at=ctx.now,
+            weights={"demo:spot:AAAUSDX": 0.5, "demo:spot:BBBUSDX": 0.5},  # share of equity; absent = keep, 0 = close
+            stops={"demo:spot:AAAUSDX": 0.10},  # distance of the stop as a fraction; absent = the value of [guards]
+        )
+```
+
+#### Planner and orders
+
+The planner turns targets into order requests. It applies the lot, the tick, the minimum size and a band in which nothing is traded.
+
+```python
+# planned: M2 - does not run yet
+from crypto_quant import planner
+
+requests = planner.plan(targets, positions, equity, prices, specs, band)  # a list of OrderRequest
+```
+
+An `OrderRequest` is plain data with exact numbers. Making one sends nothing.
+
+```python
+# planned: M2 - does not run yet
+from decimal import Decimal
+
+from crypto_quant.brokers.types import OrderRequest
+
+request = OrderRequest(
+    client_id="CQ" + "0" * 26,
+    instrument_id="demo:spot:AAAUSDX",
+    side=side,  # the values of Side are not in the design
+    qty=Decimal("0.5"),
+    quote_qty=None,
+    type="LMT",
+    limit_price=Decimal("100.00"),
+    trigger_price=None,
+    trigger_by=None,
+    role="entry",
+    protects=None,
+    close_position=False,
+    tif="GTC",
+    post_only=False,
+    reduce_only=False,
+    expires_at=None,
+    reason="example",
+)
+```
+
+#### Runner
+
+Connects a strategy, the planner and the ledger. It is passive: the clock of the engine calls it, and the same code decides in a
+backtest, on paper and live. You start a run by its name in the TOML file; you do not call the runner in a study.
+
+```python
+# planned: M2 - does not run yet
+requests = runner.on_decision(ctx)  # runner: a Runner; the result is a list of OrderRequest
+```
+
+#### Backtest
+
+The fast engine. It will take a matrix of target weights, or call your strategy row by row, and compute every asset at once on the
+processor or the GPU. It decides on one bar and fills on a later one. The result holds funding, fees, slippage and delistings. The documents give
+no Python call.
+
+Two more modules belong to M2: `sweep` and `performance`. The documents give only their names and do not describe them yet.
+
+```text
+planned: M2 - not available yet
+crypto-quant backtest
+crypto-quant sweep
+```
+
+#### Simulate
+
+The event engine. It runs the same strategy order by order on NautilusTrader, with stops, latency and a limit on the traded volume. It will
+need the extra `trade`. Its result must agree with the ledger, and with the fast engine within a stated tolerance. The documents give no
+Python call.
+
+```text
+planned: M2 - not available yet
+crypto-quant simulate
+```
+
+#### Validation
+
+Asks whether a result could be luck: deflated Sharpe ratio, Reality Check, SPA test, probability of overfitting, block bootstrap,
+walk-forward with a purge, and combinatorial cross-validation. It needs the number of configurations that you tried. The documents give no
+Python call.
+
+```text
+planned: M2 - not available yet
+crypto-quant validate
+```
+
+#### Study protocol
+
+`study.Study` will hold the plan of a study before its result exists. The plan is hashed, so that a later change shows. The verdict is
+supported, refuted or inconclusive. The design lists what the plan holds, but not the names in Python:
+
+```text
+planned: M2 - not available yet
+question             does a trend rule on AAA beat holding AAA?
+null                 it does not
+main metric          difference in Sharpe ratio
+sample, holdout      2022 to 2024, 2025
+universe             AAA only
+number of trials     12
+costs                fees, slippage, funding
+refuted when         the interval of the metric includes zero
+placebo              the same rule on shuffled days
+data                 the list of the rows used
+```
+
+### M3a: studies and pipelines
+
+The research services are pure: tables or arrays in, results out. Each one also gets a command. The documents give no Python call for them
+yet. Design [9](superpowers/specs/2026-12-24-crypto-quant-design.md#9-research-services-in-v1) has the methods and what the research
+found.
+
+#### Trend
+
+Measures the trend of a price over 14, 28, 56 and 112 days, each divided by its volatility, and averages them. It holds no short
+position by default. The result is always shown beside simply holding the coin at equal volatility. The research found no significant
+advantage over that after 2023.
+
+```text
+planned: M3a - not available yet
+crypto-quant trend
+```
+
+#### Carry
+
+Measures what a hedged position earns from funding, or from the distance between a future and the spot price. The return counts the
+capital of both legs and is compared with a treasury bill. `--forecast` compares a forecast of the funding with "no change".
+
+```text
+planned: M3a - not available yet
+crypto-quant carry
+crypto-quant carry --forecast
+```
+
+#### Volatility
+
+Measures volatility from 5-minute bars and forecasts it for the next day, beside a simple baseline. `--target` computes the exposure that
+holds a chosen volatility. That controls risk; the research found no better Sharpe ratio from it.
+
+```text
+planned: M3a - not available yet
+crypto-quant vol
+crypto-quant vol --target
+```
+
+#### Tail risk
+
+Estimates large losses with filtered historical simulation and extreme value theory, tests the estimates, and replays the stress periods of
+crypto from 2020 on.
+
+```text
+planned: M3a - not available yet
+crypto-quant risk
+```
+
+#### Pipelines
+
+A list of steps in the TOML file, run by name. Each finished step is remembered, and `--resume` continues after it. No step can turn on
+live trading. The same milestone adds commands that write, list and check a strategy of your own.
+
+```text
+planned: M3a - not available yet
+[pipelines.daily]
+steps = ["data fetch", "data gaps", "backtest", "report"]
+strategy = "trend"
+on_error = "continue"
+```
+
+```text
+planned: M3a - not available yet
+crypto-quant run daily
+crypto-quant run daily --resume
+crypto-quant status
+crypto-quant strategy new
+crypto-quant strategy check
+```
+
+### M4: paper trading
+
+#### Paper trading
+
+Runs a strategy on the live public data of Binance and OKX with invented money. It reads no key and builds no client that could send a real
+order. Paper uses the same path as every later mode: check, write to the journal, then send. The documents give no Python call.
+
+```text
+planned: M4 - not available yet
+crypto-quant paper
+```
+
+#### Trade
+
+Runs, watches and stops a run. `trade plan` will show the orders without sending them. Limits, a daily loss limit and a `HALT` file stop new
+risk. After a crash the run first compares its journal with the venue. In M4 only paper runs exist.
+
+```text
+planned: M4 - not available yet
+crypto-quant trade plan
+crypto-quant trade run trend
+crypto-quant trade status
+crypto-quant trade halt
+```
+
+Behind it is the protocol `Broker`, the same for every venue. It has no method to withdraw, transfer or borrow. A refused order comes
+back as a state, not as an error. These methods only read:
+
+```python
+# planned: M4 - does not run yet
+def report(broker):  # broker: an object with the protocol Broker
+    print(broker.capabilities())
+    print(broker.positions())
+    print(broker.balances())
+    print(broker.open_orders())
+```
+
+M4 also brings three modules without a Python call in the documents. `schedule` splits a large order into small ones; it is not the
+command of the same name, which prints a timer. `tca` measures what the execution cost. `counterparty` shows how much you would lose if
+a venue froze. `testing` gets a suite for brokers: lost answers, late fills and stops that must be placed again.
+
+#### Alerts and records
+
+Alerts go to Telegram, e-mail or ntfy. A message holds no key, no account and no balance, and nobody can trade by answering it. The
+TOML file holds only the names of the variables with the tokens. A heartbeat tells an outside service that the machine is alive.
+`records export` will write the trades of a month for your tax report; it computes no tax.
+
+```text
+planned: M4 - not available yet
+crypto-quant test alerts
+crypto-quant records export --month 2027-01
+```
+
+### M3b: index, factors, portfolio and API
+
+#### Index
+
+Builds an index from rules in a TOML file: which coins may enter, how they are ranked and weighted, and the largest share of one coin. It
+returns the level with and without costs. The documents give no Python call.
+
+```text
+planned: M3b - not available yet
+crypto-quant index
+```
+
+#### Factors
+
+Sorts coins by momentum, size, volatility, largest daily return, illiquidity or carry, and measures the difference between the ends. It
+shows the range over many ways to sort, and how much depends on one coin or one month. The documents give no Python call.
+
+```text
+planned: M3b - not available yet
+crypto-quant factors
+```
+
+#### Portfolio
+
+Computes weights: inverse volatility, equal risk contribution, or hierarchical risk parity, with a band in which nothing is traded. The
+research found that no rule wins. The documents give no Python call.
+
+```text
+planned: M3b - not available yet
+crypto-quant portfolio
+```
+
+#### Dated futures and paid data
+
+Joins dated futures without counting a roll as a return, and adds the basis of the CME futures. Two paid sources are optional and off:
+Databento and Tardis. You buy the data, never the package. A source that charges for each request refuses above your `max_cost_usd`.
+
+```text
+planned: M3b - not available yet
+[providers.databento]
+enabled = false
+accept_terms = ""                       # the date on which you accepted them
+api_key_env = "DATABENTO_API_KEY"       # the name of the variable, never the key
+max_cost_usd = 0
+```
+
+#### HTTP API
+
+Serves the research services and read-only data to programs on your own machine, at `127.0.0.1:8766`, under `/v1/`. It has no route for
+orders, for the wallet, or for raw rows that may not be shared. It will need the extra `api`. The single routes are not in the documents
+yet.
+
+```text
+planned: M3b - not available yet
+crypto-quant serve
+```
+
+### M5a: exchanges in their demo systems
+
+#### Exchanges in demo
+
+Runs a strategy on a simulated account at a venue: spot at Binance and OKX, and CME crypto futures at Interactive Brokers. The
+[quickstart](quickstart.md#exchanges-in-demo) shows how to make the demo accounts. `test execution` runs the whole life of an
+order in the demo account: entry, stop, restart, exit. It works in demo only.
+
+```text
+planned: M5a - not available yet
+[execution.binance]
+enabled = false
+products = ["spot"]
+api_key_env = "BINANCE_API_KEY"
+api_secret_env = "BINANCE_API_SECRET"
+```
+
+```text
+planned: M5a - not available yet
+crypto-quant test execution binance
+```
+
+### M5b: swaps from your own wallet
+
+#### Wallet
+
+Prepares a swap on Base or Polygon through KyberSwap. A guard compares it with your intent and with an independent price, and a page on your
+own machine shows it. You confirm every approval and every swap in MetaMask. A coin that you buy this way has no stop.
+
+- The package never asks for a private key. Never type or share your seed phrase.
+- [KyberSwap](quickstart.md#kyberswap) is off by default: its terms contradict each other. Only you can read them and decide.
+
+```text
+planned: M5b - not available yet
+crypto-quant wallet quote
+crypto-quant wallet swap
+crypto-quant wallet allowance
+crypto-quant wallet revoke
+```
+
+Another swap service will be a class with the protocol `SwapQuoter`, and another wallet a class with the protocol `Signer`. A wallet
+only shows and passes on; every check stays in the package.
+
+```python
+# planned: M5b - does not run yet
+def ask(quoter, chain, sell, buy, amount: int):  # quoter: an object with the protocol SwapQuoter
+    return quoter.quote(chain, sell, buy, amount)  # a SwapQuote; nothing is signed or sent
+
+
+class MyWallet:  # the protocol Signer
+    def run(self, desk) -> None:  # desk: a SwapDesk; it makes every check
+        ...
+```
+
+M5b also adds the live price of USDC in dollars from Bitstamp and Chainlink, used at once and not stored. Both stay off until you
+accept their terms.
+
+```python
+# planned: M5b - does not run yet
+from crypto_quant.providers.registry import build
+
+price = build("bitstamp", settings).quote("USDC", "USD")  # a Quote
+```
+
+What follows M5b has only an outline, in design [17](superpowers/specs/2026-12-24-crypto-quant-design.md#17-milestones).
