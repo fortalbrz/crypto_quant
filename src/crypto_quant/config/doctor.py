@@ -1,7 +1,9 @@
-"""Repair a configuration file, and write a file safely: what ``crypto-quant doctor`` does.
+"""What ``crypto-quant doctor`` does: repair a configuration file, write a file safely, check the machine.
 
 :func:`repair` is pure. It never changes a protected key, and it checks each of its edits: the new text must hold
 the old data with exactly the intended change, or the edit is dropped and the issue is left to the user.
+
+The checks of the machine are in ``config._machine``; their names are imported from here.
 """
 
 from __future__ import annotations
@@ -25,10 +27,25 @@ from typing import Any
 import tomlkit
 from tomlkit import TOMLDocument
 
+from crypto_quant.config._machine import CHECKS, Check, Finding, check_machine
 from crypto_quant.config.loader import parse_text
 from crypto_quant.config.reference import differences
 from crypto_quant.config.schema import CLOSE_MATCH, Issue, Key, Schema, join_path, split_path, statements, validate
 from crypto_quant.errors import ConfigError, ConfigMissingError
+
+__all__ = [
+    "CHECKS",
+    "MIGRATIONS",
+    "Change",
+    "Check",
+    "Finding",
+    "Repair",
+    "check_machine",
+    "read_bytes",
+    "repair",
+    "write_atomic",
+    "write_with_backup",
+]
 
 #: ``MIGRATIONS[n]`` brings a file of version n to n + 1. An upgrade that touches a protected key is dropped.
 MIGRATIONS: Mapping[int, Callable[[TOMLDocument], None]] = MappingProxyType({})
