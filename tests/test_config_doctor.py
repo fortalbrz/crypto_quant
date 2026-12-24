@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import os
+import stat
+import sys
 import tomllib
 from dataclasses import replace
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pytest
 
@@ -211,8 +212,8 @@ def test_a_rename_in_doubt_is_left(extra):
     broken = SAMPLE_TEXT.replace("seed = 20260101\n", extra if "sede" in extra else f"seed = 20260101\n{extra}")
     fixed = fix(broken)
     assert all(line in fixed.text for line in extra.splitlines())
-    assert not any(c.what.startswith("renamed") for c in fixed.changes)
-    assert {i.code for i in fixed.left} == {"unknown_key"}
+    assert fixed.changes == ()
+    assert "unknown_key" in {i.code for i in fixed.left}
 
 
 def test_a_name_close_to_two_keys_is_left():
@@ -500,14 +501,10 @@ def test_a_backup_that_cannot_be_written_stops_the_write(tmp_path, monkeypatch):
     source = tmp_path / "config.toml"
     source.write_bytes(b"one")
 
-    open_file = Path.open
+    def fail(*args, **kwargs):
+        raise PermissionError(13, "Access is denied")
 
-    def fail(path, mode="r", *args, **kwargs):
-        if "x" in mode:
-            raise PermissionError(13, "Access is denied")
-        return open_file(path, mode, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", fail)
+    monkeypatch.setattr(os, "open", fail)
     with pytest.raises(ConfigError, match="cannot write the backup"):
         write_with_backup(source, "two", NOW)
     monkeypatch.undo()
@@ -532,3 +529,149 @@ def test_reading_bytes(tmp_path):
         read_bytes(tmp_path / "config.toml")
     with pytest.raises(ConfigError, match="cannot read"):
         read_bytes(tmp_path)
+
+
+def test_the_backup_is_created_private_and_new(tmp_path, monkeypatch):
+    source = tmp_path / "config.toml"
+    source.write_bytes(b"one\n")
+    opened = []
+    real = os.open
+
+    def spy(path, flags, mode=0o777, **kwargs):
+        if ".bak-" in str(path):
+            opened.append((flags, mode))
+        return real(path, flags, mode, **kwargs)
+
+    monkeypatch.setattr(os, "open", spy)
+    assert write_with_backup(source, "two\n", NOW).read_bytes() == b"one\n"
+    ((flags, mode),) = opened
+    assert mode == 0o600
+    assert flags & os.O_CREAT
+    assert flags & os.O_EXCL
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no modes of owner, group and others")
+@pytest.mark.parametrize("mode", [0o600, 0o640, 0o644])
+def test_the_files_of_doctor_are_never_wider_than_the_old_one(tmp_path, monkeypatch, mode):
+    source = tmp_path / "config.toml"
+    source.write_bytes(b"one\n")
+    source.chmod(mode)
+    while_writing = []
+    real = os.fsync
+
+    def spy(descriptor):
+        while_writing.append(stat.S_IMODE(os.fstat(descriptor).st_mode))
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", spy)
+    previous = os.umask(0)
+    try:
+        backup = write_with_backup(source, "two\n", NOW)
+    finally:
+        os.umask(previous)
+    assert while_writing == [0o600, 0o600]  # the backup, then the temporary file
+    assert stat.S_IMODE(backup.stat().st_mode) == mode
+    assert stat.S_IMODE(source.stat().st_mode) == mode
+
+
+# The guard on upgrades sees a change of type and of an empty table.
+
+
+@pytest.mark.parametrize(("number", "value"), [(1, True), (0, False)])
+def test_an_upgrade_may_not_turn_a_protected_number_into_a_bool(monkeypatch, number, value):
+    def step(document):
+        document["providers"]["deribit"]["enabled"] = value
+
+    monkeypatch.setattr(doctor, "MIGRATIONS", {1: step})
+    old = SAMPLE_TEXT.replace("enabled = false", f"enabled = {number}")
+    fixed = fix(old, NEWER_TEXT, NEWER)
+    assert fixed.text == old
+    assert codes(fixed) == [("old_version", "config_version")]
+
+
+@pytest.mark.parametrize(("old", "verb"), [("", "added"), ("[spare]\n", "removed")])
+def test_an_upgrade_lists_an_empty_table_it_adds_or_removes(monkeypatch, old, verb):
+    def step(document):
+        if "spare" in document:
+            del document["spare"]
+        else:
+            document["spare"] = {}
+
+    monkeypatch.setattr(doctor, "MIGRATIONS", {1: step})
+    result = repair(SAMPLE_TEXT + old, NEWER, NEWER_TEXT)
+    assert f"{verb} spare" in [c.what for c in result.changes]
+
+
+# What doctor prints can be followed to the letter.
+
+
+def followed(broken, expected_left):
+    """Repair a text and check the issues that are left; the caller then does what they say."""
+    fixed = fix(broken)
+    assert codes(fixed) == expected_left
+    return fixed
+
+
+def valid(text):
+    data = tomllib.loads(text)
+    assert validate(data, text, SAMPLE) == ()
+    return data
+
+
+def test_the_advice_for_a_misspelled_table():
+    fixed = followed(
+        SAMPLE_TEXT.replace("[limits]", "[limts]").replace('max_daily_loss = "unset"', "max_daily_loss = 100"),
+        [("unknown_table", "limts"), ("missing_table", "limits")],
+    )
+    assert fixed.changes == ()
+    unknown, missing = fixed.left
+    assert "Did you mean limits? Write that name instead" in unknown.message
+    assert "[limits] is missing, and [limts] looks like a misspelling of it" in missing.message
+    assert "correct that name instead of adding another" in missing.message
+    assert valid(fixed.text.replace("[limts]", "[limits]"))["limits"] == {"max_daily_loss": 100}
+
+
+@pytest.mark.parametrize("right_key_was_there", [False, True])
+def test_the_advice_for_a_misspelled_protected_key(right_key_was_there):
+    typed = 'acept_terms = "2026-12-01"'
+    lines = f'accept_terms = ""\n{typed}' if right_key_was_there else typed
+    fixed = followed(
+        SAMPLE_TEXT.replace('accept_terms = ""', lines), [("unknown_key", "providers.deribit.acept_terms")]
+    )
+    message = fixed.left[0].message
+    assert "put your value there and remove this line" in message
+    assert "Write that name instead" not in message
+    text = fixed.text.replace(f"{typed}\n", "").replace('accept_terms = ""', 'accept_terms = "2026-12-01"')
+    assert valid(text)["providers"]["deribit"]["accept_terms"] == "2026-12-01"
+
+
+def test_the_advice_for_a_misspelled_mode():
+    fixed = followed(SAMPLE_TEXT.replace('mode = "paper"', 'mdoe = "paper"'), [("unknown_key", "mdoe")])
+    assert "put your value there and remove this line" in fixed.left[0].message
+    lines = [line for line in fixed.text.splitlines() if not line.startswith("mdoe")]
+    assert valid("\n".join(lines))["mode"] == "paper"
+
+
+def test_the_advice_for_a_misspelled_key_beside_the_right_one():
+    broken = SAMPLE_TEXT.replace("seed = 20260101\n", "seed = 20260101\nseed_ = 7\n")
+    fixed = followed(broken, [("unknown_key", "compute.seed_")])
+    assert "put your value there and remove this line" in fixed.left[0].message
+    text = fixed.text.replace("seed_ = 7\n", "").replace("seed = 20260101", "seed = 7")
+    assert valid(text)["compute"]["seed"] == 7
+
+
+def test_the_advice_for_two_candidates_of_a_missing_key():
+    fixed = followed(
+        SAMPLE_TEXT.replace("seed = 20260101\n", "sede = 7\nsed = 8\n"),
+        [("missing_key", "compute.seed"), ("unknown_key", "compute.sede"), ("unknown_key", "compute.sed")],
+    )
+    assert fixed.changes == ()
+    assert "correct that name instead of adding another" in fixed.left[0].message
+    assert valid(fixed.text.replace("sede = 7", "seed = 7").replace("sed = 8\n", ""))["compute"]["seed"] == 7
+
+
+def test_the_advice_for_a_misspelled_table_beside_the_right_one():
+    fixed = followed(SAMPLE_TEXT + "\n[comptue]\nseed = 7\n", [("unknown_table", "comptue")])
+    assert "[compute] is in the file" in fixed.left[0].message
+    text = fixed.text.replace("\n[comptue]\nseed = 7\n", "").replace("seed = 20260101", "seed = 7")
+    assert valid(text)["compute"]["seed"] == 7

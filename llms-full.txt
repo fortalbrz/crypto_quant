@@ -129,6 +129,7 @@ Secret.reveal() -> str; repr and str of Secret and Env hide every value.
 render_reference(schema, profile) -> str     the Markdown page: each key, what it may hold, its default in the profile, its meaning
 write_reference(path)     docs/configuration.md of this release, UTF-8 with \n;  python -m crypto_quant.config.reference PATH
 differences(values, profile_values) -> ((path, yours, shipped), ...)     every leaf; an absent side is None; lists are lists
+  a bool never equals a number, 10 equals 10.0; an empty table of one side only is listed as {}
 plain(value) -> dicts and lists instead of read-only tables and tuples
 
 # --- configuration: repair (config/doctor.py) --- [implemented]
@@ -139,8 +140,10 @@ repair(text, schema, profile) -> Repair(text, changes, left)     pure, never rai
   upgrade that touches a protected key is dropped, and an old file is upgraded before the other three, which then run).
   A protected key is never renamed or converted; a missing one gets the inactive value of the profile. Each edit is checked: the new data
   is the old data plus that edit, else it is dropped. Left, too: a missing key of a table without a [header] of its own, a key inside { }
-  to rename, a key or table that the profile does not have. No named table is added.
+  to rename, a key or table that the profile does not have. No named table is added. Nothing unprotected is added beside an
+  unknown name that looks like it; both stay in left.
 write_atomic(path, data)     temporary file in the same folder, then os.replace; ConfigError, and the old file stays
+  The file and its backup keep the mode (never wider while written); on Windows they take the access rights of the folder.
 write_with_backup(source, text, now) -> Path     copies to <name>.bak-YYYYMMDD-HHMMSS[-n] (never overwritten), then write_atomic (UTF-8)
 read_bytes(source) -> bytes     ConfigMissingError, ConfigError
 
