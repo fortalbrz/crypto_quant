@@ -377,7 +377,7 @@ Exit codes of `record`: 0 every due item done; 4 some done and some failed, or n
 - Consumes: `Sourced`, `output_class`, `all_licences` (M0b).
 - Produces: `template(mode: Literal["light", "dark"]) -> go.layout.Template`; `line(data: Sourced[pd.DataFrame], *, x: str, y: Sequence[str], title: str, band: tuple[str, str] | None = None) -> Sourced[go.Figure]`; `show(figure: Sourced[go.Figure]) -> None`; `show_table(table: Sourced[pd.DataFrame], *, aggregate: bool) -> None`; `to_png(figure: go.Figure, *, width: int = 1100) -> bytes`; `scan(notebook: Path) -> tuple[str, ...]` in the tests.
 
-- [ ] **Step 1: Load the `dataviz` skill** and choose the palette with its validator, for light and for dark. Read `D:/dev/git/commodities_quant/scripts/export_doc_figures.py`; only its browser step is reused.
+- [ ] **Step 1: Load the `dataviz` skill** and choose the palette with its validator, for light and for dark. Read `scripts/export_doc_figures.py` of the sister project; only its browser step is reused.
 - [ ] **Step 2: Write the failing tests**
   - `show` of an open figure emits the plotly mime type; of a chart-only figure only `image/png`, with no plotly type; of a local or bare figure only a text that says that the data may not be published and how to see it (`figure.value.show()`).
   - Every output carries the metadata `{"crypto_quant": {"sources": [...], "class": ...}}`, sources sorted.
