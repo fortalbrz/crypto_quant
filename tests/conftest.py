@@ -45,9 +45,12 @@ def project(empty_folder):
     return empty_folder
 
 
-def run(*args: str) -> Result:
-    """Run ``crypto-quant`` in this process; ``stdout`` and ``stderr`` of the result are apart."""
-    return CliRunner().invoke(app, list(args))
+def run(*args: str, input: str | None = None) -> Result:
+    """Run ``crypto-quant`` in this process; ``stdout`` and ``stderr`` of the result are apart.
+
+    ``input`` is what the user types; None is a standard input that has already ended.
+    """
+    return CliRunner().invoke(app, list(args), input=input)
 
 
 def edit(folder: Path, old: str, new: str) -> None:

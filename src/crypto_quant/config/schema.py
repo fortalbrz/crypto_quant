@@ -12,7 +12,7 @@ import math
 import re
 import tomllib
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from types import MappingProxyType
@@ -21,6 +21,7 @@ from typing import Any, Literal
 UNSET = "unset"
 CONFIG_VERSION = 1
 AVAILABLE_MODES = ("paper",)  # the modes this release can run; "demo" and "live" need the execution layer
+CLOSE_MATCH = 0.7  # how alike two names must be to suggest one for the other
 _BARE_NAME = re.compile(r"[A-Za-z0-9_-]+")  # a TOML name that needs no quotes
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _TYPES: Mapping[str, type | tuple[type, ...]] = MappingProxyType(
@@ -165,6 +166,38 @@ def find_line(text: str, path: str) -> int | None:
     return _line_finder(text)(path)
 
 
+def split_path(path: str) -> tuple[str, ...]:
+    """Cut a path, as :func:`join_path` writes it, into its names.
+
+    Args:
+        path: Such as ``providers.deribit.enabled``.
+
+    Returns:
+        The names; empty for a text that is not a path.
+    """
+    return _chain(_parse(f"{path} = 0"))
+
+
+def statements(lines: Sequence[str]) -> Iterator[tuple[int, int, dict[str, Any]]]:
+    """Cut the lines of a TOML text into its statements; a blank or comment line is one of its own.
+
+    ``tomllib`` gives no positions, but it can tell where a statement ends: a file cut after line n parses only
+    when no text or list is still open. So comments, quoted names and multi-line values need no scanner of ours.
+
+    Args:
+        lines: The lines of a text that parses, without their line ends.
+
+    Yields:
+        The first line, the line after the last (both 0-based) and the data of the text up to there.
+    """
+    start = 0
+    for end in range(1, len(lines) + 1):
+        data = _parse("".join(f"{line}\n" for line in lines[:end]))
+        if data is not None:
+            yield start, end, data
+            start = end
+
+
 def _version_issue(version: int, wanted: int) -> Issue:
     if version < wanted:
         advice = "Run `crypto-quant doctor` to bring the file up to date."
@@ -227,7 +260,7 @@ def _unknown_names(table: Mapping[str, Any], known: Iterable[str], parts: tuple[
 def _unknown(name: str, value: object, known: tuple[str, ...], parts: tuple[str, ...]) -> Issue:
     """Report a name the schema does not have. The value and what is inside it are never shown."""
     path = join_path((*parts, name))
-    close = difflib.get_close_matches(name, known, n=1, cutoff=0.7)
+    close = difflib.get_close_matches(name, known, n=1, cutoff=CLOSE_MATCH)
     suggestion = close[0] if close else None
     is_table = isinstance(value, Mapping)
     what = f"[{path}] is not a known table" if is_table else f"{path} is not a known key"
@@ -346,22 +379,14 @@ def join_path(parts: tuple[str, ...]) -> str:
 
 
 def _line_finder(text: str) -> Callable[[str], int | None]:
-    """Index a TOML text once and return the lookup of :func:`find_line`.
-
-    ``tomllib`` gives no positions, but it can tell where a statement ends: a file cut after line n parses only
-    when no text or list is still open. So comments, quoted names and multi-line values need no scanner of ours.
-    """
+    """Index a TOML text once and return the lookup of :func:`find_line`."""
     first: dict[tuple[str, ...], int] = {}  # where a path appears first
     headers: dict[tuple[str, ...], int] = {}  # where its own [header] is
     inline: set[tuple[str, ...]] = set()  # tables written as { ... }
     if _parse(text) is not None:
-        lines = [f"{line}\n" for line in text.split("\n")]
-        start = 0
-        for end in range(1, len(lines) + 1):
-            data = _parse("".join(lines[:end]))
-            if data is None:
-                continue
-            statement = "".join(lines[start:end])
+        lines = text.split("\n")
+        for start, end, data in statements(lines):
+            statement = "".join(f"{line}\n" for line in lines[start:end])
             for parts, value in _walk(data):
                 if parts not in first:
                     first[parts] = start + 1
@@ -369,10 +394,9 @@ def _line_finder(text: str) -> Callable[[str], int | None]:
                         inline.add(parts)
             if statement.lstrip().startswith("["):
                 headers.setdefault(_chain(_parse(statement)), start + 1)
-            start = end
 
     def line_of(path: str) -> int | None:
-        parts = _chain(_parse(f"{path} = 0"))
+        parts = split_path(path)
         if not parts:
             return None
         if parts in headers or parts in first:
