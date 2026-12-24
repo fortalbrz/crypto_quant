@@ -21,7 +21,8 @@ in the same commit.
 
 Non-trivial change = **brainstorm → spec → plan → test first → implement → verify**, with the superpowers skills where the tool has
 them. A change to sections 2, 6, 8, 11, 12 or 13 of the design goes back to the author. One branch per feature and one pull request
-per milestone; the author merges. The sister project `commodities_quant` is the model for structure and tooling: generic modules
+per milestone. The author merges it, or an agent whom the author allowed to, and only when tests, CI and an independent review have
+passed. The sister project `commodities_quant` is the model for structure and tooling: generic modules
 are copied and adapted, never imported.
 
 ## Hard rules

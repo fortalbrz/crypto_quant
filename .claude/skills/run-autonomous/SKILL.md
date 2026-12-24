@@ -31,7 +31,8 @@ No approval, default or recommended option covers these. Queue them in "Pergunta
   store over SSH. Reading its status is fine. Do not edit the author's `config.toml` or `.env`, and never print a secret.
 - **Design approval.** Until the author approves the design document, write no package code: research, notes and the document
   itself may go on. A later change to an approved design also waits for the author.
-- **Publishing.** No PyPI release, GitHub release, pull request merge or change of repository settings.
+- **Publishing.** No PyPI release, GitHub release or change of repository settings. No pull request merge, except the pull request
+  of a milestone whose tests, CI and independent review have all passed (allowed by the author on 2026-12-24).
 - **Restricted data.** Nothing from `data/vendor/`, `data/store/` or a source without `redistribute` enters a commit.
 
 If a live bot is running and looks wrong (a breach, a missing stop, no heartbeat), use only what stops risk:
