@@ -144,6 +144,9 @@ def create_file(path: Path, data: bytes, mode: int = 0o666) -> None:
         data: Its content, written as it is.
         mode: The rights of the file from its first byte, less those that the system takes away.
     """
+    # O_EXCL alone is not enough: on Windows it goes through a broken link and creates the target.
+    if os.path.lexists(path):
+        raise _in_the_way(path)
     failure: ConfigError | None = None
     created = written = False
     try:
@@ -156,10 +159,14 @@ def create_file(path: Path, data: bytes, mode: int = 0o666) -> None:
         written = True
     except OSError as error:  # Windows does not say FileExistsError for a folder
         taken = not created and os.path.lexists(path)
-        failure = _in_the_way(path) if taken else ConfigError(f"cannot write {path}: {error.strerror}")
+        failure = _in_the_way(path) if taken else ConfigError(f"cannot write {path}: {error.strerror}.")
     finally:
         if created and not written:  # a part of a file would pass for the whole one
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:  # the first failure is the one to report
+                if failure:
+                    failure = ConfigError(f"{failure} A part of the file was left at {path}: remove it.")
     if failure:
         raise failure
 

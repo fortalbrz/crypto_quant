@@ -313,3 +313,59 @@ def test_the_input_ends_after_the_offer_was_accepted(empty_folder, terminal, com
     assert "nothing was written" in result.output
     assert "Traceback" not in result.output
     assert list(empty_folder.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("typed", "store"),
+    [
+        ('"D:\\a b"', "D:\\a b"),
+        ("'D:\\a b'", "D:\\a b"),
+        ('  " D:\\a b "  ', "D:\\a b"),
+        ('""', "data/store"),
+        ("'  '", "data/store"),
+        ('"', '"'),
+        ("\"a'", "\"a'"),
+        ('""a""', '"a"'),
+    ],
+)
+def test_the_quotes_around_a_pasted_path_are_taken_off(empty_folder, typed, store):
+    result = run("init", input=f"\n{typed}\n\n\ny\n")
+    assert result.exit_code == 0, result.output
+    assert written(empty_folder)["paths"]["store"] == store
+
+
+def test_a_tab_is_explained_without_advice_on_toml(empty_folder):
+    result = run("init", input="\na\tb\ngood\n\n\ny\n")
+    assert result.exit_code == 0, result.output
+    assert "paths.store holds a control character" in result.output
+    assert "single quotes" not in result.output
+    assert written(empty_folder)["paths"]["store"] == "good"
+
+
+# The test runner gives each command its own standard input, so a closed one needs a process of its own.
+CLOSED = """
+import sys
+from crypto_quant.cli import config_cmds, main
+sys.stdin = None  # as Python leaves it for `crypto-quant init <&-`
+if sys.argv.pop(1) == "terminal":
+    config_cmds.interactive = lambda: True
+main()
+"""
+
+
+@pytest.mark.parametrize(
+    ("terminal_", "command", "code", "said"),
+    [
+        ("pipe", ("init",), 1, b"nothing was written"),
+        ("pipe", ("config", "show"), 3, b"crypto-quant init"),
+        ("terminal", ("config", "show"), 3, b"crypto-quant init"),
+    ],
+)
+def test_a_closed_input_is_an_ended_one(tmp_path, terminal_, command, code, said):
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
+        [sys.executable, "-c", CLOSED, terminal_, *command], capture_output=True, check=False, cwd=tmp_path
+    )
+    assert result.returncode == code, result.stderr
+    assert said in result.stdout + result.stderr
+    assert b"Traceback" not in result.stderr
+    assert list(tmp_path.iterdir()) == []

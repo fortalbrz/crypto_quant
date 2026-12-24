@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -169,3 +170,56 @@ def test_a_failed_write_leaves_nothing(tmp_path, monkeypatch, failure):
     with pytest.raises(ConfigError if isinstance(failure, OSError) else KeyboardInterrupt):
         create_file(tmp_path / "f", b"data")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_something_at_the_path_is_never_opened(tmp_path, monkeypatch):
+    """On Windows O_EXCL goes through a broken link; this holds where no link can be made."""
+    path = tmp_path / "f"
+    real = os.path.lexists
+    opened = []
+    monkeypatch.setattr(os.path, "lexists", lambda other: other == path or real(other))
+    monkeypatch.setattr(os, "open", lambda *args: opened.append(args))
+    with pytest.raises(ConfigExistsError):
+        create_file(path, b"new")
+    assert opened == []
+
+
+def test_a_file_that_comes_between_the_look_and_the_open_is_kept(tmp_path, monkeypatch):
+    path = tmp_path / "f"
+    path.write_bytes(b"old")
+    real = os.path.lexists
+    looks = []
+
+    def blind_once(other):
+        looks.append(other)
+        return len(looks) > 1 and real(other)
+
+    monkeypatch.setattr(os.path, "lexists", blind_once)
+    with pytest.raises(ConfigExistsError):
+        create_file(path, b"new")
+    assert path.read_bytes() == b"old"
+
+
+def test_a_part_of_a_file_that_cannot_be_removed_is_named(tmp_path, monkeypatch):
+    def full(handle):
+        raise OSError(28, "No space left on device")
+
+    def refuse(path, **kwargs):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(os, "fsync", full)
+    monkeypatch.setattr(Path, "unlink", refuse)
+    with pytest.raises(ConfigError) as error:
+        create_file(tmp_path / "f", b"data")
+    assert str(tmp_path / "f") in str(error.value)
+    assert "No space left on device" in str(error.value)
+    assert "was left" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("changed", "path"),
+    [({"store": "a\tb"}, "paths.store"), ({"store": "a\x7fb"}, "paths.store"), ({"device": "c\tpu"}, "compute.device")],
+)
+def test_a_control_character_gets_no_advice_on_toml(changed, path):
+    problem = problem_with(replace(default_answers(), **changed), path)
+    assert problem == f"{path} holds a control character, such as a tab. Type or paste the answer without it."

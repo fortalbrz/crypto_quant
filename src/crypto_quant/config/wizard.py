@@ -15,7 +15,7 @@ import tomlkit
 
 from crypto_quant.config._machine import _USUAL_NAME, _named_variables
 from crypto_quant.config.loader import profile_text
-from crypto_quant.config.schema import SCHEMA, validate
+from crypto_quant.config.schema import SCHEMA, _has_control_character, validate
 
 __all__ = [
     "Answers",
@@ -75,6 +75,9 @@ def problem_with(answers: Answers, path: str) -> str | None:
     Returns:
         One line that says what is wrong, without the answer; None when the key is fine.
     """
+    # The message of the check is for a file: its advice on TOML quoting is wrong for a typed answer.
+    if _has_control_character(getattr(answers, path.rpartition(".")[2])):
+        return f"{path} holds a control character, such as a tab. Type or paste the answer without it."
     try:
         text = build_config(answers)
         text.encode("utf-8")  # a byte that was not text reaches here as half a character

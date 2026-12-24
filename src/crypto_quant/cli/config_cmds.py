@@ -139,7 +139,7 @@ def _located(config: Path | None, *, may_offer: bool) -> Path:
     if not (may_offer and interactive()) or os.path.lexists(source):
         raise missing
     try:
-        agreed = typer.confirm(f"There is no file {source}. Run `init` to write it now?", default=False)
+        agreed = _confirm(f"There is no file {source}. Run `init` to write it now?")
     except typer.Abort:  # the input has ended: the null device of Windows passes for a terminal
         typer.echo()
         agreed = False
@@ -163,14 +163,14 @@ def _write_config(source: Path, *, ask: bool) -> None:
         if ask:
             _ui.info("the file:")
             typer.echo(text, nl=False)
-            if not typer.confirm("Write this file?", default=False):
+            if not _confirm("Write this file?"):
                 _ui.problem("nothing was written")
                 raise typer.Exit(1)
         with_env = (
             ask
             and bool(template)
             and not os.path.lexists(env)
-            and typer.confirm(f"The file names variables. Create {env} with empty names?", default=False)
+            and _confirm(f"The file names variables. Create {env} with empty names?")
         )
     except typer.Abort:  # the input has ended, or Ctrl+C
         typer.echo()
@@ -192,7 +192,8 @@ def _ask_answers() -> Answers:
     while (goal := _answer(FIRST_QUESTION, defaults.goal).lower()) not in {"study", "paper"}:
         _ui.warn({"live": LIVE_EXPLAINED, "demo": DEMO_EXPLAINED}.get(goal, "write study or paper."))
     answers = replace(defaults, goal=cast("Any", goal))
-    answers = _ask_key("paths.store", answers.store, lambda typed: replace(answers, store=typed))
+    store = answers.store
+    answers = _ask_key("paths.store", store, lambda typed: replace(answers, store=_unquoted(typed) or store))
     answers = _ask_key("compute.device", answers.device, lambda typed: replace(answers, device=cast("Any", typed)))
     return _ask_key("compute.n_jobs", str(answers.n_jobs), lambda typed: replace(answers, n_jobs=_number(typed)))
 
@@ -207,7 +208,26 @@ def _ask_key(path: str, default: str, change: Callable[[str], Answers]) -> Answe
         _ui.warn(problem)
 
 
+def _require_input() -> None:
+    """Treat a closed standard input as an ended one; asking would raise ``RuntimeError``."""
+    if sys.stdin is None:
+        raise typer.Abort
+
+
+def _confirm(question: str) -> bool:
+    _require_input()
+    return typer.confirm(question, default=False)
+
+
+def _unquoted(typed: str) -> str:
+    """Take off the pair of quotes around a pasted path, as "Copy as path" of Windows gives it."""
+    if len(typed) > 1 and typed[0] == typed[-1] and typed[0] in {'"', "'"}:
+        return typed[1:-1].strip()
+    return typed
+
+
 def _answer(question: str, default: str) -> str:
+    _require_input()
     return typer.prompt(question, default=default).strip() or default
 
 

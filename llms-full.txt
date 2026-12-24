@@ -149,7 +149,8 @@ write_atomic(path, data)     temporary file in the same folder, then os.replace;
 write_with_backup(source, text, now) -> Path     copies to <name>.bak-YYYYMMDD-HHMMSS[-n] (never overwritten), then write_atomic (UTF-8)
 read_bytes(source) -> bytes     ConfigMissingError, ConfigError
 check_free(path)     ConfigExistsError when anything is there (folder, broken link); ConfigError when the folder is missing
-create_file(path, data, mode=0o666)     a new file only (O_EXCL), with its mode from the first byte; a failed write leaves nothing
+create_file(path, data, mode=0o666)     a new file only (nothing at the path, O_EXCL), with its mode from the first byte; a failed
+  write leaves nothing, or names the part that could not be removed
 
 # --- configuration: init (config/wizard.py) --- [implemented]
 Pure: no prompt, no printing, no file written. Not imported by `import crypto_quant`.
@@ -325,8 +326,8 @@ configuration  [implemented] config show [--config PATH] [--json] | diff [--conf
                  [planned: M0c, M4] the checks of the sources and of the clock.
                [implemented] init [--config PATH] [--defaults]     writes the file that the other commands would read. Asks: goal
                  (study or paper; live and demo are explained, not offered), store, device, n_jobs; shows the file; "Write this file?"
-                 (default no). An empty line takes the value of the profile; a wrong answer is asked again. It reads standard input,
-                 terminal or not. --defaults: writes paper-free.toml, asks nothing. It creates no folder and overwrites nothing
+                 (default no). An empty line takes the value of the profile; a wrong answer is asked again. One pair of quotes around
+                 the store is taken off. It reads standard input, terminal or not; a closed one counts as ended. --defaults: writes paper-free.toml, asks nothing. It creates no folder and overwrites nothing
                  (exit 5). Input ended, Ctrl+C or "n": nothing written, exit 1. When the file names variables and there is no .env
                  beside it, offers one with empty names, mode 600. Ends with the extras to install and `crypto-quant doctor`.
                  [planned: with each milestone] questions about sources, venues, limits and alerts.
