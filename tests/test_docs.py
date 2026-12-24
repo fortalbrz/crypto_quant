@@ -11,6 +11,8 @@ import importlib
 import pkgutil
 import re
 import shlex
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
@@ -25,6 +27,15 @@ from crypto_quant.config.schema import SCHEMA, Schema
 ROOT = Path(__file__).resolve().parents[1]
 VARIABLES = ("CRYPTO_QUANT_CONFIG", "CRYPTO_QUANT_LIVE_ACCOUNT")
 NAUTECH = "It is not affiliated with, endorsed by or supported by Nautech Systems Pty Ltd"
+GUIDES = ("docs/quickstart.md", "docs/sdk.md", "docs/cli.md")
+# The first line of what cannot be run yet: of a "python" block, and of a "text" block with commands.
+MILESTONES = "M0b|M0c|M1|M2|M3a|M4|M3b|M5a|M5b"
+PLANNED_PYTHON = re.compile(rf"# planned: (?:{MILESTONES}) - does not run yet")
+PLANNED_TEXT = re.compile(rf"planned: (?:{MILESTONES}|milestone not set) - not available yet")
+# The languages of the blocks of a guide; "" is output, and every "text" block is planned.
+FENCES = {"", "bash", "powershell", "text", "python", "json", "toml"}
+# Ends the program at the first use of the network; one line, so that the lines of a guide keep their numbers.
+NO_NETWORK = 'import sys; sys.addaudithook(lambda e, _: e in {"socket.connect", "socket.getaddrinfo"} and sys.exit(e))'
 # Where the documents of the repository are, besides the Markdown files and llms*.txt of its root.
 DOCUMENT_FOLDERS = ("docs", ".claude/skills", "src", "tests", "tools")
 # A name with "(" that starts a line, indented or not, or follows three or more blanks: a signature of <python_api>.
@@ -175,15 +186,19 @@ def list_lines(index: str) -> list[str]:
     return [line for line in below.splitlines() if line and not line.startswith("## ")]
 
 
+def fences(text: str) -> list[tuple[str, str]]:
+    """``(language, content)`` of each fenced block, in order."""
+    return re.findall(r"^```(.*)\n((?:(?!```).*\n)*?)```$", text, re.MULTILINE)
+
+
+def blocks(language: str, text: str) -> list[str]:
+    return [content for found, content in fences(text) if found == language]
+
+
 def readme_commands(readme: str) -> list[list[str]]:
-    """The words after ``crypto-quant`` of each line of a ``bash`` block that runs it."""
-    commands = []
-    for block in re.findall(r"^```bash\n(.*?)^```", readme, re.MULTILINE | re.DOTALL):
-        for line in block.splitlines():
-            words = shlex.split(line, comments=True)
-            if "crypto-quant" in words:
-                commands.append(words[words.index("crypto-quant") + 1 :])
-    return commands
+    """The words after each ``crypto-quant`` of the shell blocks, up to a comment, a pipe or another sign of the shell."""
+    code = "\n".join(blocks("bash", readme) + blocks("powershell", readme)).replace("\\\n", " ")
+    return [shlex.split(words) for words in re.findall(r"(?<![\w./-])crypto-quant(?![\w./-])([^\n#|&;<>)]*)", code)]
 
 
 def command_problem(words: list[str]) -> str | None:
@@ -192,6 +207,8 @@ def command_problem(words: list[str]) -> str | None:
     rest = iter(words)
     for word in rest:
         if word.startswith("-"):
+            if word == "--help":
+                continue
             option = next((p for p in command.params if word.split("=")[0] in {*p.opts, *p.secondary_opts}), None)
             if option is None:
                 return f"unknown option {word}"
@@ -204,6 +221,62 @@ def command_problem(words: list[str]) -> str | None:
     if getattr(command, "commands", None) and not any(word.startswith("-") for word in words):
         return "a group of commands, not a command"
     return None
+
+
+def planned_commands(guide: str) -> list[list[str]]:
+    """The words after ``crypto-quant`` of each line of a planned ``text`` block that starts with it."""
+    lines = [line for block in blocks("text", guide) for line in block.splitlines()]
+    return [line.split()[1:] for line in lines if line.startswith("crypto-quant ")]
+
+
+def planned_in_full(full: str) -> set[str]:
+    """The commands that <cli> gives a milestone; "providers list | test" stands for two of them."""
+    lines = section("cli", full).split("\ndata ", 1)[1].splitlines()
+    text = " ".join(re.sub(r"^\w* {3,}(?=\[)", "", line).strip() for line in lines if not line.lstrip().startswith("`"))
+    found = set()
+    for group in re.split(r"\[(?:M\d[a-c]?|milestone not set[^\]]*)\]", text)[1:]:
+        usages = re.sub(r"\[[^\]]*\]|\([^)]*\)", "", re.split(r"(?<=\S) {3,}", group)[0])
+        for usage in usages.split(","):
+            names = [re.split(r"[^a-z ]", part.strip())[0].split() for part in usage.split("|")]
+            found |= {" ".join(name if name is names[0] else [*names[0][:-1], *name]) for name in names if name}
+    return found
+
+
+def commands_in_output(guide: str) -> list[list[str]]:
+    """The words of each line of a block without a language that is a command, not output."""
+    lines = re.findall(r"^[$> ]*(?:uv run )?crypto-quant ([a-z].*)$", "\n".join(blocks("", guide)), re.MULTILINE)
+    return [shlex.split(line) for line in lines]
+
+
+def exists(words: list[str]) -> bool:
+    """Whether the app has the command that starts these words, with each option that they name."""
+    options = [word.split("=")[0] + "=x" for word in words if word.startswith("-")]
+    paths = [path.split() for path in command_paths(app)]
+    return any(words[: len(path)] == path and command_problem(path + options) is None for path in paths)
+
+
+def works_today(guide: str) -> str:
+    return guide.split("\n## Works today\n", 1)[1].split("\n## Planned\n", 1)[0]
+
+
+def headed(title: str, text: str) -> str:
+    """What stands under a heading, up to the next one that is not below it; empty without the heading."""
+    found = re.search(rf"^(###+) {re.escape(title)}\n", text, re.MULTILINE)
+    return re.split(rf"^##{{1,{len(found[1]) - 1}}} ", text[found.end() :], flags=re.MULTILINE)[0] if found else ""
+
+
+def program_of(guide: str) -> str:
+    """The Python blocks that run today, each line at its number in the guide; all other lines are empty."""
+    lines, kept = guide.splitlines(), [NO_NETWORK]
+    inside = False
+    for number, line in enumerate(lines[1:], start=1):
+        if line == "```python":
+            inside = not lines[number + 1].startswith("# planned")
+            kept.append("")
+        else:
+            inside = inside and line != "```"
+            kept.append(line if inside else "")
+    return "\n".join(kept) + "\n"
 
 
 def documents(root: Path) -> Iterator[Path]:
@@ -293,18 +366,77 @@ def test_llms_txt_follows_the_format(index):
     assert [line for line in list_lines(index) if not re.match(r"- \[[^\]]+\]\([^)\s]+\)", line)] == []
 
 
-def test_the_commands_of_the_readme_exist(readme):
-    commands = readme_commands(readme)
-    assert {"init", "doctor"} <= {words[0] for words in commands if words}
+@pytest.mark.parametrize("name", ["README.md", *GUIDES])
+def test_the_commands_of_the_bash_blocks_exist(name):
+    commands = readme_commands(read(name))
+    assert name == "docs/sdk.md" or {"init", "doctor"} <= {words[0] for words in commands if words}
     assert [(words, problem) for words in commands if (problem := command_problem(words))] == []
 
 
-def test_the_readme_disclaims_and_names_no_package_to_install(readme):
+def test_the_guides_describe_every_command_and_every_public_name():
+    commands, names = works_today(read("docs/cli.md")), works_today(read("docs/sdk.md"))
+    assert [path for path in command_paths(app) if not headed(path, commands)] == []
+    held = {module.__name__: headed(module.__name__, names) for module in public_modules()}
+    assert [module for module, text in held.items() if not text] == []
+    missing = [f"{m.__name__}.{n}" for m in public_modules() for n in m.__all__ if not has_word(n, held[m.__name__])]
+    assert missing == []
+
+
+@pytest.mark.parametrize("name", ["docs/quickstart.md", "docs/sdk.md"])
+def test_the_python_blocks_of_the_guides_run(name, tmp_path):
+    guide = read(name)
+    program = program_of(guide)
+    assert "import" in program.split("\n", 1)[1]
+    done = subprocess.run(
+        [sys.executable, "-X", "utf8", "-"],
+        input=program,
+        cwd=tmp_path,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    printed = re.findall(r"^ *print\(.*\)  # (.+)$", program, re.MULTILINE)  # the SDK guide: a comment after each print
+    assert done.stdout.splitlines() == printed or done.stdout in blocks("", guide)  # the quickstart: a block
+
+
+@pytest.mark.parametrize("name", GUIDES)
+def test_what_a_guide_calls_planned_is_marked_and_does_not_exist(name):
+    guide = read(name)
+    marks = [(PLANNED_TEXT, block) for block in blocks("text", guide)]
+    marks += [(PLANNED_PYTHON, block) for block in blocks("python", guide) if block.startswith("# planned")]
+    assert marks
+    assert [first for mark, block in marks if not mark.fullmatch(first := block.split("\n", 1)[0])] == []
+    assert planned_commands(guide)
+    assert [words for words in planned_commands(guide) if exists(words)] == []
+    planned = planned_in_full(read("llms-full.txt"))
+    assert [words for words in planned_commands(guide) if not {words[0], " ".join(words[:2])} & planned] == []
+
+
+def test_the_command_line_guide_shows_every_planned_command():
+    shown = {" ".join(words[:n]) for words in planned_commands(read("docs/cli.md")) for n in (1, 2)}
+    planned = planned_in_full(read("llms-full.txt"))
+    assert {"providers test", "test providers", "data gaps", "trade halt", "wallet revoke", "report"} <= planned
+    assert sorted(planned - shown) == []
+
+
+@pytest.mark.parametrize("name", GUIDES)
+def test_no_block_hides_a_command_from_these_tests(name):
+    guide = read(name)
+    assert {language for language, _ in fences(guide)} <= FENCES
+    assert [words for words in commands_in_output(guide) if command_problem(words)] == []
+
+
+@pytest.mark.parametrize("name", ["README.md", *GUIDES])
+def test_no_document_names_a_package_to_install(name):
+    assert "pip install" not in " ".join(read(name).split())
+
+
+def test_the_readme_disclaims(readme):
     text = " ".join(readme.split())
     assert NAUTECH in text
     assert "no relation to the company CryptoQuant" in text
     assert "financial or legal advice" in text
-    assert "pip install" not in text
 
 
 def test_relative_links_point_to_something():

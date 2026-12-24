@@ -2,7 +2,9 @@
 
 Version 2, 2026-12-24. Status: **approved by the author on 2026-12-24**, with five changes accepted the same day: when
 cross margin is checked (8.3), how often option trades are recorded (7.3 and 6.3), the table `coverage` and the column
-`valid_from_basis` (6.3), and the key `[recorder] option_assets` (13.1).
+`valid_from_basis` (6.3), and the key `[recorder] option_assets` (13.1). Five more were accepted later that day: late block
+trades and the columns of three tables (6.3), what the recorder reads back (7.3), the type of `stops` (10) and the tables of
+plugins (13.1).
 
 This document is the contract for releases 0.1, 0.1.1 and 0.2 (milestones M0 to M5b). Milestones M5c to M8 are an outline: each
 gets its own short spec when its turn comes. Evidence lives in the [research notes](../../research/), mainly the
@@ -226,8 +228,8 @@ into two venues: strategies see `instrument_id` only.
 
 ### 6.3 Tables
 
-Common columns in every table except `downloads` and `coverage`: `venue, instrument_id, source, available_at, first_seen_at, retrieved_at, pit`. Prices and
-sizes are `float64`. Missing is NaN, never 0.
+Common columns in every table except `downloads` and `coverage`: `venue, instrument_id, source, available_at, first_seen_at, retrieved_at, pit`.
+`series`, `asset_daily` and `venue_status` have no `instrument_id`: they do not speak of an instrument. Prices and sizes are `float64`. Missing is NaN, never 0.
 
 | Table | Key | Other columns |
 |---|---|---|
@@ -256,8 +258,8 @@ sizes are `float64`. Missing is NaN, never 0.
   Final rows are unique on their key; revised tables (`series`, `asset_daily`) keep every version.
 - CME open interest is known only at its publication, usually the next UTC day: `available_at` says so.
 - In `trades`, `iv`, `mark` and `index_price` are filled for options only. Deribit can publish a large block trade up to 8 hours late
-  under its original stamp: a back-filled block trade gets `available_at = period_end + 8 h`, and the recorder reads the last
-  8 hours again.
+  under its original stamp: every block trade gets `available_at = period_end + 8 h`, recorded live or not, so that the
+  value does not depend on when it was read, and the recorder reads the last 8 hours again.
 - `bid_iv` and `ask_iv` may be missing; a zero bid or ask is not a quote.
 - Two venues are never spliced into one series. A fallback is another instrument, and the result names it.
 
@@ -382,6 +384,8 @@ per day: Deribit option chain for BTC and ETH (hourly); Deribit option trades (e
 main host keeps only about 25 hours and the history host will be switched off); Binance
 `exchangeInfo` and `fundingInfo` (daily); venue status (hourly); margin tiers (daily, only with a read-only key, since that
 endpoint is signed). Liquidation streams need a permanent connection: `record --stream`, optional.
+Option trades count as complete only 8 hours after they happened. After a stop the recorder reads back at most 7 days, what is
+older is a recorded gap for `data fetch`, and a first run takes the last 24 hours.
 
 The author runs it on an Ubuntu server that stays on. [author] For every user, `schedule` prints the systemd timer, the cron
 line or the Windows task; **installing it is the user's step**. `[recorder] min_free_gb` stops the recorder before the disk is
@@ -529,7 +533,7 @@ class Strategy(Protocol):                       # pure: no clock, no I/O; random
 class Targets:
     decided_at: datetime
     weights: Mapping[str, float]                # instrument_id -> signed share of equity; absent = keep, 0 = close
-    stops: Mapping[str, float] = {}             # distance of the protective stop as a fraction; absent = [guards]
+    stops: Mapping[str, float] = field(default_factory=dict)   # distance of the protective stop as a fraction; absent = [guards]
 ```
 
 - `Context.data` exposes only what `as_of(ctx.now)` allows, and holds no reference to a broker or a Nautilus object. The panel
@@ -1106,6 +1110,7 @@ other table and key below, above all `accounts`, `runs`, `decision`, `backtest`,
 - **Tables.** A table named after something that can be added (`[providers.<name>]`, `[execution.<name>]`, `[accounts.<name>]`,
   `[runs.<name>]`, `[pipelines.<name>]`) may be absent. The file then does not know that name; using it is an error that names the
   missing table, and `doctor` offers to add it, switched off. Every other table must be present, and a present table is complete.
+  A provider that comes from a plugin declares the keys of its own table (`ProviderEntry.keys`), so that they are checked too.
 - Relative paths start at the folder of the TOML file, never at the working folder. Demo and live refuse a relative `state`, and
   `doctor` warns when `state` differs from the shipped value, because two stores do not add up.
 - Every number of sections 7 to 12 that a user may change has a key. Those fixed for safety (the 15 s quote age, the 180 s
@@ -1581,7 +1586,9 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | Additions from the plans of M0 | table `coverage`, column `valid_from_basis`, key `[recorder] option_assets` |
 | Heartbeat, stop distance | Healthchecks.io; 10 % |
 | Numbers of the personal file (16.2, row 10) | given by the author and kept in that file, not here |
-| First venue in demo | Binance spot, then OKX |
+| First venues in demo | Binance spot and OKX, their 14 days at the same time; a failure restarts only the count of its venue |
+| Order after release 0.1 | M4 before M3b |
+| Release 0.1 on PyPI | prepared and tested by me, published on the author's order |
 | Wallet for KyberSwap | a new one, apart from other funds, in its own browser profile |
 | CME history at Databento | not bought: in the author's edition the CME part of notebook 07 has no real rows |
 
