@@ -357,3 +357,24 @@ def test_find_line_gives_nothing_for_a_broken_file():
 
 def test_a_number_too_large_for_a_float_is_judged_like_any_int():
     assert codes(SAMPLE_TEXT.replace("seed = 20260101", "seed = 1" + "0" * 400)) == []
+
+
+@pytest.mark.parametrize(("sign", "code"), [("", "new_version"), ("-", "old_version")])
+def test_a_huge_config_version_is_an_issue_and_not_quoted(sign, code):
+    # tomllib reads any hex integer; Python refuses to print one of more than 4300 digits.
+    data = tomllib.loads("config_version = 0x" + "f" * 5000)
+    data["config_version"] *= -1 if sign else 1
+    (issue,) = validate(data, SAMPLE_TEXT, SAMPLE, today=TODAY)
+    assert (issue.code, issue.path) == (code, "config_version")
+    assert len(issue.message) < 200
+
+
+@pytest.mark.parametrize("text", ["a = " + "9" * 5000, ".".join(["a"] * 3000) + " = 1"], ids=["number", "nesting"])
+def test_find_line_gives_nothing_when_the_parser_gives_up(text):
+    assert find_line(text, "a") is None
+
+
+def test_the_deepest_key_that_tomllib_accepts_is_an_unknown_table():
+    text = SAMPLE_TEXT + ".".join(["a"] * 1000) + " = 1\n"  # inside [providers.deribit]
+    (issue,) = issues(text)
+    assert (issue.code, issue.path, issue.line) == ("unknown_table", "providers.deribit.a", len(text.splitlines()))
