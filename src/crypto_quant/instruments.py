@@ -614,10 +614,8 @@ def _answers(versions: list[_Version], points: list[datetime]) -> list[_Answer]:
             answers.append(_Answer(None))
         elif chosen is not None:
             answers.append(_ended(chosen.spec, point) or _Answer(chosen.spec, assumed=not sighted))
-        elif sighted:
+        else:  # seen, and nothing had started: a point before the first sight and every start is a past end, above
             answers.append(unlisted)
-        else:
-            answers.append(early if early.spec is None else _ended(early.spec, point) or early)
     return answers
 
 

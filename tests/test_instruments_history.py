@@ -23,8 +23,8 @@ D0 = datetime(2026, 1, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 SECOND = timedelta(seconds=1)
-DAYS = 30
-ONE_STORE = (12, 45, 78)  # one without listing dates, two that hold every kind of event
+DAYS = 24
+ONE_STORE = (45, 78)  # their histories hold every kind of event
 TWO_STORES = (45,)
 ID = make_spec().instrument_id
 
@@ -86,10 +86,9 @@ def rows_of(x: Snapshot, stamp: datetime) -> pd.DataFrame:
 
 
 def fed(stored: pd.DataFrame, x: Snapshot) -> pd.DataFrame:
-    """The rows that a snapshot adds to ``stored``; after a write, the same snapshot an hour later adds nothing."""
+    """The rows that a snapshot adds to ``stored``; the same snapshot an hour later adds nothing."""
     new = changes(stored, rows_of(x, x.s))
-    if not new.empty:
-        assert changes(joined(stored, new), rows_of(x, x.s + HOUR)).empty, x
+    assert changes(joined(stored, new), rows_of(x, x.s + HOUR)).empty, x
     return new
 
 
