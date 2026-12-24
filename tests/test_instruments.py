@@ -762,19 +762,28 @@ def test_a_listing_moved_earlier_is_recorded():
         specs.at(spec.instrument_id, day(4))
 
 
-@pytest.mark.parametrize("told", [4, 7])
-def test_a_delayed_listing_is_recorded(told):
+def test_a_delayed_listing_is_recorded():
     spec = make_spec(valid_from=day(5))
     later = replace(spec, valid_from=day(9))
-    stored = recorded((0, spec), (told, later))
-    assert changes(stored, rows_of(later, now=day(told + 1))).empty
+    stored = recorded((0, spec), (4, later))
+    assert changes(stored, rows_of(later, now=day(5))).empty
     specs = Specs(stored)
-    # Told on day 7, what day 6 is, is a reported case of tests/test_instruments_history.py.
-    for number in (6, 8) if told < 6 else (8,):
+    for number in (6, 8):
         with pytest.raises(DataNotFoundError):
             specs.at(spec.instrument_id, day(number))
     assert step_at(specs, 9, spec) == (D("0.01"), False)
     assert specs.only(spec.instrument_id).valid_from == day(9)
+
+
+def test_a_delay_told_after_the_old_date_keeps_what_was_seen():
+    spec = make_spec(valid_from=day(5))
+    specs = Specs(recorded((0, spec), (7, replace(spec, valid_from=day(9)))))
+    assert step_at(specs, 6, spec) == (D("0.01"), False)
+    with pytest.raises(DataNotFoundError, match="ended"):
+        specs.at(spec.instrument_id, day(7))
+    assert step_at(specs, 9, spec) == (D("0.01"), False)
+    with pytest.raises(AmbiguousSpecError):
+        specs.only(spec.instrument_id)
 
 
 def test_a_relisting_announced_ahead_starts_on_its_date():
@@ -814,3 +823,28 @@ def test_specs_of_5000_instruments_are_fast():
     for spec in specs:
         read.at(spec.instrument_id, T0)
     assert time.perf_counter() - start < 5
+
+
+def test_before_the_first_sight_is_the_first_interval(spec):
+    """An instrument whose listing date is unknown: the answer does not reach past the later versions."""
+    changed = replace(spec, qty_step=D("0.1"))
+    specs = Specs(recorded((0, spec), (10, changed), basis="first_seen"))
+    before = specs.at(spec.instrument_id, day(-30))
+    assert (before.spec.qty_step, before.spec.valid_to, before.assumed) == (D("0.01"), day(10), True)
+
+
+def test_what_was_seen_by_then_decides_that_it_was_not_listed():
+    spec = make_spec(valid_from=day(9))
+    specs = Specs(recorded((0, spec), (7, replace(spec, valid_from=day(5)))))
+    with pytest.raises(DataNotFoundError, match="listed"):
+        specs.at(spec.instrument_id, day(6))
+    assert step_at(specs, 7, spec) == (D("0.01"), False)
+
+
+def test_before_the_first_sight_of_an_instrument_that_had_ended_are_its_own_values(spec):
+    """Seen first when it had ended, and back later with other values: before all of it, the values seen first."""
+    ended = replace(spec, valid_to=day(0))
+    back = replace(spec, qty_step=D("0.1"))
+    specs = Specs(recorded((0, ended), (7, back), basis="first_seen"))
+    before = specs.at(spec.instrument_id, day(-30))
+    assert (before.spec.qty_step, before.spec.valid_to, before.assumed) == (D("0.01"), day(0), True)

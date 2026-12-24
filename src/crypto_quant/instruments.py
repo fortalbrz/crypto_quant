@@ -390,14 +390,19 @@ def changes(stored: pd.DataFrame, snapshot: pd.DataFrame) -> pd.DataFrame:
     1. A new instrument is taken as it is.
     2. The stored version has ended and the snapshot has not: a new version from now, or from the listing date of the
        venue when that is later, with a warning.
-    3. The listing date of the venue moved, the old or the new one being after now: the snapshot row as it is; when the
-       date is later than before, also the stored version with ``valid_to`` = its ``valid_from``, an empty interval.
+    3. The snapshot gives the listing date of the venue, it differs from the stored ``valid_from``, and one of the two
+       is after now: the snapshot row as it is. When the date is later than before, also the stored version with
+       ``valid_to`` = the later of its ``valid_from`` and now: a listing that was still ahead did not happen (an empty
+       interval), and an instrument that traded stops now and keeps its past.
     4. A field that differs (not ``read_on`` of the fees), or a planned end that was withdrawn, starts a version now
        (not before an announced ``valid_from``). An end that is new closes the stored version: it is repeated with that
        ``valid_to``, also when the instrument ended before its new values were seen.
 
     An instrument that is not in the snapshot is left alone. A snapshot that is not later than the stored version adds
     nothing, with a warning when it differs.
+
+    ``stored`` must hold the rows of every store: a row says only what differs from the rows given here, so stores that
+    never saw each other's rows miss a value that returns to what one of them saw last.
 
     Args:
         stored: The rows of the table, in any order, with any versions and copies.
@@ -435,7 +440,7 @@ def changes(stored: pd.DataFrame, snapshot: pd.DataFrame) -> pd.DataFrame:
         logger.warning("%s: an instrument that had an end came back", instrument_id)
 
     listed = new["valid_from_basis"] == "venue"
-    dates_differ = listed & (old["valid_from_basis"] == "venue") & (new["valid_from"] != old["valid_from"])
+    dates_differ = listed & (new["valid_from"] != old["valid_from"])
     moved_listing = later & ~back & dates_differ & ((new["valid_from"] > now) | (old["valid_from"] > now))
     delayed = moved_listing & (new["valid_from"] > old["valid_from"])
 
@@ -458,7 +463,7 @@ def changes(stored: pd.DataFrame, snapshot: pd.DataFrame) -> pd.DataFrame:
         start[opened] <= old["valid_from"][opened], "first_seen"
     )
     stamps = ["source", "available_at", "first_seen_at", "retrieved_at", "pit"]
-    retired = old[delayed].assign(valid_to=old["valid_from"][delayed], **{name: new[name][delayed] for name in stamps})
+    retired = old[delayed].assign(valid_to=start[delayed], **{name: new[name][delayed] for name in stamps})
     closing = old[closed].assign(**{name: new[name][closed] for name in [*stamps, "valid_to"]})
     parts = [first, returned, new[moved_listing], retired, changed_rows, closing]
     parts = [part for part in parts if not part.empty]
@@ -575,6 +580,7 @@ def _ended(spec: InstrumentSpec, point: datetime) -> _Answer | None:
 
 def _answers(versions: list[_Version], points: list[datetime]) -> list[_Answer]:
     """The chosen version for the time before the points and for the time from each point on."""
+    first_sight = min(version.seen for version in versions)
     # Before every valid_from: the version with the earliest one, unless that is a listing date of the venue.
     earliest = min(versions, key=lambda v: (v.spec.valid_from, v.seen))
     unlisted = _Answer(None, gone="was not listed yet")
@@ -602,13 +608,16 @@ def _answers(versions: list[_Version], points: list[datetime]) -> list[_Answer]:
             until = ends[ended][1]
             ended += 1
             nothing_until = until if nothing_until is None else max(nothing_until, until)
-        chosen = seen_last or seen_first
+        sighted = point >= first_sight  # then only what had been seen answers
+        chosen = seen_last if sighted else seen_first
         if nothing_until is not None and point < nothing_until:
             answers.append(_Answer(None))
-        elif chosen is None:
-            answers.append(early if early.spec is None else _ended(early.spec, point) or early)
+        elif chosen is not None:
+            answers.append(_ended(chosen.spec, point) or _Answer(chosen.spec, assumed=not sighted))
+        elif sighted:
+            answers.append(unlisted)
         else:
-            answers.append(_ended(chosen.spec, point) or _Answer(chosen.spec, assumed=seen_last is None))
+            answers.append(early if early.spec is None else _ended(early.spec, point) or early)
     return answers
 
 
@@ -640,19 +649,30 @@ def _timeline(versions: list[_Version]) -> _Timeline:
             )
         intervals.append(cast("InstrumentSpec", answers[end - 1].spec))
         position = end
-    if not intervals and answers[0].spec is not None:
-        intervals.append(answers[0].spec)
+    early = answers[0].spec
+    if not intervals:
+        intervals.extend([] if early is None else [early])
+    elif early is not None:
+        # Before every valid_from, the first interval, so that nothing reaches past the later versions. The version from
+        # before is that interval unless it had ended before the first of the others starts: then it keeps its values.
+        following = intervals[0]
+        if following.valid_from > early.valid_from:
+            end = following.valid_from if early.valid_to is None else min(early.valid_to, following.valid_from)
+            following = replace(early, valid_to=end)
+        answers = [replace(found, spec=following) if found.own else found for found in answers]
     return _Timeline(tuple(points), tuple(answers), tuple(intervals))
 
 
 class Specs:
     """The specifications of the table ``instruments``, read by time.
 
-    At ``t`` the answer is the version seen last among those seen by ``t`` that had started by then. Without one, the
-    version seen first among those that had started, marked ``assumed``; before every ``valid_from``, the version with
-    the earliest one, marked ``assumed``, unless that is a listing date of the venue: then not listed yet. An end that
-    was told afterwards also empties the time from that end until it was told; nothing else that was seen after ``t``
-    changes an answer that was given from what had been seen.
+    Once an instrument was seen by ``t``, only the versions seen by ``t`` answer: the one seen last among those that had
+    started by then, and without one it was not listed yet. Only when nothing was seen by ``t`` may a later version
+    answer, marked ``assumed``: the one seen first among those that had started; before every ``valid_from``, the first
+    interval (the earliest version alone when it had ended before the others),
+    unless the earliest version has a listing date of the venue: then not listed yet. An end that was told
+    afterwards also empties the time from that end until it was told; nothing else that was seen after ``t`` changes an
+    answer for a time after the first sight.
     """
 
     def __init__(self, rows: pd.DataFrame) -> None:

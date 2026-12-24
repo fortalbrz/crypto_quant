@@ -256,20 +256,19 @@ to_rows(specs, source=, basis="venue" | "first_seen", now=) -> rows of the table
 A stored row is a version: "seen at retrieved_at: from valid_from until valid_to, these values".
 changes(stored, snapshot) -> only the versions that are new; the snapshot has one row per instrument. Compared with the version
   seen last; the first that applies: a new instrument; a closed one that is open again (new version from now, or from a later
-  listing date; warning); a listing date of the venue that moved, the old or new date ahead (the snapshot row; when later, also
-  the old version with an empty interval); changed values (read_on of the fees does not count), a new or withdrawn end. An end
-  repeats the version with valid_to. Absence closes nothing. A snapshot not later than the stored version adds nothing.
-  An unreadable stored fee schedule counts as different, with a warning.
+  listing date; warning); a listing date of the venue that differs from the stored valid_from, one of the two ahead (the
+  snapshot row; when later, also the stored version ending at its valid_from or now, whichever is later); changed values
+  (read_on of the fees does not count), a new or withdrawn end. An end repeats the version with valid_to. Absence closes
+  nothing. A snapshot not later than the stored version adds nothing. An unreadable stored fee schedule counts as different,
+  with a warning. stored = the rows of EVERY store: stores that never saw each other's rows miss a value that returns.
 Specs(rows)     any order, with versions and copies; an instrument is read on first use, so a bad row stops only it (SchemaError)
-  .at(instrument_id, t) -> SpecAt(spec, assumed): the version seen last among those seen by t that had started by t. Without
-    one, the version seen first among those started: assumed (no version seen by t says it). Before every valid_from: the
-    earliest version, assumed; DataNotFoundError when its valid_from is a listing date of the venue. An end told after it
-    happened also empties the time from the end until it was told. Ended, not listed or unknown: DataNotFoundError. The
-    spec carries the interval of its values; neighbouring versions with equal values are one interval.
+  .at(instrument_id, t) -> SpecAt(spec, assumed): once the instrument was seen by t, only versions seen by t answer: the one
+    seen last among those started by t; none: not listed yet. Only when nothing was seen by t may a later version answer,
+    assumed=True: the one seen first among those started, else (before every valid_from) the first interval (the earliest version alone if it had
+    ended before the others), unless the earliest valid_from is a listing date of the venue. An end told after it happened also empties the time from the end
+    until it was told. Ended, not listed or unknown: DataNotFoundError. The spec carries the interval of its values;
+    neighbouring versions with equal values are one interval.
   .only(instrument_id) -> InstrumentSpec     AmbiguousSpecError when there are several intervals
-  Known limits (xfail tests in tests/test_instruments_history.py): a listing moved earlier and told afterwards is assumed
-  for the days in between; a delay told after the old date empties the days in between; a listing date ahead for an instrument already trading empties its past, or is not recorded after
-  a change; rows of two stores joined can miss what neither wrote.
 AssetMap(reviewed_on, stables, wrapped, tradfi, reused)     load_asset_map() reads instruments.toml, once per process
   .asset_class(ticker) -> stable | wrapped | tradfi | crypto (in no list)     .listing(venue, symbol, t) -> int
   reused: Reuse(venue, symbol, start, listing)
