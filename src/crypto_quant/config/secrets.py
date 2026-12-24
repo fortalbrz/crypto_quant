@@ -1,0 +1,108 @@
+"""The ``.env`` file and the variables of the environment, handed out so that no value is shown by accident.
+
+``os.environ`` is never changed: the values go to whoever asks this object for them.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Literal
+
+from dotenv import dotenv_values
+
+from crypto_quant.errors import ConfigError
+
+LIVE_ACCOUNT = "CRYPTO_QUANT_LIVE_ACCOUNT"  # one of the opt-ins for live: only the real environment may set it
+_LOGGER = logging.getLogger(__name__)
+
+
+class Secret:
+    """A value that shows only when :meth:`reveal` is called."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str) -> None:
+        self._value = value
+
+    def __repr__(self) -> str:
+        """Hide the value; ``str`` and f-strings use this too."""
+        return "Secret(***)"
+
+    def reveal(self) -> str:
+        """Return the value itself."""
+        return self._value
+
+
+class Env:
+    """The variables of the real environment and of one ``.env`` file; the real environment wins."""
+
+    __slots__ = ("_environ", "_file")
+
+    def __init__(self, environ: Mapping[str, str], file: Mapping[str, str]) -> None:
+        self._environ = dict(environ)
+        self._file = dict(file)
+
+    def __repr__(self) -> str:
+        """Show names, never a value; a name with an empty value is left out too, as it may be a pasted key."""
+        return f"Env(file names={tuple(name for name in self.names() if self._file[name])})"
+
+    def get(self, name: str) -> Secret | None:
+        """Return the value of a variable; None when it is not set or empty."""
+        found = self._find(name)
+        return Secret(found[0]) if found else None
+
+    def origin(self, name: str) -> Literal["environment", "file"] | None:
+        """Say where the value of a variable comes from; None when it is not set or empty."""
+        found = self._find(name)
+        return found[1] if found else None
+
+    def names(self) -> tuple[str, ...]:
+        """Return the file's ``NAME=`` names, but none whose value starts with ``=``: that is a padded key."""
+        return tuple(name for name, value in self._file.items() if not value.startswith("="))
+
+    def _find(self, name: str) -> tuple[str, Literal["environment", "file"]] | None:
+        real = self._environ.get(name)
+        if real is None and os.name == "nt":  # Windows ignores the case, and the copy of os.environ is in capitals
+            real = self._environ.get(name.upper())
+        if real:
+            return real, "environment"
+        value = self._file.get(name)
+        return (value, "file") if value else None
+
+
+def read_env(folder: Path, environ: Mapping[str, str]) -> Env:
+    """Read ``folder/.env``, if there is one, beside the variables of the environment.
+
+    Args:
+        folder: The folder of the configuration file; no other folder is searched.
+        environ: The real environment.
+
+    Returns:
+        Both, with variable expansion off, so that a ``$`` in a secret is kept.
+
+    Raises:
+        ConfigError: The file cannot be read or is not UTF-8, or the system refuses the name of the folder.
+    """
+    path = folder / ".env"
+    failure = None
+    found: Mapping[str, str | None] = {}
+    try:
+        found = dotenv_values(path, interpolate=False, encoding="utf-8-sig")
+    except UnicodeDecodeError:  # raised below: this error holds the bytes of the file
+        failure = f"{path} is not a UTF-8 text. Save it as UTF-8 (`>` in Windows PowerShell writes UTF-16)."
+    except OSError as error:
+        failure = f"cannot read {path}: {error.strerror}"
+    except ValueError:  # a null character, or on Windows a name that is too long
+        failure = f"cannot read {str(path)!r}: the system refuses this name."
+    if failure:
+        raise ConfigError(failure)
+    # A name without "=" is dropped: it may be a key that was pasted alone, and names are shown.
+    values = {name: value for name, value in found.items() if value is not None}
+    ignored = [name for name in values if name.upper() == LIVE_ACCOUNT]
+    for name in ignored:
+        del values[name]
+        _LOGGER.warning("%s in %s is ignored: only the real environment may set it", LIVE_ACCOUNT, path)
+    return Env(environ, values)

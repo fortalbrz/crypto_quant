@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Generated, and the same on every system
+docs/configuration.md text eol=lf

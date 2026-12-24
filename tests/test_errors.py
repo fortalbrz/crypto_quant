@@ -1,0 +1,22 @@
+"""Exception hierarchy."""
+
+from __future__ import annotations
+
+import pytest
+
+from crypto_quant import errors
+
+
+@pytest.mark.parametrize(
+    "name", ["BackendError", "ConfigError", "ConfigMissingError", "DataNotFoundError", "DependencyError"]
+)
+def test_every_error_derives_from_the_base(name):
+    assert issubclass(getattr(errors, name), errors.CryptoQuantError)
+
+
+def test_a_missing_file_is_a_configuration_error():
+    assert issubclass(errors.ConfigMissingError, errors.ConfigError)
+
+
+def test_a_missing_dependency_is_an_import_error():
+    assert issubclass(errors.DependencyError, ImportError)

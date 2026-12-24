@@ -5,7 +5,10 @@ Python SDK and studies for crypto trading. Repository: https://github.com/fortal
 Distribution PyCryptoQuant, import crypto_quant, command crypto-quant. No relation to the company CryptoQuant.
 Sister project and model for structure: https://github.com/fortalbrz/commodities_quant (copied from, never imported).
 
-STATUS, 2026-12-24: DESIGN AND PLANS ONLY. No package, no pyproject.toml, no tests, no release on PyPI.
+STATUS, 2026-12-24: DESIGN, PLANS AND A PACKAGE SKELETON; milestone M0a is being built on a branch.
+  What exists: the version, the error classes, the tooling and the tests; of the functions only those of the compute backend and the
+  validation, loading and repair of a configuration and the checks of the machine; of the commands only `--version`,
+  `config show | diff | profile` and `doctor`. No release on PyPI.
   Do not tell a user to install it, import it or run `crypto-quant`; do not write code that depends on it.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
     [implemented]   the code exists; a limit is stated beside the mark
@@ -16,13 +19,19 @@ STATUS, 2026-12-24: DESIGN AND PLANS ONLY. No package, no pyproject.toml, no tes
 </summary>
 
 <implemented>
-tools/gpu_remote.py [implemented; needs the pyproject.toml of M0a to build a wheel, so no run is possible yet]
+tools/gpu_remote.py [implemented; not yet run on the server from this repository]
   Builds the wheel, copies it with tests/ and tools/ to a server over SSH, runs `pytest -m gpu` or --command CMD there, follows the log and
   returns results to build/gpu-runs/<run>/. The SSH host is an alias (default `gpu`) with key login; never a password.
   Options: --host --python --remote-dir --root --include --wheel --timeout --keep --attach RUN --command CMD --pause-service NAME -v;
   arguments after -- go to pytest.
   Exit codes: the payload's own; 21 local build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout, 26 service not paused, 143 SIGTERM.
-Everything else in the repository is text: research notes, design, plans.
+src/crypto_quant/ [implemented: skeleton, backend, configuration, first commands and internal helpers] The version, the error classes,
+  the compute backend of backend.py and the configuration: schema and validation (config/schema.py), loading (config/loader.py), .env
+  (config/secrets.py), the repair and the checks of the machine (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
+  profiles/paper-free.toml (all listed under <python_api>); the command line cli/ (see <cli>); the internal special.py (normal
+  distribution) and _ui.py (console output).
+  With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
+The rest of the repository is research notes, design and plans.
 </implemented>
 
 <ideas>
@@ -68,26 +77,88 @@ A missing extra raises DependencyError with the install command.
 </install>
 
 <python_api>
-# --- errors --- [planned: M0a; the last three rows with M0b]
+# --- errors (errors.py) --- [implemented: the classes; only backend.py and config/ raise any yet]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
-  ConfigMissingError(ConfigError): no TOML file; names the command to run     ConfigInvalidError(ConfigError): .issues, all at once
+  ConfigMissingError(ConfigError): no TOML file; its message names the command to run (`crypto-quant init`, planned)
+  ConfigInvalidError(ConfigError), in config/loader.py: .source, .issues (all at once); the text lists each with its line and points to
+    `crypto-quant doctor`
+
+# --- more errors --- [planned: M0b]
   SchemaError: wrong column, type, duplicate key, stamp without a time zone   StorageError: a write failed, nothing was left behind
   AmbiguousSpecError: a specification read without a date although several exist
   ProviderDisabledError(ConfigError): table missing, enabled = false, or terms not accepted
 Recoverable data problems never raise: they come back as gaps in a Batch and as log lines.
 
-# --- compute backend (backend.py) --- [planned: M0a]
-array_module(device: "cpu" | "cuda") -> numpy | cupy      gpu_available() -> bool      to_numpy(array) -> numpy.ndarray
+# --- compute backend (backend.py) --- [implemented; nothing calls it yet]
+array_module(device: str) -> numpy | cupy      gpu_available() -> bool      to_numpy(array) -> numpy.ndarray      DEVICES = ("cpu", "cuda")
   The device is an argument that comes from [compute] device. No environment variable and no "auto". CPU is the reference.
+  BackendError: a name outside DEVICES, or "cuda" with CuPy installed but no usable card or driver.
+  DependencyError: "cuda" without CuPy (the gpu extra). gpu_available never raises.
+  GPU tests (pytest -m gpu): CPU parity in tests/test_backend.py and tests/test_special.py.
 
-# --- configuration (config/) --- [planned: M0a]
-from crypto_quant import load_settings, Settings
-load_settings(path=None) -> Settings       search order: argument > $CRYPTO_QUANT_CONFIG > ./config.toml; no silent fall-back
-Settings (frozen): source, values (read-only), env, digest (no secret in it), .table(name), .path(name) -> absolute Path
+# --- configuration: schema and validation (config/schema.py) --- [implemented]
+Key(kind, doc, choices=(), minimum=None, maximum=None, unset="never" | "paper", protected=False)
+  kind: str int float bool date list[str]; a date is "" or "YYYY-MM-DD", not after today. protected: doctor never changes it.
+Schema(version, root, tables, named, rules=())     tables must be present and complete; named: group -> name ("*" = any) -> keys, may be absent
+  rules: checks across tables, run only when all else is valid
+Issue(code, path, line, message, suggestion=None)     its message never quotes a text of the file
+  code: syntax missing_key missing_table unknown_key unknown_table wrong_type bad_value unset old_version new_version
+SCHEMA (version 1): config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute] device n_jobs seed
+validate(data, text, schema=SCHEMA, *, today=None) -> tuple[Issue, ...]     data from tomllib; all issues at once, another version alone
+find_line(text, path) -> int | None     1-based; an absent key gives the header of its table; None when no line is certain
+join_path(parts) -> str     names joined by dots, quoted where TOML needs it;  split_path(path) -> names, () for no path
+statements(lines) -> (start, end, data up to there) of each statement; a blank or comment line is one of its own
+
+# --- configuration: loading (config/loader.py, config/secrets.py) --- [implemented]
+from crypto_quant import load_settings, Settings          the rest is imported from the two modules
+load_settings(path=None, *, schema=SCHEMA) -> Settings     reads the file and the .env beside it; ConfigMissingError, ConfigInvalidError
+locate(path, environ, cwd) -> Path     argument > $CRYPTO_QUANT_CONFIG (empty = not set) > ./config.toml; no silent fall-back; ~ expanded
+read_document(source) -> (text, data)     no schema check; UTF-8, byte order mark allowed; any error of the text is one "syntax" issue
+parse_text(text) -> data | Issue          the same check of a text
+profile_text(name="paper-free") -> str     a shipped profile; an unknown name: ConfigError
+Settings (frozen): source, values (read-only, lists are tuples), env, digest (sha256 of the values; no comment, no variable),
+  .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path
   Relative paths start at the folder of the TOML file, never at the working folder.
-Env.get(name) -> Secret | None; Secret.reveal() -> str; repr and str of both hide the value.
-repair(text, schema, profile) -> Repair(text, changes, left)      pure; what `doctor` runs
+read_env(folder, environ) -> Env     only folder/.env; no expansion; not UTF-8: ConfigError; CRYPTO_QUANT_LIVE_ACCOUNT in it is ignored
+Env.get(name) -> Secret | None; .origin(name) -> "environment" | "file" | None; .names() of the file (none whose value starts with "=": a padded key). Empty = not set.
+  A variable of the real environment that is empty does not hide the value of the file.
+Secret.reveal() -> str; repr and str of Secret and Env hide every value.
+
+# --- configuration: reference and comparison (config/reference.py) --- [implemented]
+render_reference(schema, profile) -> str     the Markdown page: each key, what it may hold, its default in the profile, its meaning
+write_reference(path)     docs/configuration.md of this release, UTF-8 with \n;  python -m crypto_quant.config.reference PATH
+differences(values, profile_values) -> ((path, yours, shipped), ...)     every leaf; an absent side is None; lists are lists
+  a bool never equals a number, 10 equals 10.0; an empty table of one side only is listed as {}
+plain(value) -> dicts and lists instead of read-only tables and tuples
+
+# --- configuration: repair (config/doctor.py) --- [implemented]
+repair(text, schema, profile) -> Repair(text, changes, left)     pure, never raises for a bad file; what `doctor` runs. profile is its TOML text.
+  changes: Change(path, line | None, what), naming keys, never values; left: Issue, what the user decides (lines of the new text)
+  In this order: rename an unknown key (one close match, that key missing); take the quotes from a text that is exactly an int, float or
+  bool; add a missing key or table with value and comment of the profile; bring an old version up (MIGRATIONS, empty today; an
+  upgrade that touches a protected key is dropped, and an old file is upgraded before the other three, which then run).
+  A protected key is never renamed or converted; a missing one gets the inactive value of the profile. Each edit is checked: the new data
+  is the old data plus that edit, else it is dropped. Left, too: a missing key of a table without a [header] of its own, a key inside { }
+  to rename, a key or table that the profile does not have. No named table is added. Nothing unprotected is added beside an
+  unknown name that looks like it; both stay in left.
+write_atomic(path, data)     temporary file in the same folder, then os.replace; ConfigError, and the old file stays
+  The file and its backup keep the mode (never wider while written); on Windows they take the access rights of the folder.
+write_with_backup(source, text, now) -> Path     copies to <name>.bak-YYYYMMDD-HHMMSS[-n] (never overwritten), then write_atomic (UTF-8)
+read_bytes(source) -> bytes     ConfigMissingError, ConfigError
+
+# --- configuration: checks of the machine (config/doctor.py) --- [implemented]
+Finding(name, status="ok" | "warn" | "problem", detail)     no detail holds the value of a variable
+Check = Callable[[Settings], Iterable[Finding]]     reads the machine; writes nothing but a temporary file that is removed at once
+CHECKS: tuple[Check, ...]     today: check_variables, check_compute, check_store, check_git, check_env_rights; M0c adds source access, M4 the clock and the extra trade
+check_machine(settings, checks=CHECKS) -> tuple[Finding, ...]     a check that raises is a problem with the class of the error only
+  variables: every non-empty key ending in _env of a table without enabled = false names a set variable; the detail says from where.
+    The name is shown only when the variable is set or looks like a name (capitals), else the path of the key.
+  compute: array_module(device) works.  store: the nearest existing parent of paths.store can be written; disk: warn below 5 GB free.
+  git: problem when git tracks the configuration file or the .env beside it; no git, no repository, or git failing: ok.
+    git is taken only from a full-path folder of PATH, never the current folder or that of the file (Windows: git.exe only). It gets no other
+    variables than it needs, and runs no file monitor, hook or pager that the repository configures, and fetches nothing.
+  .env: warn when group or others can read it (not on Windows).
 
 # --- time and tables (models.py) --- [planned: M0b]
 Time columns, the only names used, all timestamp[us, UTC]:
@@ -221,9 +292,22 @@ Delisted perpetual: mean index of the last 30 minutes. Delisted spot long: -50 %
 </accounting>
 
 <cli>
-[planned: the milestone of each group is in brackets] Common options: --config --dry-run --resume --json.
+[implemented: --version, config show | diff | profile, doctor (cli/)] [planned: the rest; the milestone of each group is in brackets]
+Common options: --config --dry-run --resume --json (today --config on config show, diff and doctor; --json on the same three).
 Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard.
-configuration  [M0a] init [--defaults], doctor [--check], config show | diff | profile
+configuration  [implemented] config show [--config PATH] [--json] | diff [--config PATH] [--json] | profile
+                 show: {"source": path, "values": {...}}; diff: [{"key", "yours", "shipped"}], null = absent; profile: the shipped file.
+                 Results on stdout, messages on stderr; --json is one plain ASCII document. No value of .env or the environment is printed.
+                 Exit 3 for a configuration error, 1 for another error of the package.
+               [implemented] doctor [--config PATH] [--check] [--json]     repairs the file: lists changes and what you decide, shows a
+                 diff, asks, writes a backup. Then, on a valid file, the checks of the machine (check_machine).
+                 --check, or no terminal: nothing written. No answer is "no". A missing file: run init.
+                 --json: like --check, one document {"issues": [{code, path, line, message, suggestion}], "findings": [{name, status,
+                 detail}]}; a wrong file has no findings, a missing or unreadable one is an error on stderr.
+                 Exit 0: no problem; 1: a check of the machine found a problem; 3: the file is or stays wrong (the checks are skipped),
+                 was declined or could not be written.
+                 [planned: M0c, M4] the checks of the sources and of the clock.
+               [planned: M0a] init [--defaults]
 data           [M0b] providers list | test, test providers [NAME]
                [M0c] record (--stream with M8), schedule, data fetch [--source --table --start --resume] | status | gaps | licences
                `record` takes one snapshot of each configured item and exits; a timer calls it; `schedule` prints the timer and installs nothing
@@ -243,6 +327,8 @@ output         [M3b] serve     [M4] records export --month YYYY-MM     [mileston
 
 <config>
 [planned: each table comes with the milestone of its feature] One TOML file; `init` writes it, `doctor` repairs it with a diff and a backup.
+[implemented: config_version, mode, [paths] store extra_stores, [compute], the profile paper-free.toml, the two CRYPTO_QUANT_ variables and
+  the .env rules below; `doctor` repairs the file and checks the machine; `init` is not written]
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
 Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
   table of a later release is an unknown key, so an error: start from `init`, never from this list.
