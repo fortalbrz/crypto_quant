@@ -54,6 +54,7 @@ The research notes are of 2026-12-24; where the body of a note and its own Verif
 ## Code
 
 - [tools/gpu_remote.py](tools/gpu_remote.py): run tests or a benchmark of the newest build on a remote NVIDIA GPU over SSH; written, not yet run on the server from this repository
+- [Remote GPU runs](docs/gpu-remote.md): what the server needs, options, exit codes, results and attaching to a run
 
 ## Optional
 
