@@ -87,8 +87,8 @@ Missing market data will not be an error. A provider will return the rows that i
 | [Normal distribution](#crypto_quantspecial) | `special` | works today |
 | [Time and tables](#crypto_quantmodels) | `models` | works today |
 | [Instruments](#crypto_quantinstruments): dated specifications, assets, fees | `instruments` | works today |
+| [Licences](#crypto_quantlicence): what a source allows, values that keep their sources | `licence` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
-| [Licences](#licences) | `licence` | planned, M0b |
 | [Store and coverage](#store-and-coverage) | `storage`, `coverage` | planned, M0b |
 | [Providers](#providers): protocols, registry, synthetic market | `providers` | planned, M0b |
 | [Tests for a data provider](#tests-for-a-data-provider) | `testing` | planned, M0b |
@@ -147,7 +147,7 @@ create_file(Path("config.toml"), profile_text().encode())
 The package itself holds the names that most scripts need. Both `load_settings` and `Settings` are described under
 [crypto_quant.config.loader](#crypto_quantconfigloader), and the errors under [crypto_quant.errors](#crypto_quanterrors):
 `AmbiguousSpecError`, `BackendError`, `ConfigError`, `ConfigExistsError`, `ConfigMissingError`, `CryptoQuantError`,
-`DataNotFoundError`, `DependencyError`, `SchemaError`, `StorageError`. `__version__` is the version as a text.
+`DataArgumentError`, `DataNotFoundError`, `DependencyError`, `SchemaError`, `StorageError`. `__version__` is the version as a text.
 
 ```python
 import crypto_quant
@@ -172,8 +172,9 @@ The error classes. They take a message, like every Python exception.
 | `ConfigMissingError` | `ConfigError` | there is no configuration file |
 | `ConfigExistsError` | `ConfigError` | something is already where a new file would go; it is never overwritten |
 | `DependencyError` | `CryptoQuantError`, `ImportError` | an optional library is not installed; the message has the command that adds it |
+| `DataArgumentError` | `CryptoQuantError`, `TypeError` | data whose sources cannot be kept, see [licences](#crypto_quantlicence) |
 | `DataNotFoundError` | `CryptoQuantError` | the data that you named does not exist |
-| `SchemaError` | `CryptoQuantError` | a row, an id or a stamp has the wrong form |
+| `SchemaError` | `CryptoQuantError` | a row, an id, a stamp or a record has the wrong form |
 | `StorageError` | `CryptoQuantError` | a write to the store failed; nothing raises it before M0b |
 | `AmbiguousSpecError` | `CryptoQuantError` | an instrument has several specifications and you gave no date |
 
@@ -1100,6 +1101,84 @@ except DataNotFoundError as error:
 assert message == "no standard fees are known for 'demo', 'spot'"
 ```
 
+### crypto_quant.licence
+
+What you may do with the rows of a source, and values that remember which sources they came from. A source is named by provider and
+endpoint family, such as `demo:archive`. A permission that nobody stated counts as no, and a value whose sources are not known counts
+as private. No provider has a licence record yet, so you write the records yourself. From M1 on the services will enforce them.
+
+**`Licence(*, storage: str, redistribute: bool = False, publish_charts: bool = False, allow_ml: bool = False, allow_index: bool = False, commercial: bool = False, share_models: bool = False, automated: bool = False, retention: str = "unknown", terms_url: str, read_on: date)`**
+
+What the terms of one source allow, as somebody read them on `read_on` at `terms_url`. It is frozen and takes names only. `storage` is
+`allowed`, `local` or `none`; `retention` is `perpetual`, `while_account_open`, `delete_on_cancel` or `unknown`. Raises `SchemaError`
+for a permission that is not a `bool`, another `storage` or `retention`, an empty `terms_url`, or a `read_on` that is no plain date.
+
+**`Sourced(value: T, sources: frozenset[str])`**
+
+A value and the sources it came from; the empty set means that they are unknown. It is frozen. Two of them that hold frames cannot be
+compared with `==`, and one that holds a frame cannot be hashed. Raises `SchemaError` for sources that are no set of names, and for a
+value that is or holds a `Sourced`.
+
+**`from_frame(frame: pd.DataFrame) -> Sourced[pd.DataFrame]`**
+
+Takes the sources of rows from their column `source`. The result holds a shallow copy of the frame: what you assign to your frame
+afterwards does not reach it, but a write through `frame[column].array` does. Without exactly one column `source`, without a row, or
+with a value that is missing, blank or no text, the sources are unknown. Raises `SchemaError` for anything but a `DataFrame`, and
+`DataArgumentError` for a cell that cannot be copied. Use it on rows as read, before any other operation, and not on the value of a
+derived result: it cannot see that values of another source were put into rows that kept their own name.
+
+**`derive(function: Callable[..., T], /, *inputs: object, **options: Any) -> Sourced[T]`**
+
+Calls `function` on the values of the inputs, then the options, and returns the result with the union of the sources. Give all data as
+inputs, each a `Sourced`; several frames go one by one: `derive(lambda *frames: pd.concat(frames), a, b)`. The function gets a copy of
+each value, so that what it changes in place stays in the result. The sources are unknown without an input, or when one input has
+none. What the function raises passes through. Raises `DataArgumentError`, without calling the function, when an option is or holds
+data (a frame, a series, an array, a `Sourced`), when a bound method or a `partial` given as the function carries data, or when an
+input cannot be copied. Raises `SchemaError` when the function returns a container that holds a `Sourced`.
+
+`derive` cannot see:
+
+- data that the function reaches by itself: a closure, a global, a file, a fitted model;
+- a method of an object that holds data, such as `frame.a.str.upper`;
+- data inside an object of another kind that you give as an option;
+- a number that you computed from private data and give as an option.
+
+**`output_class(sources: frozenset[str], licences: Mapping[str, Licence]) -> OutputClass`**
+
+Says what of a result may be committed; the strictest source wins. `OutputClass` is `open` (every source may be redistributed and its
+charts published: interactive charts), `chart-only` (every source allows charts: pictures and aggregates) or `local` (anything else:
+nothing). A source without a licence or with `storage="none"`, and the empty set, are `local`. Raises `SchemaError` when `sources` is
+no set.
+
+```python
+import pandas as pd
+
+from crypto_quant import DataArgumentError
+from crypto_quant.licence import Licence, Sourced, derive, from_frame, output_class
+
+record = {"storage": "local", "terms_url": "https://example.org/terms", "read_on": date(2026, 1, 1)}
+licences = {
+    "demo:archive": Licence(**record, publish_charts=True),
+    "demo:rest": Licence(**record),
+}
+closes = from_frame(pd.DataFrame({"t": [1, 2], "close": [100.0, 101.0], "source": ["demo:archive"] * 2}))
+volumes = from_frame(pd.DataFrame({"t": [1, 2], "volume": [5.0, 7.0], "source": ["demo:rest"] * 2}))
+print(output_class(closes.sources, licences))  # chart-only
+
+joined = derive(pd.merge, closes, volumes, on="t")
+assert joined.sources == {"demo:archive", "demo:rest"}
+print(output_class(joined.sources, licences))  # local
+
+total = derive(lambda frame: frame["close"].sum(), closes)
+assert total == Sourced(201.0, frozenset({"demo:archive"}))
+
+try:
+    derive(pd.merge, closes, right=volumes.value, on="t")
+except DataArgumentError as error:
+    message = str(error)
+assert message == "option 'right' holds data, whose sources would be lost: pass it as an input"
+```
+
 ### crypto_quant.profiles
 
 The folder of the shipped TOML files. It exports nothing: its `__all__` is empty. Today it holds one profile, `paper-free`. Read it with
@@ -1128,22 +1207,6 @@ assert 'mode = "paper"' in profile_text("paper-free")
 
 M0b also adds the error `ProviderDisabledError`, a `ConfigError`: the provider has no table, is off, or you have not accepted its
 terms.
-
-#### Licences
-
-Says what you may do with the rows of a source: store, share, draw, use for an index or for machine learning. A permission that nobody
-stated counts as no. A value keeps the set of its sources, and a result takes the strictest one. A result whose sources are not known
-counts as private.
-
-```python
-# planned: M0b - does not run yet
-from crypto_quant.licence import Sourced, derive, output_class
-
-aaa = Sourced(100.0, frozenset({"demo:archive"}))
-bbb = Sourced(40.0, frozenset({"other:rest"}))
-total = derive(lambda x, y: x + y, aaa, bbb)  # keeps both sources
-output_class(total.sources, licences)  # "open", "chart-only" or "local"; licences maps a source to its Licence
-```
 
 #### Store and coverage
 

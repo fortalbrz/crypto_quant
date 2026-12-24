@@ -87,7 +87,7 @@ A missing extra raises DependencyError with the command that adds it.
 # --- errors (errors.py, config/loader.py) --- [implemented: the classes; no code raises StorageError yet]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
-  DataArgumentError (also TypeError): data given to derive as an option
+  DataArgumentError (also TypeError): data whose sources derive or from_frame cannot keep
   ConfigMissingError(ConfigError): no TOML file; its message names the command to run (`crypto-quant init`)
   ConfigExistsError(ConfigError): something is already where a new file would be written; it is never overwritten
   ConfigInvalidError(ConfigError), in config/loader.py: .source, .issues (all at once); the text lists each with its line and points to
@@ -282,15 +282,18 @@ Licence(storage, redistribute, publish_charts, allow_ml, allow_index, commercial
   An unknown permission is False (retention "unknown"); storage, terms_url and read_on have no default. A permission that is no bool,
   another storage or retention, an empty terms_url or a read_on that is no plain date (a datetime is none): SchemaError.
 Sourced(value, sources)  frozen; sources is a frozenset of non-empty texts such as "binance:rest"; the empty set means unknown.
-  A set is taken as a frozenset; a text, a list or a Sourced as value: SchemaError.
-from_frame(frame) -> Sourced of the frame, from its column source; no column, two of that name, no row, or a value that is
+  A set is taken as a frozenset; a text or a list as sources, or a value that is or holds (list, tuple, set, mapping) a Sourced:
+  SchemaError.
+from_frame(frame) -> Sourced of a shallow copy of the frame (no DataFrame: SchemaError), sources from its column source; no column, two of that name, no row, or a value that is
   missing, blank or no text: the empty set. For a frame as read from the store or of a Batch, before any other operation.
 derive(function, *inputs, **options) -> Sourced with the union of the sources; no input, or one that is no Sourced or has no
-  sources: the empty set. The function gets the plain values; a Sourced that it returns is joined, never nested. An option that
-  is or holds (list, tuple, set, mapping) a Sourced, frame, series, index or array: DataArgumentError (a TypeError). It does not
-  see data that the function reaches by itself.
+  sources: the empty set. The function gets copies of the values, so a change in place never reaches an input; a Sourced that it
+  returns is joined, never nested. DataArgumentError (a TypeError) before the call: an option that is or holds (list, tuple, set,
+  mapping, deque) a Sourced, frame, series, index, array or buffer; a bound method or partial that carries such data; an input
+  that cannot be copied. It does not see data that the function reaches by itself, or a number computed from private data.
 output_class(sources, licences) -> OutputClass = "open" (every source redistribute and publish_charts) | "chart-only" (every
   source publish_charts) | "local" (anything else, a source without a licence or with storage "none", the empty set).
+  sources that are no set: SchemaError.
 
 # --- store (storage.py, coverage.py) --- [planned: M0b]
 Store(root, extra=()).append(table, frame) -> paths     .append_batch(table, batch)

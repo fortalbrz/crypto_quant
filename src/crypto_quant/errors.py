@@ -40,7 +40,7 @@ class DependencyError(CryptoQuantError, ImportError):
 
 
 class DataArgumentError(CryptoQuantError, TypeError):
-    """Data was given as an option, where the sources it came from would be lost; it must be an input."""
+    """Data whose sources cannot be kept: in an option or in the function, or a value that cannot be copied."""
 
 
 class DataNotFoundError(CryptoQuantError):
