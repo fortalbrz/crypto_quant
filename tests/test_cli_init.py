@@ -304,3 +304,12 @@ def test_input_that_is_not_text_is_asked_again(tmp_path):
 def test_importing_the_package_does_not_import_the_wizard():
     code = "import sys, crypto_quant; assert 'crypto_quant.config.wizard' not in sys.modules"
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0  # ruff: ignore[subprocess-without-shell-equals-true]
+
+
+@pytest.mark.parametrize("command", [("config", "show"), ("doctor",)])
+def test_the_input_ends_after_the_offer_was_accepted(empty_folder, terminal, command):
+    result = run(*command, input="y\n")
+    assert result.exit_code == 1
+    assert "nothing was written" in result.output
+    assert "Traceback" not in result.output
+    assert list(empty_folder.iterdir()) == []
