@@ -1,6 +1,8 @@
 # crypto-quant: design
 
-Version 2, 2026-12-24. Status: **waiting for the author's approval**. No package code exists yet.
+Version 2, 2026-12-24. Status: **approved by the author on 2026-12-24**, with five changes accepted the same day: when
+cross margin is checked (8.3), how often option trades are recorded (7.3 and 6.3), the table `coverage` and the column
+`valid_from_basis` (6.3), and the key `[recorder] option_assets` (13.1).
 
 This document is the contract for releases 0.1, 0.1.1 and 0.2 (milestones M0 to M5b). Milestones M5c to M8 are an outline: each
 gets its own short spec when its turn comes. Evidence lives in the [research notes](../../research/), mainly the
@@ -224,12 +226,12 @@ into two venues: strategies see `instrument_id` only.
 
 ### 6.3 Tables
 
-Common columns in every table: `venue, instrument_id, source, available_at, first_seen_at, retrieved_at, pit`. Prices and
+Common columns in every table except `downloads` and `coverage`: `venue, instrument_id, source, available_at, first_seen_at, retrieved_at, pit`. Prices and
 sizes are `float64`. Missing is NaN, never 0.
 
 | Table | Key | Other columns |
 |---|---|---|
-| `instruments` | instrument_id, valid_from | the fields of 6.2 |
+| `instruments` | instrument_id, valid_from | the fields of 6.2, valid_from_basis (`venue`: listing date given by the venue; `first_seen`: only when we first saw it) |
 | `bars` | instrument_id, price_type, interval, period_start | period_end, open, high, low, close, volume_base, volume_quote, trades, taker_buy_base, is_final |
 | `funding` | instrument_id, kind, period_end | ts_raw, rate, interval_h, ref_price, ref_kind |
 | `open_interest` | instrument_id, period_end | oi_base (one side), oi_quote, raw_value, raw_unit, sides_raw |
@@ -241,6 +243,7 @@ sizes are `float64`. Missing is NaN, never 0.
 | `trades` | instrument_id, venue_trade_id | ts_raw, period_end, price, price_unit, qty_base, raw_qty, raw_unit, side (of the taker), iv, mark, index_price, is_block, is_liquidation |
 | `liquidations` | instrument_id, period_end, venue_event_id | side, qty_base, price, completeness (full, sampled, unknown) |
 | `downloads` | url, retrieved_at | bytes, sha256, terms_version, rows |
+| `coverage` | item, venue, scope, start, end, retrieved_at | state (done, gap), reason, detail, rows, bytes: what was asked for and what came back; read by `data gaps`, `--resume` and the recorder |
 | `ptax` | period_end | buy, sell (BRL per USD), bulletin |
 | `tax_events` | event_id | operation, asset_out, qty_out, asset_in, qty_in (decimal text), price, fee, fee_asset, usd_value, usd_source, ptax_sell, ptax_date, rate_rule, brl_value, brl_fee, legal_entity, country, custodian, tax_regime, venue_ref, local_day |
 
@@ -253,7 +256,7 @@ sizes are `float64`. Missing is NaN, never 0.
   Final rows are unique on their key; revised tables (`series`, `asset_daily`) keep every version.
 - CME open interest is known only at its publication, usually the next UTC day: `available_at` says so.
 - In `trades`, `iv`, `mark` and `index_price` are filled for options only. Deribit can publish a large block trade up to 8 hours late
-  under its original stamp: a back-filled block trade gets `available_at = period_end + 8 h`, and the daily item reads the last
+  under its original stamp: a back-filled block trade gets `available_at = period_end + 8 h`, and the recorder reads the last
   8 hours again.
 - `bid_iv` and `ask_iv` may be missing; a zero bid or ask is not a quote.
 - Two venues are never spliced into one series. A fallback is another instrument, and the result names it.
@@ -375,7 +378,8 @@ on which **they** read and accepted its terms (`accept_terms`); `init` and `doct
 
 `crypto-quant record` takes one snapshot of each configured item and exits; a scheduler calls it. This survives restarts and
 needs no daemon. It is append-only, writes to the store, and logs every missed slot as a gap. Items, in order of what is lost
-per day: Deribit option chain for BTC and ETH (hourly); Deribit option trades (daily, after the back-fill); Binance
+per day: Deribit option chain for BTC and ETH (hourly); Deribit option trades (every 12 hours, each time from 8 hours before the last read, because the
+main host keeps only about 25 hours and the history host will be switched off); Binance
 `exchangeInfo` and `fundingInfo` (daily); venue status (hourly); margin tiers (daily, only with a read-only key, since that
 endpoint is signed). Liquidation streams need a permanent connection: `record --stream`, optional.
 
@@ -468,7 +472,9 @@ against known answers, on Windows and on Linux.
 - Liquidation triggers on mark, never on last. Isolated prices, linear: long `(qP0 - W) / (q(1 - mm))`, short
   `(W + qP0) / (q(1 + mm))`; inverse with notional `Q`: long `Q(1 + mm) / (W + Q/P0)`, short `Q(1 - mm) / (Q/P0 - W)`.
   There is no liquidation price for an inverse short with `W >= Q/P0`, nor for a linear long with `W >= qP0`. Cross margin
-  tests `E < sum(mm_i notional_i)` at every mark; with several positions this part was not tested yet and is an M2 test.
+  tests `E < sum(mm_i notional_i)` **once per instant, after all marks of that instant**: a test after each single mark liquidates a
+  hedged account by mistake. The loss is shared by maintenance margin. Linear legs were tested against an exact ledger; inverse
+  legs, other collateral and partial liquidation are M2 tests. [author: the timing]
 - Auto-deleveraging is not predicted. A scenario hook closes a share (25, 50, 100 %) of the winning legs at a given price.
 - Impact is pluggable. Default `0.9 sigma_D sqrt(Q / V_D)` with trailing inputs, shown next to the Hyperliquid 2025-26
   curves; a capacity claim must hold under both.
@@ -1164,6 +1170,7 @@ accept_terms = ""
 
 [recorder]
 items = []                              # option_chain, option_trades, instruments, status, margin_tiers
+option_assets = ["BTC", "ETH"]          # coins whose options are recorded
 min_free_gb = 5
 heartbeat_url_env = ""
 
@@ -1569,6 +1576,14 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | Brazilian studies | in; B3 rows only if allowed (they are not: 15.3) |
 | Name | PyCryptoQuant |
 | Demo keys | the author creates them later; until then the venues refuse live |
+| Cross margin | checked once per instant, after all marks of that instant (8.3) |
+| Recording of option trades | every 12 hours (7.3) |
+| Additions from the plans of M0 | table `coverage`, column `valid_from_basis`, key `[recorder] option_assets` |
+| Heartbeat, stop distance | Healthchecks.io; 10 % |
+| Numbers of the personal file (16.2, row 10) | given by the author and kept in that file, not here |
+| First venue in demo | Binance spot, then OKX |
+| Wallet for KyberSwap | a new one, apart from other funds, in its own browser profile |
+| CME history at Databento | not bought: in the author's edition the CME part of notebook 07 has no real rows |
 
 ### 16.2 Open, with the default used until the author says otherwise
 
@@ -1583,7 +1598,7 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | 7 | Paid connectors in v1 | Databento and Tardis, labelled `experimental` |
 | 8 | Limits: 100 USD gross and 10 USD daily loss are read as **totals** over all venues and the wallet | totals; a breach halts every run |
 | 9 | A coin bought through KyberSwap has no stop, and while halted `wallet swap` does not sell it either; after a daily loss breach that lasts at least until 00:00 UTC | accepted: a warning before each buy states both, size bounded by `max_position_notional`; the user can still sell outside the package |
-| 10 | Numbers that the author has not given: `max_drawdown` (total loss, so that small daily losses cannot add up without end), `max_position_notional`, `max_open_orders`, `max_orders_per_minute`, `max_daily_cost`, `max_live_vs_sim` (a breach halts every run) and `capital` per run | the keys exist; demo and live refuse to start until the author types them, and the run of M4 needs the limits |
+| 10 | Numbers that only the user can give (the author gave theirs on 2026-12-24): `max_drawdown` (total loss, so that small daily losses cannot add up without end), `max_position_notional`, `max_open_orders`, `max_orders_per_minute`, `max_daily_cost`, `max_live_vs_sim` (a breach halts every run) and `capital` per run | the keys exist; demo and live refuse to start until the author types them, and the run of M4 needs the limits |
 | 11 | HALTED, and the venue refuses the missing stop | nothing is sold; repeated alert; the operator closes that run with `trade halt --flatten --run <name>` (without `--run` it closes the positions of **every** run) |
 | 12 | May a run enter again after its stop fired? | only after the target was 0 or changed sign, or the operator clears it |
 | 13 | Width of the price collar and age of its reference | 1 % and 10 s |

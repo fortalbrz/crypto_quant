@@ -31,7 +31,8 @@ No approval, default or recommended option covers these. Queue them in "Pergunta
   store over SSH. Reading its status is fine. Do not edit the author's `config.toml` or `.env`, and never print a secret.
 - **Design approval.** Until the author approves the design document, write no package code: research, notes and the document
   itself may go on. A later change to an approved design also waits for the author.
-- **Publishing.** No PyPI release, GitHub release, pull request merge or change of repository settings.
+- **Publishing.** No PyPI release, GitHub release or change of repository settings. No pull request merge, except the pull request
+  of a milestone whose tests, CI and independent review have all passed (allowed by the author on 2026-12-24).
 - **Restricted data.** Nothing from `data/vendor/`, `data/store/` or a source without `redistribute` enters a commit.
 
 If a live bot is running and looks wrong (a breach, a missing stop, no heartbeat), use only what stops risk:
@@ -205,8 +206,8 @@ uv run python tools/gpu_remote.py --attach <run>                    # follow an 
 
 1. **Check that the card is free**, right before each launch:
    `ssh -o BatchMode=yes gpu "nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv"` must list no process.
-   The lock of the script covers only the runs of this project. The author's thesis project uses the same card from its own
-   folder (`~/simone-gpu`): never touch that folder or its runs. If the card is busy, wait for the next heartbeat.
+   The lock of the script covers only the runs of this project. Other projects of the author use the same card from their
+   own folders: on the server touch only `~/crypto-quant-gpu` and the runs of this project. If the card is busy, wait for the next heartbeat.
 2. **When to use it:** GPU tests, GPU benchmarks, and large sweeps or bootstraps that do not fit or would block the local card.
    The CPU stays the reference: compare a sample of the results within the stated tolerance.
 3. **Leave room for the bot and the recorder.** The server has 15 GB of memory and little free disk. While either of them runs
@@ -228,7 +229,7 @@ uv run python tools/gpu_remote.py --attach <run>                    # follow an 
 | "I will commit it all at the end" | Commit after every improvement; push too if the period allows it |
 | "It is only 25 USD, the limits cover it" | No real order while the author is away, whatever the size |
 | "The key is there, so live testing is allowed" | A key is not a permission; stay in paper |
-| "The 3090 must be free by now" | Check it right before the launch; the thesis project shares it |
+| "The 3090 must be free by now" | Check it right before the launch; other projects share it |
 | "The limit has surely reset; relaunch everything" | Resume one run, then one per heartbeat |
 | "That run looks stuck; start it again" | Resume it by run ID; never start a second copy |
 | "The commits explain themselves" | Update the STATE block and the report every time something changes |

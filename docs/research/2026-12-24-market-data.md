@@ -546,3 +546,30 @@ and formulas were recomputed in a scratch script.
 
 **Not re-checked:** Yahoo (its terms bar scripts), Kraken, Bitstamp, dYdX, CoinPaprika, CoinDesk and Bybit 6.7 texts,
 OKX archive gaps, the 895-day Hyperliquid comparison, Coinbase effective date.
+
+## Addendum: sizes, retention and paging for the recorder (2026-12-24, measured)
+
+Public endpoints, no key, one call each; only names, counts and sizes were kept. One day, one place, so sizes are an estimate.
+
+| Item | One call | Parquet, zstd | Per day |
+|---|---|---|---|
+| Deribit option chain, BTC and ETH, `get_book_summary_by_currency` | 1,044 + 810 rows, 1.0 MB of JSON, 0.3 s each | 122 kB with every field | 2.9 MB at one call an hour |
+| Deribit option trades, BTC and ETH | 1,000 rows a page | 169 kB for 20 h (4,164 + 1,914 trades, 9 columns) | about 0.2 MB |
+| Binance `exchangeInfo`, spot and USD-M, and `fundingInfo` | 18.3 MB, 1.2 MB, 0.1 MB | 0.3 MB for a full snapshot | less, because only changed rows are stored |
+
+So about 3.5 MB a day, or 1.3 GB a year, before the small files of the bookkeeping. The two-year back-fill of trades is not in it.
+
+- **`www` keeps option trades for about 25 hours**: the hour that began 24 h ago is complete, the one that began 26 h ago is empty.
+  `history.deribit.com` has the same hours, the same trade ids and also the newest trades. A daily read that goes back 8 more hours
+  needs 32 h, so it depends on the host that Deribit will switch off. **A read every 12 hours needs 20 h and works on `www` alone.**
+- **Paging by time repeats rows**: the next page starts at the last stamp, and up to 10 trades share one millisecond. Drop
+  duplicates by `trade_id`. 20 h took 5 pages for BTC and 2 for ETH.
+- The chain answer has **no `bid_iv`, no `ask_iv` and no greeks**. Its rows carried 9 different `creation_timestamp` values.
+  89 of 1,044 rows had no bid, 28 no ask. `contract_size` was 1 for every ETH option.
+- Optional trade fields seen: `block_trade_id` (26 of 1,000 rows), `combo_id`, `block_rfq_id`. `liquidation` did not occur in 20 h.
+- **Every trading perpetual of Binance is in `fundingInfo`.** Of 979 perpetuals, the 145 without a row were 144 in `SETTLING` and 1
+  in `PENDING_TRADING`; 20 rows name symbols that `exchangeInfo` does not have. A trading symbol without a row is an anomaly to
+  report, not a reason to assume 8 hours.
+- Spot `exchangeInfo` gives no listing date (USD-M has `onboardDate`) and neither gives fees or margin tiers.
+- 720 Parquet files of 1,050 rows and 16 columns, one month of hourly snapshots, were read in 2.7 s, two columns in 0.1 s. No
+  compaction is needed at this size.

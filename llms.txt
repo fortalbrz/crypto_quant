@@ -1,0 +1,61 @@
+# crypto-quant
+
+> Python SDK and studies for crypto trading: free data stored with the time at which each value could be known, one ledger that books
+> funding, fees and liquidation, two backtest engines that agree with it, and one guarded path from backtest to paper, exchanges
+> and the user's own MetaMask wallet (KyberSwap). Everything is configured in one TOML file; the default is paper trading with free data.
+>
+> **Status (2026-12-24): design and plans only. There is no package yet: `import crypto_quant`, the command `crypto-quant` and
+> `pip install PyCryptoQuant` do not work.** The one program in the repository, `tools/gpu_remote.py`, cannot run before M0a adds `pyproject.toml` and `uv.lock`. Describe everything else as planned.
+
+Names: distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository
+<https://github.com/fortalbrz/crypto_quant>. Python >= 3.13, MIT. No relation to the company CryptoQuant, nor to Nautech Systems
+Pty Ltd (NautilusTrader).
+
+The plans are written, not built yet; work starts with M0a. The research notes are of 2026-12-24; where the body of a note and its
+own Verification section differ, the Verification section wins.
+
+## Start here
+
+- [Full machine-oriented reference](llms-full.txt): interfaces, configuration keys, commands, formulas, safety rules and data traps in one file, each block marked implemented or planned
+- [Rules for agents and contributors](AGENTS.md): what may be done now, hard rules, workflow, quality gates
+- [README](README.md): short introduction for people
+- [Design, version 2](docs/superpowers/specs/2026-12-24-crypto-quant-design.md): the contract for releases 0.1 to 0.2; it wins over every other document; approved on 2026-12-24
+
+## Plans
+
+- [M0a](docs/superpowers/plans/2026-12-24-m0a-skeleton-and-configuration.md): skeleton, tooling, configuration, `init`, `doctor`
+- [M0b](docs/superpowers/plans/2026-12-24-m0b-time-storage-and-contracts.md): time and instrument model, store, licences, synthetic market, contract suites
+- [M0c](docs/superpowers/plans/2026-12-24-m0c-recorder-and-charts.md): Binance and Deribit providers, recorder, timers, charts
+
+## Research
+
+- [Synthesis](docs/research/2026-12-24-synthesis.md): coverage, contradictions between notes, module map, decisions; read this first
+- [Market data](docs/research/2026-12-24-market-data.md): what free providers really return: depth, limits, time stamps, units, terms
+- [Exogenous and on-chain data](docs/research/2026-12-24-exogenous-onchain-data.md): macro, positioning and chain series, and when each is known
+- [Paid data](docs/research/2026-12-24-paid-data.md): what up to 50 USD a month buys
+- [Backtest and execution methodology](docs/research/2026-12-24-backtest-execution-methodology.md): accounting, fills, validation, open-source landscape
+- [NautilusTrader, backtest](docs/research/2026-12-24-nautilus-backtest.md): measured behaviour of 2.0.0rc11, its traps and the settings that avoid them
+- [NautilusTrader, live](docs/research/2026-12-24-nautilus-live.md): order life, restarts, stops, adapters
+- [Execution connectors](docs/research/2026-12-24-connectors-execution-venues.md): IBKR and the exchanges, safety layer
+- [Self-custody](docs/research/2026-12-24-ext-self-custody-kyberswap.md): MetaMask and KyberSwap, transaction guard, attacks
+- [Brazil and operations](docs/research/2026-12-24-brazil-terms-operations.md): access, terms, alerts, unattended operation
+- [Index methodology](docs/research/2026-12-24-index-methodology.md): rules, caps, volatility targeting, risk weights
+- [Funding, basis, volatility, options](docs/research/2026-12-24-funding-basis-vol-options.md): carry and option methods
+- [Cross-section and machine learning](docs/research/2026-12-24-crosssection-statarb-ml-onchain-signals.md): factors, pairs, regimes
+- [Trend and mean reversion](docs/research/2026-12-24-exogenous-mr-trend.md): with exogenous series
+- [Market making and microstructure](docs/research/2026-12-24-market-making-microstructure.md): quoting models, LVR, order-book learning
+- [Volatility, tails, seasonality](docs/research/2026-12-24-ext-volatility-tails-seasonality.md): forecasts and tail risk
+- [Price discovery and liquidations](docs/research/2026-12-24-ext-price-discovery-liquidations.md): premia, liquidations, data quality
+- [DeFi and token events](docs/research/2026-12-24-ext-defi-token-events.md): pools, lending, unlocks
+- [Text, attention, bet design](docs/research/2026-12-24-ext-ai-text-bet-design.md): labels and sizing
+- [Breadth and studies](docs/research/2026-12-24-ext-breadth-and-studies.md): study catalogue and how to present results
+
+## Code
+
+- [tools/gpu_remote.py](tools/gpu_remote.py): run tests or a benchmark of the newest build on a remote NVIDIA GPU over SSH; written, but no run is possible before M0a adds `pyproject.toml` and `uv.lock`
+
+## Optional
+
+- [Requirements digest](docs/research/2026-12-24-requirements-from-gemini.md): the first list of wishes
+- [Scope beyond the digest](docs/research/2026-12-24-scope-beyond-gemini.md): what the research added to that list
+- [run-autonomous skill](.claude/skills/run-autonomous/SKILL.md): how an agent works on this repository while the author is away
