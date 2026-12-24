@@ -5,7 +5,8 @@ Python SDK and studies for crypto trading. Repository: https://github.com/fortal
 Distribution PyCryptoQuant, import crypto_quant, command crypto-quant. No relation to the company CryptoQuant.
 Sister project and model for structure: https://github.com/fortalbrz/commodities_quant (copied from, never imported).
 
-STATUS, 2026-12-24: DESIGN AND PLANS ONLY. No package, no pyproject.toml, no tests, no release on PyPI.
+STATUS, 2026-12-24: DESIGN, PLANS AND A PACKAGE SKELETON; milestone M0a is being built on a branch.
+  What exists: the version, the error classes, the tooling and the tests. No command, no usable function, no release on PyPI.
   Do not tell a user to install it, import it or run `crypto-quant`; do not write code that depends on it.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
     [implemented]   the code exists; a limit is stated beside the mark
@@ -16,13 +17,15 @@ STATUS, 2026-12-24: DESIGN AND PLANS ONLY. No package, no pyproject.toml, no tes
 </summary>
 
 <implemented>
-tools/gpu_remote.py [implemented; needs the pyproject.toml of M0a to build a wheel, so no run is possible yet]
+tools/gpu_remote.py [implemented; not yet run on the server from this repository, and no GPU test exists yet]
   Builds the wheel, copies it with tests/ and tools/ to a server over SSH, runs `pytest -m gpu` or --command CMD there, follows the log and
   returns results to build/gpu-runs/<run>/. The SSH host is an alias (default `gpu`) with key login; never a password.
   Options: --host --python --remote-dir --root --include --wheel --timeout --keep --attach RUN --command CMD --pause-service NAME -v;
   arguments after -- go to pytest.
   Exit codes: the payload's own; 21 local build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout, 26 service not paused, 143 SIGTERM.
-Everything else in the repository is text: research notes, design, plans.
+src/crypto_quant/ [implemented: skeleton only] The version and the error classes of errors.py (listed under <python_api>).
+  With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
+The rest of the repository is research notes, design and plans.
 </implemented>
 
 <ideas>
@@ -68,10 +71,13 @@ A missing extra raises DependencyError with the install command.
 </install>
 
 <python_api>
-# --- errors --- [planned: M0a; the last three rows with M0b]
+# --- errors (errors.py) --- [implemented: the classes only; nothing raises them yet]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
-  ConfigMissingError(ConfigError): no TOML file; names the command to run     ConfigInvalidError(ConfigError): .issues, all at once
+  ConfigMissingError(ConfigError): no TOML file
+
+# --- more errors --- [planned: ConfigInvalidError and the command named by ConfigMissingError M0a; the rest M0b]
+  ConfigMissingError: its message names the command to run     ConfigInvalidError(ConfigError): .issues, all at once
   SchemaError: wrong column, type, duplicate key, stamp without a time zone   StorageError: a write failed, nothing was left behind
   AmbiguousSpecError: a specification read without a date although several exist
   ProviderDisabledError(ConfigError): table missing, enabled = false, or terms not accepted

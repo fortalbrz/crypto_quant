@@ -4,14 +4,15 @@
 > funding, fees and liquidation, two backtest engines that agree with it, and one guarded path from backtest to paper, exchanges
 > and the user's own MetaMask wallet (KyberSwap). Everything is configured in one TOML file; the default is paper trading with free data.
 >
-> **Status (2026-12-24): design and plans only. There is no package yet: `import crypto_quant`, the command `crypto-quant` and
-> `pip install PyCryptoQuant` do not work.** The one program in the repository, `tools/gpu_remote.py`, cannot run before M0a adds `pyproject.toml` and `uv.lock`. Describe everything else as planned.
+> **Status (2026-12-24): design, plans and a package skeleton; milestone M0a is being built on a branch.** What exists is the version,
+> the error classes, the tooling and the tests. There is no release, no command `crypto-quant` and no usable function: do not tell a
+> user to install or import it. Describe everything else as planned.
 
 Names: distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository
 <https://github.com/fortalbrz/crypto_quant>. Python >= 3.13, MIT. No relation to the company CryptoQuant, nor to Nautech Systems
 Pty Ltd (NautilusTrader).
 
-The plans are written, not built yet; work starts with M0a. The research notes are of 2026-12-24; where the body of a note and its
+The plans are written; of M0a only the skeleton is built. The research notes are of 2026-12-24; where the body of a note and its
 own Verification section differ, the Verification section wins.
 
 ## Start here
@@ -52,7 +53,7 @@ own Verification section differ, the Verification section wins.
 
 ## Code
 
-- [tools/gpu_remote.py](tools/gpu_remote.py): run tests or a benchmark of the newest build on a remote NVIDIA GPU over SSH; written, but no run is possible before M0a adds `pyproject.toml` and `uv.lock`
+- [tools/gpu_remote.py](tools/gpu_remote.py): run tests or a benchmark of the newest build on a remote NVIDIA GPU over SSH; written, not yet run on the server from this repository, and no GPU test exists yet
 
 ## Optional
 
