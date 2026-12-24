@@ -22,10 +22,10 @@ Usage::
     uv run python tools/gpu_remote.py                       # pytest -m gpu on the server
     uv run python tools/gpu_remote.py -- -m "gpu and not slow" tests/test_backend.py -x
     uv run python tools/gpu_remote.py --command "python tools/bench.py --device gpu"
-    uv run python tools/gpu_remote.py --pause-service llama-server.service \\
+    uv run python tools/gpu_remote.py --pause-service my-model-server.service \\
         --command "python tools/bench.py --out results/bench.json"
     uv run python tools/gpu_remote.py --root ../crypto-quant-worktrees/m2 --command "crypto-quant --help"  # a worktree
-    uv run python tools/gpu_remote.py --attach 20261219-101500-87476b6
+    uv run python tools/gpu_remote.py --attach RUN
 
 Exit codes: the payload's own (pytest: 0 passed, 1 failed, 5 nothing collected, …; ``--command``: CMD's); 21 local
 build, 22 transfer, 23 remote setup (venv, install, no CUDA device), 24 run lost (remote process gone without an exit
