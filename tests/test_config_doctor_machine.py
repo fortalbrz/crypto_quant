@@ -15,7 +15,7 @@ import pytest
 
 from crypto_quant.cli import config_cmds
 from crypto_quant.config import _machine
-from crypto_quant.config.doctor import CHECKS, Finding, check_machine
+from crypto_quant.config.doctor import CHECKS, Finding, check_compute, check_machine
 from crypto_quant.config.loader import load_settings, profile_text
 from crypto_quant.errors import DependencyError
 from tests.config_samples import SAMPLE, SAMPLE_TEXT
@@ -121,7 +121,13 @@ def test_a_check_that_fails_halfway_keeps_no_secret(settings):
 
 
 def test_the_checks_of_this_milestone(settings):
-    assert [check.__name__ for check in CHECKS] == ["variables", "compute", "store", "git", "env_rights"]
+    assert [check.__name__ for check in CHECKS] == [
+        "check_variables",
+        "check_compute",
+        "check_store",
+        "check_git",
+        "check_env_rights",
+    ]
     assert not problems(settings)
 
 
@@ -162,6 +168,15 @@ def test_a_name_that_env_hides_is_not_shown(empty_folder, settings_of):
 def test_a_device_that_works(settings):
     finding = one(settings, "compute")
     assert (finding.status, finding.detail) == ("ok", "device cpu works")
+
+
+def test_a_check_that_fails_is_named_like_its_findings(settings, monkeypatch):
+    def fail(device):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr(_machine, "array_module", fail)
+    (finding,) = check_machine(settings, (check_compute,))
+    assert (finding.name, finding.status) == ("compute", "problem")
 
 
 def test_a_device_that_does_not_work(settings, monkeypatch):

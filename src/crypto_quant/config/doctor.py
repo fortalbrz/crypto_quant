@@ -27,7 +27,7 @@ from typing import Any
 import tomlkit
 from tomlkit import TOMLDocument
 
-from crypto_quant.config._machine import CHECKS, Check, Finding, check_machine
+from crypto_quant.config._machine import CHECKS, Check, Finding, check_compute, check_machine
 from crypto_quant.config.loader import parse_text
 from crypto_quant.config.reference import differences
 from crypto_quant.config.schema import CLOSE_MATCH, Issue, Key, Schema, join_path, split_path, statements, validate
@@ -40,6 +40,7 @@ __all__ = [
     "Check",
     "Finding",
     "Repair",
+    "check_compute",
     "check_machine",
     "read_bytes",
     "repair",
