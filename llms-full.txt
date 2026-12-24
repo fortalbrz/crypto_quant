@@ -149,13 +149,14 @@ read_bytes(source) -> bytes     ConfigMissingError, ConfigError
 
 # --- configuration: checks of the machine (config/doctor.py) --- [implemented]
 Finding(name, status="ok" | "warn" | "problem", detail)     no detail holds the value of a variable
-Check = Callable[[Settings], Iterable[Finding]]     reads the machine; writes nothing but a temporary file that is removed at once
+Check = Callable[[Settings], Iterable[Finding]]     reads the machine; writes nothing but temporary files that are removed at once
 CHECKS: tuple[Check, ...]     today: check_variables, check_compute, check_store, check_git, check_env_rights; M0c adds source access, M4 the clock and the extra trade
 check_machine(settings, checks=CHECKS) -> tuple[Finding, ...]     a check that raises is a problem with the class of the error only
   variables: every non-empty key ending in _env of a table without enabled = false names a set variable; the detail says from where.
     The name is shown only when the variable is set or looks like a name (capitals), else the path of the key.
   compute: array_module(device) works.  store: the nearest existing parent of paths.store can be written; disk: warn below 5 GB free.
-  git: problem when git tracks the configuration file or the .env beside it; no git, no repository, or git failing: ok.
+  git: problem when git tracks the configuration file or the .env beside it; no git or no repository: ok; git giving no answer
+    (it fails, or takes more than 10 s and is ended with what it started): warn, "could not be checked".
     git is taken only from a full-path folder of PATH, never the current folder or that of the file (Windows: git.exe only). It gets no other
     variables than it needs, and runs no file monitor, hook or pager that the repository configures, and fetches nothing.
   .env: warn when group or others can read it (not on Windows).
