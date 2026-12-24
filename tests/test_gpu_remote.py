@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+if not (ROOT / "tools" / "gpu_remote.py").is_file():
+    pytest.skip("tools/ is not in the sdist", allow_module_level=True)
 _SPEC = importlib.util.spec_from_file_location("gpu_remote", ROOT / "tools" / "gpu_remote.py")
 assert _SPEC is not None
 assert _SPEC.loader is not None
