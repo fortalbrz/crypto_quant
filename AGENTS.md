@@ -6,8 +6,8 @@ Overview for LLMs: [`llms.txt`](llms.txt) · full reference: [`llms-full.txt`](l
 ## State of the project
 
 **Design approved on 2026-12-24; milestone M0a is being built on a branch.** What exists today is the package skeleton (version and
-errors), the tooling and the tests; everything else is planned. Package code follows the plan of the current milestone. When this
-changes, change this section, `llms.txt` and `llms-full.txt` in the same commit.
+errors), the compute backend, internal helpers, the tooling and the tests; everything else is planned. Package code follows the plan of
+the current milestone. When this changes, change this section, `llms.txt` and `llms-full.txt` in the same commit.
 
 ## Read first (in this order)
 
