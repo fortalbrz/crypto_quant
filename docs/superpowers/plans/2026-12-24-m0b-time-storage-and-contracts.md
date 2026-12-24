@@ -33,7 +33,7 @@ All constraints of M0a hold. In addition:
 1. The same snapshot stored twice, or the back-fill and the recorder writing at the same moment: every row is read once (Task 4).
 2. A file cut short by a power loss: the rest of the store stays readable and the loss is reported, not silent (Task 4).
 3. The venue sends `"0.01000000"` today and `"0.01"` tomorrow: no new row of the specification (Task 2).
-4. Private rows joined with open rows, by any pandas operation: the result is private (Task 3).
+4. Private rows combined with open rows through `derive`, by any function: the result is private (Task 3).
 5. A provider that returns less than was asked without saying so: the suite fails it (Task 7).
 
 ## Decisions that the design leaves open
@@ -42,7 +42,9 @@ All constraints of M0a hold. In addition:
 - **A symbol that comes back** opens a new row under the same id, with a warning. The suffix `#2` is given only by the map in `instruments.toml`, because a pause and a new coin look the same in the data.
 - **A date before the first observation** returns the first known specification with `assumed = True`.
 - **`Sourced` instead of `DataFrame.attrs`**: pandas keeps `attrs` when a private column is assigned to an open frame, which would leak.
-- Schemas of `asset_daily`, `book_snapshots`, `liquidations`, `ptax` and `tax_events` come with the milestone that first writes them. `as_of`, calendars, quality flags and the enforcement of licences in services are M1.
+- **`available_at` of a block trade** is always `period_end + 8 h` with `pit = "rule"`, also when it was read earlier: the value then does not depend on the time of the download, and errs on the late side. Such a row may lie after `retrieved_at`.
+- **The table of a plugin** is described by the plugin (`ProviderEntry.keys`), so that strict keys and "core change: none" both hold.
+- Schemas of `liquidations`, `ptax` and `tax_events` come with the milestone that first writes them. `as_of`, calendars, quality flags and the enforcement of licences in services are M1.
 
 ## File Structure
 
@@ -84,7 +86,7 @@ class TableSchema:
     key: tuple[str, ...]
     columns: Mapping[str, pa.DataType]                   # the common columns included
     time_column: str                                     # what `read` filters and what gives the month
-    versioned: bool                                      # True: every version is kept (instruments, series)
+    versioned: bool                                      # True: every version is kept (instruments, series, asset_daily); unique on key + retrieved_at
 TABLES: Mapping[str, TableSchema]
 def empty_frame(table: str) -> pd.DataFrame
 def conform(table: str, frame: pd.DataFrame) -> pd.DataFrame
@@ -98,7 +100,7 @@ class Download:  url: str; retrieved_at: datetime; bytes: int; sha256: str; term
 class Batch:  frame: pd.DataFrame; gaps: tuple[Gap, ...] = (); downloads: tuple[Download, ...] = ()
 ```
 
-- `TABLES` of M0b: `instruments`, `bars`, `funding`, `open_interest`, `option_quotes`, `trades`, `series`, `venue_status`, `downloads` with the keys and columns of design 6.3, and `coverage` with key `item, venue, scope, start, end, retrieved_at` and the columns `state` (`done`, `gap`), `reason`, `detail`, `rows`, `bytes`. `downloads` and `coverage` have no common columns.
+- `TABLES` of M0b: `instruments`, `bars`, `funding`, `open_interest`, `option_quotes`, `trades`, `series`, `venue_status`, `asset_daily`, `book_snapshots`, `downloads` with the keys and columns of design 6.3, and `coverage` with key `item, venue, scope, start, end, retrieved_at` and the columns `state` (`done`, `gap`), `reason`, `detail`, `rows`, `bytes`. `downloads` and `coverage` have no common columns.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -136,7 +138,7 @@ def test_missing_numbers_stay_missing(bars):
     assert conform("bars", bars.assign(volume_quote=None)).volume_quote.isna().all()
 ```
 
-`series` and `venue_status` have no instrument; there `instrument_id` is absent from the schema, and `test_common_columns` runs for each of the other tables.
+`series`, `venue_status` and `asset_daily` have no instrument; there `instrument_id` is absent from the schema, and `test_common_columns` runs for each of the other tables.
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_models.py --no-cov`. Expected: FAIL, module missing
 - [ ] **Step 3: Implement**; `uv add pyarrow`. `conform` sorts by the key.
@@ -181,14 +183,16 @@ class Specs:
     def at(self, instrument_id: str, t: datetime) -> SpecAt: ...                # DataNotFoundError when unknown, not listed yet, or ended
     def only(self, instrument_id: str) -> InstrumentSpec: ...                   # AmbiguousSpecError when more than one row
 @dataclass(frozen=True)
-class AssetMap:  reviewed_on: date; stables: frozenset[str]; wrapped: Mapping[str, str]; reused: ...
+class Reuse:  venue: str; symbol: str; start: datetime; listing: int
+@dataclass(frozen=True)
+class AssetMap:  reviewed_on: date; stables: frozenset[str]; wrapped: Mapping[str, str]; tradfi: frozenset[str]; reused: tuple[Reuse, ...]
     def asset_class(self, asset: str) -> AssetClass: ...
     def listing(self, venue: str, symbol: str, t: datetime) -> int: ...
 def load_asset_map() -> AssetMap
 ```
 
 - Nested fields (`price_rule`, `funding_schedule`, `fee_schedule`, `maintenance_tiers`) are stored as JSON text with sorted keys; a `Decimal` as its `canonical` text.
-- `instruments.toml`: `reviewed_on`, the stable and wrapped coins, one `[[reused]]` entry (`binance`, `LUNAUSDT`, `from = 2022-05-31`, `listing = 2`), and the standard spot and futures fees of Binance and Deribit with the date on which they were read from the venue's page.
+- `instruments.toml`: `reviewed_on`, the stable, wrapped and `tradfi` coins (M1 completes the last list from the archive; a coin in no list counts as crypto), one `[[reused]]` entry (`binance`, `LUNAUSDT`, `from = 2022-05-31`, `listing = 2`), and the standard spot and futures fees of Binance and Deribit with the date on which they were read from the venue's page.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -235,8 +239,12 @@ def test_an_ended_instrument_is_closed_and_may_come_back(spec, caplog):
     closed = changes(rows_of(spec), rows_of(replace(spec, valid_to=T1), now=T1))
     specs = Specs(pd.concat([rows_of(spec), closed]))
     with pytest.raises(DataNotFoundError, match="ended"): specs.at(spec.instrument_id, T1)
+    assert not specs.at(spec.instrument_id, T1 - SECOND).assumed       # the closing row was seen later, the instrument was not
     back = changes(pd.concat([rows_of(spec), closed]), rows_of(spec, now=T2))
     assert back.valid_from.tolist() == [T2] and "came back" in caplog.text
+
+def test_asset_classes():                            # on a map built here: one coin of each list and one of none
+    assert [MAP.asset_class(a) for a in ("USDX", "WAAA", "GOLD", "AAA")] == ["stable", "wrapped", "tradfi", "crypto"]
 
 def test_reused_symbol():
     names = load_asset_map()
@@ -245,7 +253,7 @@ def test_reused_symbol():
 ```
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_instruments.py --no-cov`. Expected: FAIL, module missing
-- [ ] **Step 3: Implement.** `changes` compares every field of the specification except `valid_from` and `valid_to`, against the latest stored row of the same id. A closing row repeats `valid_from`, sets `valid_to`, and has a later `retrieved_at`; `Specs` takes the latest `retrieved_at` per `(instrument_id, valid_from)`, then fills an open `valid_to` from the next row.
+- [ ] **Step 3: Implement.** `changes` compares with the latest stored row of the same id, by three rules. (1) A field other than `valid_from` and `valid_to` differs: a new row with `valid_from = retrieved_at`. (2) The snapshot has a `valid_to` that the stored row lacks or that differs: a closing row, which repeats `valid_from` and has the later `retrieved_at`. (3) The stored row is closed and the snapshot is open: a new row with `valid_from = retrieved_at` and a warning. `assumed` uses the earliest `first_seen_at` of `(instrument_id, valid_from)`; `Specs` takes the latest `retrieved_at` per `(instrument_id, valid_from)`, then fills an open `valid_to` from the next row.
 - [ ] **Step 4: Run** `make check`. Expected: PASS
 - [ ] **Step 5: Commit** with `feat: add dated instrument specifications`
 
@@ -287,6 +295,11 @@ def test_derive_joins_the_sources():
     joined = derive(pd.merge, from_frame(OPEN), from_frame(PRIVATE), on="t")
     assert joined.sources == {"open:a", "private:a"}
 
+@pytest.mark.parametrize("mix", [                          # each keeps the column `source` of the open frame
+    lambda a, b: a.assign(b=b.b), lambda a, b: a.merge(b[["t", "b"]], on="t"), lambda a, b: a.assign(a=a.a * b.b)])
+def test_private_values_inside_an_open_frame_stay_private(mix):
+    assert derive(mix, from_frame(OPEN), from_frame(PRIVATE)).sources == {"open:a", "private:a"}
+
 def test_a_plain_input_has_no_sources_and_poisons_the_result():
     assert output_class(derive(lambda a, b: a, from_frame(OPEN), OPEN).sources, LICENCES) == "local"
 
@@ -296,7 +309,7 @@ def test_a_frame_with_a_missing_source_is_private():
 ```
 
 - [ ] **Step 2: Run.** Expected: FAIL, module missing
-- [ ] **Step 3: Implement.** The empty set means "unknown", so `derive` returns the empty set when any input is not `Sourced` or has none. An option that is a frame, series or array raises `TypeError`: data must come as an input.
+- [ ] **Step 3: Implement.** The empty set means "unknown", so `derive` returns the empty set when any input is not `Sourced` or has none. An option that is a frame, series or array raises `TypeError`: data must come as an input. The docstrings say what the functions cannot see: `from_frame` is for a frame as read from the store or a `Batch`, before any other operation; `derive` does not see data that the function captured by itself.
 - [ ] **Step 4: Run** `make check`. Expected: PASS
 - [ ] **Step 5: Commit** with `feat: add licences and values that keep their sources`
 
@@ -314,6 +327,7 @@ def test_a_frame_with_a_missing_source_is_private():
 class Store:
     def __init__(self, root: Path, extra: Iterable[Path] = ()) -> None: ...
     def append(self, table: str, frame: pd.DataFrame) -> tuple[Path, ...]: ...       # one file per venue and month; empty frame -> ()
+    def append_batch(self, table: str, batch: Batch) -> tuple[Path, ...]: ...         # the frame, then its downloads, also when the frame is empty
     def read(self, table: str, *, venue: str | None = None, start: datetime | None = None, end: datetime | None = None,
              columns: Sequence[str] | None = None) -> pd.DataFrame: ...               # [start, end) on the time column
     def unreadable(self) -> tuple[Path, ...]: ...                                     # found by the reads of this object
@@ -322,7 +336,7 @@ def open_store(settings: Settings) -> Store
 ```
 
 - Path: `<root>/<table>/venue=<venue>/month=<YYYY-MM>/<retrieved_at as YYYYMMDDTHHMMSS>-<8 hex>.parquet`, zstd. The month is that of `time_column`; for `instruments` that column is `retrieved_at`. A table without `venue` uses `venue=none`.
-- Duplicates of a key in a table that is not `versioned`: a final bar before an open one, then `pit = "seen"` before `"rule"`, then the latest `retrieved_at`; `first_seen_at` is the earliest of all of them.
+- Duplicates of a key in a table that is not `versioned`: a final bar before an open one, then `pit = "seen"` before `"rule"`, then the latest `retrieved_at`; `first_seen_at` is the earliest of all of them. A `versioned` table is unique on its key plus `retrieved_at`: an exact copy in `extra_stores` is read once.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -361,12 +375,20 @@ def test_a_damaged_file_is_reported_and_the_rest_is_read(store, bars, caplog):
 def test_a_failed_write_leaves_nothing(store, bars, monkeypatch):
     monkeypatch.setattr(os, "replace", raise_oserror)
     with pytest.raises(StorageError): store.append("bars", bars)
-    assert list(store.root.rglob("*.parquet")) == []
+    assert [p for p in store.root.rglob("*") if p.is_file()] == []     # no temporary file either
 
 def test_extra_stores_are_read_and_never_written(tmp_path, bars):
     other = Store(tmp_path / "copy"); other.append("bars", bars); before = snapshot(tmp_path / "copy")
     store = Store(tmp_path / "own", [tmp_path / "copy"]); store.append("bars", bars)
     assert len(store.read("bars")) == len(bars) and snapshot(tmp_path / "copy") == before
+
+def test_a_copy_of_a_versioned_table_adds_no_version(tmp_path, series):
+    for name in ("own", "copy"): Store(tmp_path / name).append("series", seen(series, T0))
+    assert len(Store(tmp_path / "own", [tmp_path / "copy"]).read("series")) == len(series)
+
+def test_downloads_are_stored_with_the_batch(store, bars):
+    store.append_batch("bars", Batch(empty_frame("bars"), (), (DOWNLOAD,)))
+    assert store.read("downloads").sha256.tolist() == [DOWNLOAD.sha256]
 
 def test_a_missing_extra_store_is_an_error(tmp_path):
     with pytest.raises(ConfigError, match="extra_stores"): Store(tmp_path, [tmp_path / "gone"])
@@ -391,7 +413,7 @@ def test_a_venue_is_never_a_path(store, bars, venue):
 
 **Interfaces:**
 - Consumes: `Store`, `Gap` (Tasks 1, 4).
-- Produces: `Interval = tuple[datetime, datetime]`; `subtract(whole: Interval, parts: Iterable[Interval]) -> tuple[Interval, ...]`; `class Coverage(store: Store)` with `mark(item, venue, scope, interval, *, rows, bytes, now)`, `mark_gap(item, venue, scope, gap, *, now)`, `missing(item, venue, scope, interval) -> tuple[Interval, ...]`, `gaps(item=None) -> pd.DataFrame`, `last_end(item, venue, scope) -> datetime | None`.
+- Produces: `Interval = tuple[datetime, datetime]`; `subtract(whole: Interval, parts: Iterable[Interval]) -> tuple[Interval, ...]`; `class Coverage(store: Store)` with `mark(item, venue, scope, interval, *, rows, bytes, now)`, `mark_gaps(item, venue, scope, gaps: Iterable[Gap], *, now)`, which writes one row per distinct `(start, end)` with the first reason and a `detail` that lists every "reason: detail", `missing(item, venue, scope, interval) -> tuple[Interval, ...]`, `gaps(item=None) -> pd.DataFrame`, `last_end(item, venue, scope) -> datetime | None`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -401,7 +423,7 @@ def test_subtract():
     assert subtract((0, 10), []) == ((0, 10),) and subtract((0, 10), [(-1, 11)]) == ()
 
 def test_a_gap_that_was_filled_later_is_no_gap(coverage):
-    coverage.mark_gap("trades", "v", "AAA", Gap(H0, H4, "error"), now=T0)
+    coverage.mark_gaps("trades", "v", "AAA", [Gap(H0, H4, "error")], now=T0)
     coverage.mark("trades", "v", "AAA", (H0, H3), rows=5, bytes=9, now=T1)
     assert [(g.start, g.end, g.reason) for g in coverage.gaps().itertuples()] == [(H3, H4, "error")]
 
@@ -411,8 +433,12 @@ def test_missing_ignores_other_scopes(coverage):
     assert coverage.missing("trades", "v", "BBB", (H0, H4)) == ((H0, H4),)
 
 def test_a_gap_is_missing_and_does_not_move_the_last_end(coverage):
-    coverage.mark_gap("trades", "v", "AAA", Gap(H0, H4, "error"), now=T0)
+    coverage.mark_gaps("trades", "v", "AAA", [Gap(H0, H4, "error")], now=T0)
     assert coverage.missing("trades", "v", "AAA", (H0, H4)) == ((H0, H4),) and coverage.last_end("trades", "v", "AAA") is None
+
+def test_two_gaps_of_one_interval_are_one_row_with_both_reasons(coverage):
+    coverage.mark_gaps("trades", "v", "AAA", [Gap(H0, H1, "error", "x"), Gap(H0, H1, "geo", "y")], now=T0)
+    row, = coverage.gaps().itertuples(); assert "error: x" in row.detail and "geo: y" in row.detail
 
 def test_zero_rows_can_be_done(coverage):       # the venue answered: nothing was traded
     coverage.mark("trades", "v", "AAA", (H0, H1), rows=0, bytes=0, now=T0); assert coverage.missing("trades", "v", "AAA", (H0, H1)) == ()
@@ -427,13 +453,13 @@ def test_zero_rows_can_be_done(coverage):       # the venue answered: nothing wa
 
 **Files:**
 - Create: `src/crypto_quant/providers/__init__.py`, `base.py`, `registry.py`, `synthetic.py`
-- Modify: `src/crypto_quant/errors.py` (`ProviderDisabledError(ConfigError)`)
+- Modify: `src/crypto_quant/errors.py` (`ProviderDisabledError(ConfigError)`), `src/crypto_quant/config/loader.py`, `src/crypto_quant/cli/config_cmds.py` (the schema with the tables of plugins)
 - Test: `tests/test_registry.py`, `tests/test_synthetic.py`
 
 **Interfaces:**
 - Consumes: `Settings`, `Env` (M0a), `Batch`, `Licence`, `InstrumentSpec`.
 - Produces:
-  - `providers/base.py`: the protocols of design 7.1, `runtime_checkable`. `QuoteSource` and `LiquidationStream` come with their first implementation.
+  - `providers/base.py`: the protocols of design 7.1, `runtime_checkable`, and `Probe(start, end, interval, spec, asset_id, series_id, open_interest_interval)`, a frozen dataclass with `interval: str`, `open_interest_interval: timedelta | None` and `spec`, `asset_id`, `series_id` that may be None: what the contract suite asks for. `QuoteSource` and `LiquidationStream` come with their first implementation.
   - `providers/registry.py`:
 
 ```python
@@ -442,15 +468,20 @@ class ProviderEntry:
     factory: Callable[[Mapping[str, Any], Env], Source]     # its TOML table, the environment
     licences: Mapping[str, Licence]
     needs_terms: bool
+    tables: tuple[str, ...]                                 # what it fills; `providers list` shows it without building anything
+    keys: Mapping[str, Key]                                 # its table [providers.<name>]; empty = needs none
     probe: Callable[[Source], Probe]                        # what the contract suite asks for (Task 7)
     network: bool = True
 def providers() -> Mapping[str, ProviderEntry]              # built in, plus entry points of the group "crypto_quant.providers"
+def schema_for(data: Mapping[str, Any], schema: Schema = SCHEMA) -> Schema     # adds the tables of plugins that the file names
 def all_licences() -> Mapping[str, Licence]                 # "provider:family" -> Licence
 def build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None) -> Source
 ```
 
   - `providers/synthetic.py`: `World(seed: int, start: datetime = 2024-01-01, days: int = 90)` and `SyntheticProvider(world, clock)`, which implements `InstrumentSource`, `BarSource`, `FundingSource`, `OpenInterestSource`, `OptionChainSource`, `TradeSource`, `SeriesSource` and `StatusSource`, venue `synthetic`, source `synthetic:world`, every permission `True`.
-- The world: spot and perpetual of `AAA` and `BBB` against `USDX`; a quarterly future of `AAA`; perpetual `CCC`, which ends on day 60; spot `DDD`, ended on day 20 and listed again as another coin on day 35 (`#2`); `AAA` options with 3 expiries of 9 strikes, priced by Black-76 with a smile. `USDX` falls to 0.90 on day 45 and returns. The funding interval of `BBB` goes from 8 h to 4 h on day 30. Hours 5 to 8 of day 10 are an outage.
+- `schema_for` is called by `load_settings` and `doctor` through an import inside the function, and only when the file has a table `[providers.<name>]` that `SCHEMA` does not know, so plugin code is not imported at every start. `keys` must hold `enabled` (bool) and, with `needs_terms`, `accept_terms` (date), both protected; else `ConfigError`. A name that no plugin has stays an `unknown_table`. `doctor` has no profile value for a key of a plugin, so a missing one is left to the user. `docs/configuration.md` shows `SCHEMA` only.
+- The registered entry `synthetic` uses seed 20260101 and a clock fixed at the end of day 80 of the world; its probe covers days 8 to 12. Rows that were not available at the clock are not served. A snapshot with a clock outside the world gives no row and a gap `empty`.
+- The world: spot and perpetual of `AAA` and `BBB` against `USDX`; a quarterly future of `AAA`; perpetual `CCC`, which ends on day 60; spot `DDD`, ended on day 20 and listed again as another coin on day 35 (`#2`); `AAA` options with 3 expiries (days 60, 90 and 120) of 9 strikes, priced by Black-76 with a smile. `USDX` falls to 0.90 on day 45 and returns. The funding interval of `BBB` goes from 8 h to 4 h on day 30. Hours 5 to 8 of day 10 are an outage.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -471,6 +502,15 @@ def test_a_broken_plugin_does_not_hide_the_others(monkeypatch, caplog):
 def test_a_plugin_cannot_replace_a_built_in_name(monkeypatch, caplog):
     before = providers()["synthetic"]; plugins(monkeypatch, synthetic=ENTRY)
     assert providers()["synthetic"] is before and "synthetic" in caplog.text
+
+def test_a_plugin_brings_its_own_table(tmp_path, monkeypatch):      # a real file, through load_settings
+    plugins(monkeypatch, good=entry(keys=GOOD_KEYS))
+    source = write(tmp_path / "config.toml", profile_text() + "\n[providers.good]\nenabled = true\ndepth = 5\n")
+    assert build("good", load_settings(source)).name == "good"
+    with pytest.raises(ConfigInvalidError, match="providers.goood"): load_settings(write(source, source.read_text().replace(".good]", ".goood]")))
+
+def test_the_tables_of_an_entry_are_those_of_its_source():          # every built-in entry that can be built without network
+    assert entry_tables("synthetic") == tables_of(build("synthetic", SETTINGS))
 
 def test_the_window_asked_for_never_changes_a_value(world):
     whole = provider.bars(AAA, "trade", "1h", D0, D0 + 30 * DAY).frame
@@ -505,29 +545,31 @@ def test_funding_interval_change_starts_a_specification():
 - Produces (no import of pytest anywhere in the package):
 
 ```python
-class ContractFailure(AssertionError): ...
-@dataclass(frozen=True)
-class Probe:  start: datetime; end: datetime; interval: str; spec: InstrumentSpec | None; asset_id: str | None; series_id: str | None
+class ContractFailure(CryptoQuantError, AssertionError): ...
 @dataclass(frozen=True)
 class Check:  name: str; run: Callable[[], None]
 @dataclass(frozen=True)
 class CheckResult:  name: str; passed: bool; detail: str
-def data_checks(source: Source, probe: Probe) -> tuple[Check, ...]           # by the protocols that the source implements
+def data_checks(source: Source, probe: Probe, *, now: datetime) -> tuple[Check, ...]           # by the protocols that the source implements
 def run_checks(checks: Iterable[Check]) -> tuple[CheckResult, ...]           # never raises
 ```
 
-Checks, for each protocol of the source: `schema` (the frame passes `conform`), `order_of_times` (`period_end <= available_at` for bars, `available_at <= retrieved_at`), `inside_window`, `split_equals_whole` (two halves give the same rows as the whole; not for snapshots), `gap_is_reported` (each stretch without rows longer than one interval lies in a `Gap`; bars, funding and open interest only), `source_named` (every `source` has a licence), `licence_record` (a URL and a date not in the future), `empty_is_not_an_error` (a window before the listing gives no rows, a gap, and no exception), `naive_time_refused`.
+Checks, for each protocol of the source: `schema` (the frame passes `conform`), `order_of_times` (`period_end <= available_at` for bars and for every row with `pit = "rule"`; `available_at <= retrieved_at` only where `pit = "seen"`), `inside_window`, `split_equals_whole` (two halves give the same rows as the whole; `retrieved_at` and `first_seen_at` are left out of the comparison, and `available_at` where `pit = "seen"`, because they belong to the call; not for snapshots), `gap_is_reported` (each stretch without rows longer than one interval lies in a `Gap`; bars: `probe.interval`; funding: the larger `interval_h` of the two neighbouring rows, at an edge that of the nearest row; open interest: `probe.open_interest_interval`, skipped when None; no other table), `source_named` (every `source` has a licence), `licence_record` (a URL and a date not in the future), `empty_is_not_an_error` (a window before the listing gives no rows, a gap, and no exception), `naive_time_refused`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-@pytest.mark.parametrize("check", data_checks(SYNTHETIC, PROBE), ids=lambda c: c.name)
+@pytest.mark.parametrize("check", data_checks(SYNTHETIC, PROBE, now=NOW), ids=lambda c: c.name)
 def test_the_synthetic_provider_passes(check): check.run()
 
 @pytest.mark.parametrize(("fault", "caught_by"), FAULTS)
 def test_each_fault_is_caught_by_its_check(fault, caught_by):
-    failed = {r.name for r in run_checks(data_checks(fault(SYNTHETIC), PROBE)) if not r.passed}
+    failed = {r.name for r in run_checks(data_checks(fault(SYNTHETIC), PROBE, now=NOW)) if not r.passed}
     assert caught_by in failed
+
+@pytest.mark.parametrize("source", [TICKING, FUNDING_8H_TO_4H, FRESH_BLOCK_TRADE])
+def test_correct_providers_that_look_odd_pass(source): ...          # a clock that moves at each call; BBB over day 30; a block trade 1 h old
+def test_the_probed_chain_is_not_empty(): assert len(SYNTHETIC.option_chain("AAA").frame) == 2 * 9 * 2      # two expiries still alive
 
 def test_the_package_does_not_need_pytest():
     code = "import sys; sys.modules['pytest'] = None; import crypto_quant.testing"
@@ -538,8 +580,8 @@ def test_cli(project):
     assert result.exit_code == 0 and all(r["passed"] for r in json.loads(result.output)["synthetic"])
 
 def test_cli_list_shows_state_and_terms(project):
-    row = json.loads(run("providers", "list", "--json").output)["synthetic"]
-    assert row == {"tables": sorted(row["tables"]), "enabled": True, "terms": "not needed", "network": False}
+    row = json.loads(run("providers", "list", "--json").output)["synthetic"]      # a second, disabled entry is listed and never built
+    assert row == {"tables": SYNTHETIC_TABLES, "enabled": True, "terms": "not needed", "network": False}
 ```
 
 `FAULTS` has one wrapper of the synthetic provider per check: a stamp without a zone in the frame, `available_at` before `period_end`, one row outside the window, a page boundary row lost when the window is split, a silent hole, an unknown source, a licence dated 2999, an exception before the listing, a naive argument accepted.

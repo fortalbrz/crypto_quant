@@ -16,7 +16,7 @@
 
 ## Global Constraints
 
-- `requires-python = ">=3.13"`; CI on Windows and Linux; MIT licence.
+- `requires-python = ">=3.13"`; CI on Windows and Linux with Python 3.13 and 3.14; MIT licence.
 - Core dependencies: `numpy, pandas, pyarrow, requests, typer, rich, tomlkit, python-dotenv`. A dependency enters `pyproject.toml` in the task that first imports it.
 - Distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository `https://github.com/fortalbrz/crypto_quant`.
 - Generic modules are copied from `D:/dev/git/commodities_quant` and adapted; no dependency on that package. Read each file before copying it. That checkout is read-only here.
@@ -24,6 +24,7 @@
 - "No default is hidden in code": a default exists only in a shipped profile. A missing key and an unknown key are errors.
 - Every exception derives from `CryptoQuantError`.
 - Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard.
+- Configuration files are read with `read_bytes().decode("utf-8-sig")` and written as encoded bytes, never in text mode: Windows would turn `\r\n` into `\r\r\n`.
 - Secrets never appear in the TOML, a log, an exception text, a `repr` or a digest.
 - `doctor` "**never** enables live, raises or invents a limit, loosens a guard or accepts terms".
 - English in code and docs. No name, e-mail, private path or machine name of the author in any committed file, the author field of `pyproject.toml` excepted.
@@ -31,7 +32,7 @@
 ## Review Focus
 
 1. A file saved by PowerShell starts with a byte order mark: it must load, not fail at "line 1, column 1" (Task 5).
-2. `store = "D:\data"` is invalid TOML: the message must say to use single quotes or `/`, with file and line (Task 5).
+2. A Windows path in double quotes: `"D:\data"` and `"C:\Users\me"` are invalid TOML, while `"D:\temp"` loads silently with a tab in it. Each must give a message that says to use single quotes or `/`, with file and line (Task 5).
 3. `CRYPTO_QUANT_CONFIG` names a file that does not exist: an error that names the variable, never a silent fall to `./config.toml` (Task 5).
 4. A misspelled protected key such as `acept_terms = "2026-12-01"`: `doctor` must explain it and must not rename it, because that would accept terms by a typo fix (Task 7).
 5. `doctor` or `init` interrupted, or refused at the prompt: the user's file is unchanged, byte for byte (Tasks 7 and 9).
@@ -62,20 +63,23 @@
 **Files:**
 - Create: `pyproject.toml`, `ruff.toml`, `Makefile`, `dist.cmd`, `.python-version` (`3.13`), `CHANGELOG.md`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `src/crypto_quant/__init__.py`, `src/crypto_quant/errors.py`, `src/crypto_quant/py.typed`
 - Modify: `.gitignore`
-- Test: `tests/__init__.py`, `tests/test_errors.py`, `tests/test_imports.py`, `tests/test_release.py`
+- Test: `tests/__init__.py`, `tests/conftest.py`, `tests/test_errors.py`, `tests/test_imports.py`, `tests/test_release.py`
 
 **Interfaces:**
 - Produces: `crypto_quant.__version__ = "0.1.0.dev0"`; `CryptoQuantError(Exception)`; `BackendError`, `ConfigError`, `DependencyError(CryptoQuantError, ImportError)`, `DataNotFoundError` (all `CryptoQuantError`); `ConfigMissingError(ConfigError)`.
 
 - [ ] **Step 1: Copy the tooling files** from the sister project and change only this:
-  - `pyproject.toml`: `name = "PyCryptoQuant"`, Python 3.13 only, URLs of the new repository, `[project.scripts] crypto-quant = "crypto_quant.cli:main"`, no `cli` extra, no `tomli`; extras `stats`, `api`, `viz` (`plotly`), `gpu`, and `all = ["PyCryptoQuant[stats,api,viz]"]`; markers `live`, `demo`, `paid`, `ibkr_paper`, `fork`, `gpu`, all six excluded in `addopts`; `dependencies = []` for now.
-  - `ruff.toml`: `target-version = "py313"`, `known-first-party = ["crypto_quant"]`.
+  - `pyproject.toml`: `name = "PyCryptoQuant"`, classifiers for Python 3.13 and 3.14, URLs of the new repository, `[project.scripts] crypto-quant = "crypto_quant.cli:main"`, no `cli` extra, no `tomli`; extras `stats`, `api`, `viz` (`plotly`), `gpu`, and `all = ["PyCryptoQuant[stats,api,viz]"]`; markers `live`, `demo`, `paid`, `ibkr_paper`, `fork`, `gpu`, all six excluded in `addopts`; `dependencies = []` for now.
+  - `ruff.toml`: `target-version = "py313"`, `known-first-party = ["crypto_quant"]`; per-file ignore `"tools/*.py" = ["INP001"]` (implicit namespace package), because `tools/` is no package.
   - `Makefile`: `sync fmt lint typecheck test check cov live gpu gpu-remote build dist-check clean`; `gpu-remote` runs `$(RUN) python tools/gpu_remote.py`; no notebook targets yet.
-  - `ci.yml`: Python 3.13 on both systems, `uv sync --extra stats --extra api --extra viz`.
+  - `ci.yml`: Python 3.13 and 3.14 on both systems, the type check once, as in the sister workflow; `uv sync --extra stats --extra api --extra viz`; the variable `COMMODITIES_QUANT_DEVICE` goes.
+  - `dist.cmd`: the wheel pattern is `pycryptoquant-*.whl` (named after the distribution, not the import), the command `crypto-quant`.
   - `release.yml`: package name and version path.
   - `.gitignore`: add `config.toml`, `config.toml.bak-*`, `data/store/`, `data/journal/`.
 
-- [ ] **Step 2: Write the failing tests**
+  - `src/crypto_quant/__init__.py` with `__version__`: hatchling reads the version there, so `uv sync` fails without it.
+
+- [ ] **Step 2: Write the failing tests.** `tests/conftest.py` has two autouse fixtures, as in the sister project: one removes `CRYPTO_QUANT_CONFIG` and `CRYPTO_QUANT_LIVE_ACCOUNT` from the environment (a developer who has them set must not have the real file read or repaired by a test), one removes the variables that force colour.
 
 ```python
 # tests/test_errors.py
@@ -95,14 +99,14 @@ def test_private_files_are_ignored():
         assert subprocess.run(["git", "check-ignore", "-q", name], cwd=ROOT).returncode == 0
 ```
 
-`tests/test_imports.py` is the sister project's test with the package renamed and the floor of 15 modules set to 2; Task 10 raises it to 12.
+`tests/test_imports.py` is the sister project's test with the package renamed and the floor of 15 modules set to 1; Task 10 raises it to 12.
 
 - [ ] **Step 3: Run them to make sure they fail**
 
 Run: `uv sync --all-extras; uv run pytest -x --no-cov`
 Expected: FAIL, `crypto_quant.errors` does not exist
 
-- [ ] **Step 4: Write `errors.py` and `__init__.py`** with the classes above, one docstring each
+- [ ] **Step 4: Write `errors.py`** with the classes above, one docstring each
 
 - [ ] **Step 5: Run the gate**
 
@@ -120,7 +124,7 @@ Expected: ruff, pyrefly and pytest pass; coverage at least 90 %
 **Interfaces:**
 - Produces: `DEVICES = ("cpu", "cuda")`; `array_module(device: str) -> ModuleType`; `gpu_available() -> bool`; `to_numpy(array) -> np.ndarray`; `_ui.table`, `kv_table`, `show`, `ok`, `warn`, `problem`, `info`, `error`, `console`.
 
-- [ ] **Step 1: Copy the tests first and change them.** The device is always an argument that comes from `[compute] device`; the environment variable and the value `auto` of the sister project are gone. Add:
+- [ ] **Step 1: Copy the tests first and change them.** The device is always an argument that comes from `[compute] device`; the environment variable and the value `auto` of the sister project are gone. The tests that need a real card (parity with the CPU) get `@pytest.mark.gpu` and keep their skip; the sister project marks none, and the remote runner selects by that marker. Add:
 
 ```python
 def test_there_is_no_hidden_device_choice(monkeypatch):
@@ -133,9 +137,11 @@ def test_unknown_device_names_the_valid_ones():
 
 def test_cuda_without_cupy_names_the_extra(monkeypatch):
     monkeypatch.setitem(sys.modules, "cupy", None)
-    with pytest.raises(BackendError, match=r"PyCryptoQuant\[gpu\]"):
+    with pytest.raises(DependencyError, match=r"PyCryptoQuant\[gpu\]"):
         array_module("cuda")
 ```
+
+`BackendError` stays for an unknown device and for cupy without a usable card.
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_backend.py tests/test_special.py tests/test_ui.py --no-cov`. Expected: FAIL, modules missing
 - [ ] **Step 3: Copy the three modules** with those changes; `uv add numpy pandas rich`
@@ -153,7 +159,7 @@ def test_cuda_without_cupy_names_the_extra(monkeypatch):
 - [ ] **Step 3: Check for leftovers**: `git grep -n -i "simone\|thesis" -- tests tools docs/gpu-remote.md` prints nothing
 - [ ] **Step 4: Commit** with `test: cover the remote GPU runner`
 
-The first real run on the server belongs to M0c, when a test with the marker `gpu` exists.
+The first real run on the server belongs to M0c.
 
 ### Task 4: Schema and validation
 
@@ -219,7 +225,7 @@ def test_missing_unknown_and_wrong_type_are_errors():
 def test_unknown_key_names_the_closest_one_and_its_line():
     text = SAMPLE_TEXT.replace("seed = ", "sede = ")
     unknown = next(i for i in validate(tomllib.loads(text), text, SAMPLE) if i.code == "unknown_key")
-    assert unknown.suggestion == "seed"
+    assert unknown.suggestion == "seed" and unknown.line is not None
     assert text.splitlines()[unknown.line - 1].startswith("sede")
 
 def test_named_table_may_be_absent_but_not_incomplete():
@@ -242,6 +248,8 @@ def test_versions():
 def test_a_limit_is_a_finite_number_from_its_minimum_up(value):
     assert codes(SAMPLE_TEXT.replace('max_daily_loss = "unset"', f"max_daily_loss = {value}")) == [("bad_value", "limits.max_daily_loss")]
 ```
+
+`SCHEMA.rules` holds one rule of this release: a `mode` outside `AVAILABLE_MODES = ("paper",)` is a `bad_value` that says "not available in this version". So the loader, `validate` and `doctor` agree, and M5a changes one constant. `SAMPLE` has no such rule. A text value with a control character is a `bad_value` whose message explains the backslash (`"D:\temp"` holds a tab). Two tests: `mode = "demo"` with `SCHEMA`, and a `store` with a tab.
 
 A date is the text `""` or `YYYY-MM-DD`, not later than today; add one test for each of the three cases.
 
@@ -299,12 +307,12 @@ def test_the_real_environment_wins_and_is_not_changed(tmp_path):
     (tmp_path / ".env").write_text("A=file\nB=file\n")
     environ = {"A": "real"}
     env = read_env(tmp_path, environ)
-    assert (env.get("A").reveal(), env.origin("A"), env.get("B").reveal(), env.origin("B")) == ("real", "environment", "file", "file")
+    assert (value(env, "A"), env.origin("A"), value(env, "B"), env.origin("B")) == ("real", "environment", "file", "file")
     assert environ == {"A": "real"}
 
 def test_a_dollar_in_a_secret_is_kept(tmp_path):
     (tmp_path / ".env").write_text("K=pa$HOME${A}\n")
-    assert read_env(tmp_path, {"HOME": "x", "A": "y"}).get("K").reveal() == "pa$HOME${A}"
+    assert value(read_env(tmp_path, {"HOME": "x", "A": "y"}), "K") == "pa$HOME${A}"
 
 def test_only_the_given_folder_is_read(tmp_path):
     (tmp_path / ".env").write_text("A=parent\n"); child = tmp_path / "child"; child.mkdir()
@@ -319,6 +327,10 @@ def test_secrets_do_not_leak(tmp_path):
     (tmp_path / ".env").write_text("K=hunter2\n"); env = read_env(tmp_path, {})
     assert "hunter2" not in f"{env!r} {env.get('K')!r} {env.get('K')} {vars(Secret('hunter2')) if hasattr(Secret('hunter2'), '__dict__') else ''}"
 ```
+
+`value(env, name) -> str` is a helper of the test file that asserts that the `Secret` is there and reveals it; pyrefly checks the tests too.
+
+A `.env` that is not UTF-8 (`>` in Windows PowerShell 5.1 writes UTF-16) raises `ConfigError` that names the file and says to save it as UTF-8. It is raised after the `except` block, not inside it: a `UnicodeDecodeError` left on `__context__` shows the bytes of the file. The test asserts `caught.value.__context__ is None`.
 
 A file with a byte order mark, and a line without `=`, get one test each: the first reads normally, the second counts as not set.
 
@@ -354,12 +366,17 @@ def test_byte_order_mark(tmp_path):
     source = tmp_path / "config.toml"; source.write_bytes(b"\xef\xbb\xbf" + profile_text().encode())
     assert load_settings(source).values["mode"] == "paper"
 
-def test_backslash_path_explains_itself(tmp_path):
-    text = profile_text().replace('"data/store"', '"D:\\data"')
+@pytest.mark.parametrize("path", ["D:\\data", "C:\\Users\\me", "D:\\temp", "D:\\bars", "D:\\data\\"])
+def test_backslash_path_explains_itself(tmp_path, path):
+    text = profile_text().replace('"data/store"', f'"{path}"')
     source = tmp_path / "config.toml"; source.write_text(text, encoding="utf-8")
     with pytest.raises(ConfigInvalidError, match=r"single quotes") as caught:
         load_settings(source)
-    assert caught.value.issues[0].line == next(n for n, line in enumerate(text.splitlines(), 1) if "D:" in line)
+    assert caught.value.issues[0].line == next(n for n, line in enumerate(text.splitlines(), 1) if line.startswith("store"))
+
+def test_a_file_that_is_not_utf8_is_a_configuration_error(tmp_path):
+    source = tmp_path / "config.toml"; source.write_bytes(profile_text().encode("utf-16"))
+    with pytest.raises(ConfigInvalidError, match="UTF-8"): load_settings(source)
 
 def test_all_issues_are_reported_at_once(tmp_path):
     text = profile_text().replace("seed", "sede").replace("n_jobs = 1", 'n_jobs = "x"')
@@ -388,7 +405,7 @@ def test_importing_the_package_reads_no_file(tmp_path):
 `write(path, text=profile_text())` is a helper of the test file that returns the path.
 
 - [ ] **Step 3: Run both files.** Expected: FAIL, modules missing
-- [ ] **Step 4: Implement.** `read_env` calls `dotenv_values(folder / ".env", interpolate=False, encoding="utf-8-sig")`. `read_document` decodes with `utf-8-sig`; when `tomllib` complains about a backslash, the message adds: use single quotes, `'D:\data'`, or forward slashes. The refusal of `demo` and `live` lives in `loader.py` as `AVAILABLE_MODES = ("paper",)`; M5a adds `demo`. `~` is expanded. `uv add python-dotenv`
+- [ ] **Step 4: Implement.** `read_env` calls `dotenv_values(folder / ".env", interpolate=False, encoding="utf-8-sig")`. `read_document` decodes with `utf-8-sig`; when the line that `tomllib` reports holds a backslash inside double quotes, whatever the text of its message, the message adds: use single quotes, `'D:\data'`, or forward slashes (a path that ends in a backslash is reported on the same line). A text that is not UTF-8 is an issue `syntax`. `~` is expanded. `uv add python-dotenv`
 - [ ] **Step 5: Write `profiles/paper-free.toml`** with the keys of `SCHEMA` and the values and comments of design 13.1: `config_version = 1`, `mode = "paper"`, `store = "data/store"`, `extra_stores = []`, `device = "cpu"`, `n_jobs = 1`, `seed = 20260101`
 - [ ] **Step 6: Run** `make check`. Expected: PASS
 - [ ] **Step 7: Commit** with `feat: load the configuration and the .env file`
@@ -438,7 +455,7 @@ def test_missing_file_in_a_script(tmp_path, monkeypatch):
     assert result.exit_code == 3 and "crypto-quant init" in result.output
 ```
 
-`project` is a fixture: a temporary folder with the shipped profile as `config.toml`, set as working folder. `run` wraps `typer.testing.CliRunner`.
+The helpers of all CLI tests go into `tests/conftest.py`: the fixture `project` (a temporary folder with the shipped profile as `config.toml`, set as working folder), the fixture `empty_folder` (the same without the file), `run`, which wraps `typer.testing.CliRunner`, and `edit(folder, old, new)`, which asserts that `old` was there. `cli._app.interactive() -> bool` says whether a person can answer; `doctor` and the offer to run `init` use it, and tests patch it, because standard input is never a terminal inside `CliRunner`.
 
 - [ ] **Step 2: Run.** Expected: FAIL, modules missing
 - [ ] **Step 3: Implement**; `pretty_exceptions_show_locals=False`; `config profile` prints the shipped file; `make docs` writes the reference page; `uv add typer`
@@ -502,6 +519,11 @@ def test_a_limit_missing_in_live_becomes_unset_and_stays_an_error():
     fixed = repair(broken, SAMPLE, SAMPLE_TEXT)
     assert 'max_daily_loss = "unset"' in fixed.text and [i.code for i in fixed.left] == ["unset"]
 
+def test_a_missing_key_goes_below_the_last_key_of_its_table():
+    broken = SAMPLE_TEXT.replace('store = "data/store"\n', "")          # a comment stands above the header of the next table
+    lines = repair(broken, SAMPLE, SAMPLE_TEXT).text.splitlines()
+    header = lines.index("[compute]"); assert lines[header - 1].startswith("#") and lines.index('store = "data/store"') < header - 1
+
 def test_line_endings_are_kept():
     crlf = SAMPLE_TEXT.replace("\n", "\r\n").replace('store = "data/store"\r\n', "")
     assert "\n" not in repair(crlf, SAMPLE, SAMPLE_TEXT).text.replace("\r\n", "")
@@ -511,10 +533,10 @@ def test_syntax_errors_are_left_to_the_user():
     assert fixed.text == "mode = [" and [i.code for i in fixed.left] == ["syntax"]
 ```
 
-CLI tests, on real files: `doctor` answered "n" leaves the bytes of the file equal and writes no backup; answered "y" writes the backup with the old bytes and the repaired file; `doctor --check` on a broken file exits 3 and changes nothing, on a good file exits 0; without a terminal `doctor` acts as `--check`; an exception raised by a patched `os.replace` leaves the original intact.
+CLI tests, on real files: `doctor` answered "n" leaves the bytes of the file equal and writes no backup; answered "y" writes the backup with the old bytes and the repaired file; `doctor --check` on a broken file exits 3 and changes nothing, on a good file exits 0; without a terminal `doctor` acts as `--check`; a file with `\r\n` is repaired on the disk, holds no `\r\r\n` and loads; an exception raised by a patched `os.replace` leaves the original intact.
 
 - [ ] **Step 2: Run.** Expected: FAIL, module missing
-- [ ] **Step 3: Implement.** Edit with `tomlkit`; rename by replacing the key at the start of its own line, since tomlkit has no public rename. `tomlkit` writes `\n` for new lines, so the result is brought to the line ending that the file uses most. Writing is a temporary file in the same folder, then `os.replace`. The CLI shows a unified diff, then asks.
+- [ ] **Step 3: Implement.** Edit with `tomlkit`; rename by replacing the key at the start of its own line, since tomlkit has no public rename. A missing key is inserted as text too: from the next table header (or the end of the file) go up over blank lines and comments, and insert there; tomlkit would put it below the comment of the next table. New lines are written with `\n`, so the result is brought to the line ending that the file uses most. Writing is a temporary file in the same folder, then `os.replace`. The CLI shows a unified diff, then asks.
 - [ ] **Step 4: Run** `make check`. Expected: PASS
 - [ ] **Step 5: Commit** with `feat: add doctor, which repairs the configuration file`
 
@@ -532,11 +554,11 @@ CLI tests, on real files: `doctor` answered "n" leaves the bytes of the file equ
 @dataclass(frozen=True)
 class Finding:  name: str; status: Literal["ok", "warn", "problem"]; detail: str
 Check = Callable[[Settings], Iterable[Finding]]
-CHECKS: tuple[Check, ...]                       # M0c adds source access and extras, M4 the clock
+CHECKS: tuple[Check, ...]                       # M0c adds source access, M4 the clock and the extra `trade`
 def check_machine(settings: Settings, checks: Iterable[Check] = CHECKS) -> tuple[Finding, ...]
 ```
 
-Checks of M0a: every key ending in `_env` names a variable that is set, with its origin (environment or file) and never its value (an empty name means not used, and a table with `enabled = false` is skipped: neither is a finding); the store folder can be created and written; free disk space below 5 GB is a warning (M0c reads `[recorder] min_free_gb` instead); `git ls-files` lists `config.toml` or `.env` as tracked: problem; on Linux `.env` readable by group or others: warning. A check that raises becomes a `problem` with the class of the error and the others still run.
+Checks of M0a: every key ending in `_env` names a variable that is set, with its origin (environment or file) and never its value (an empty name means not used, and a table with `enabled = false` is skipped: neither is a finding); the nearest existing parent of the store can be written (a temporary file, removed at once; `os.access` is wrong on Windows) and has free space, and no folder is created, because `--check` changes nothing; `check_compute`: `array_module(device)` works, else a `problem` with its text, which names the extra; free disk space below 5 GB is a warning (M0c reads `[recorder] min_free_gb` instead); `git ls-files` lists `config.toml` or `.env` as tracked: problem (no git, or no repository: `ok`); on Linux `.env` readable by group or others: warning. A check that raises becomes a `problem` with the class of the error and the others still run.
 
 - [ ] **Step 1: Write the failing tests**, one per check, and:
 
@@ -549,17 +571,21 @@ def test_a_failing_check_does_not_stop_the_others(settings):
 def test_values_of_variables_never_appear(settings_with_env):      # .env holds K=hunter2, a key api_key_env = "K"
     assert all("hunter2" not in f.detail for f in check_machine(settings_with_env))
 
-def test_unused_variables_are_not_a_problem(settings_of):          # builds Settings from a text of SAMPLE
-    assert not problems(settings_of('heartbeat_url_env = ""'))     # empty name
-    assert not problems(settings_of('enabled = false\napi_key_env = "K"'))
-    assert problems(settings_of('enabled = true\napi_key_env = "K"')) == ["K"]
+def test_unused_variables_are_not_a_problem(settings_of):          # sets the table `providers.deribit` of SAMPLE
+    assert not problems(settings_of(enabled=True, api_key_env=""))  # empty name: not used
+    assert not problems(settings_of(enabled=False, api_key_env="K"))
+    assert problems(settings_of(enabled=True, api_key_env="K")) == ["K"]
+
+def test_a_fresh_folder_is_healthy_and_stays_as_it_was(empty_folder):   # outside any git repository
+    run("init", "--defaults"); before = sorted(empty_folder.rglob("*"))
+    assert run("doctor", "--check").exit_code == 0 and sorted(empty_folder.rglob("*")) == before
 
 def test_tracked_secret_file_is_a_problem(git_project):            # a git repository where .env is committed
     assert ("git", "problem") in {(f.name, f.status) for f in check_machine(git_project)}
 ```
 
 - [ ] **Step 2: Run.** Expected: FAIL
-- [ ] **Step 3: Implement.** `doctor --check` exits 3 when the file has issues, 1 when only a machine check is a `problem`, else 0; `--json` prints both lists.
+- [ ] **Step 3: Implement.** `doctor --check` exits 3 when the file has issues, 1 when only a machine check is a `problem`, else 0; `--json` prints both lists. While the file has issues there is no `Settings`: the machine checks are skipped, the text says so and their list is empty (one test). The test of a fresh folder needs `init` and is added with Task 9.
 - [ ] **Step 4: Run** `make check`. Expected: PASS
 - [ ] **Step 5: Commit** with `feat: doctor also checks the machine`
 
@@ -579,7 +605,7 @@ def test_tracked_secret_file_is_a_problem(git_project):            # a git repos
 ```python
 def test_defaults_write_the_profile_byte_for_byte(empty_folder):
     assert run("init", "--defaults").exit_code == 0
-    assert (empty_folder / "config.toml").read_text(encoding="utf-8") == profile_text()
+    assert (empty_folder / "config.toml").read_bytes() == profile_text().encode()
 
 def test_the_result_is_always_valid():
     text = build_config(Answers("study", "D:\\data\\store", "cuda", 4))
@@ -591,8 +617,9 @@ def test_an_existing_file_is_never_overwritten(project):
     result = run("init", "--defaults")
     assert result.exit_code == 5 and (project / "config.toml").read_bytes() == before and "doctor" in result.output
 
-def test_live_is_explained_and_not_offered(empty_folder):
-    assert "live" in run("init", input="study\n\n\n\nn\n").output and not (empty_folder / "config.toml").exists()
+def test_live_is_explained_and_not_offered(empty_folder):          # "live" alone proves nothing: it is in a comment of the file
+    output = run("init", input="live\nstudy\n\n\n\nn\n").output
+    assert LIVE_EXPLAINED in output and output.count(FIRST_QUESTION) == 2 and "max_daily_loss" not in output
 ```
 
 Three more, with these assertions:
@@ -601,7 +628,7 @@ Three more, with these assertions:
   - `test_a_command_without_a_file_offers_init_in_a_terminal`: with a terminal `config show` asks whether to run `init`; without one it exits with code 3 and asks nothing.
 
 - [ ] **Step 2: Run.** Expected: FAIL
-- [ ] **Step 3: Implement.** Each question shows the `doc` line of its key. The last lines name the extras to install (`cuda` needs `PyCryptoQuant[gpu]`) and the next command, `crypto-quant doctor`. Questions about sources, venues and alerts come with the milestones that add their tables.
+- [ ] **Step 3: Implement.** Each question shows the `doc` line of its key. The questions read standard input whether or not it is a terminal; the end of the input aborts with exit code 1 and writes nothing. The last lines name the extras to install (`cuda` needs `PyCryptoQuant[gpu]`) and the next command, `crypto-quant doctor`. Questions about sources, venues and alerts come with the milestones that add their tables.
 - [ ] **Step 4: Run** `make check`. Expected: PASS
 - [ ] **Step 5: Commit** with `feat: add init, the assisted configuration`
 
@@ -609,7 +636,7 @@ Three more, with these assertions:
 
 **Files:**
 - Create: `docs/architecture.md`, `docs/roadmap.md`
-- Modify: `llms.txt`, `llms-full.txt`, `AGENTS.md` ("State of the project"), `README.md`, `CHANGELOG.md`, `tests/test_imports.py`
+- Modify: `llms.txt`, `llms-full.txt`, `AGENTS.md` ("State of the project"), `README.md`, `CHANGELOG.md`, `Makefile`, `tests/test_imports.py`
 - Test: `tests/test_docs.py`
 
 - [ ] **Step 1: Write the failing test**: every command in a `bash` block of `README.md` that starts with `crypto-quant` exists in the typer app; every relative link in the Markdown files outside `docs/research/` points to a file; `README.md` holds the sentence "It is not affiliated with, endorsed by or supported by Nautech Systems Pty Ltd" and says that it has no relation to the company CryptoQuant.
@@ -638,14 +665,14 @@ def test_llms_txt_follows_the_format():                               # one H1, 
 In `llms-full.txt` a mark `[implemented]` or `[planned: Mx]` on a `# --- ... ---` line holds for the block below it. The status sentences of `llms.txt`, `llms-full.txt`, `AGENTS.md` and `README.md` ("design and plans only") are replaced here by what works.
 - [ ] **Step 2: Run.** Expected: FAIL
 - [ ] **Step 3: Write the documents.** `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `llms.txt` and `llms-full.txt` exist since the design phase: update the marks and signatures of what M0a built. `README.md` is short: what it will be, that it is in development, install from source, `init`, `doctor`, link to the design. The full README is M3a.
-- [ ] **Step 4: Run** `make check` and `make dist-check`. Expected: PASS; the wheel installed in a clean environment runs `crypto-quant init --defaults` and `crypto-quant doctor --check` with exit code 0
+- [ ] **Step 4: Adapt `dist-check`**: it installs the plain wheel and runs `--version`, `init --defaults` and `doctor --check` in a new empty folder outside the checkout (the copied recipe runs `serve`, which comes in M3b). Then run `make check` and `make dist-check`. Expected: PASS; the wheel installed in a clean environment runs `crypto-quant init --defaults` and `crypto-quant doctor --check` with exit code 0
 - [ ] **Step 5: Commit** with `docs: add the first README, architecture and rules for agents`
 
 ## Coverage of the spec
 
 | Design | Task |
 |---|---|
-| 3, tooling, Python 3.13, MIT, two systems | 1 |
+| 3, tooling, Python 3.13 and 3.14, MIT, two systems | 1 |
 | 13.1 file always exists, strict keys, tables, relative paths, version, digest | 4, 5 |
 | 13.1 `config show`, `diff`, `profile`, generated reference | 6 |
 | 13.2 `init`; `doctor` for the file and the machine | 9; 7, 8 |
