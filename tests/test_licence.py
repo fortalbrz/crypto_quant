@@ -479,14 +479,20 @@ def test_a_value_without_a_sourced_value_is_held(value):
     assert Sourced(value, frozenset()).value is value
 
 
+def _fastest(run: Callable[[], object]) -> float:
+    """Seconds of the fastest of three runs."""
+    times = []
+    for _ in range(3):
+        start = time.perf_counter()
+        run()
+        times.append(time.perf_counter() - start)
+    return min(times)
+
+
 def test_a_long_list_of_numbers_is_held_quickly():
     values = [1.0] * 1_000_000
-    start = time.perf_counter()
-    assert all(isinstance(value, float) for value in values)
-    loop = time.perf_counter() - start
-    start = time.perf_counter()
-    Sourced(values, frozenset())
-    assert time.perf_counter() - start < loop
+    loop = _fastest(lambda: all(isinstance(value, float) for value in values))  # one Python step per number
+    assert _fastest(lambda: Sourced(values, frozenset())) < loop
 
 
 def _join(*args: Any, **kwargs: Any) -> None:
@@ -551,6 +557,12 @@ def test_from_frame_says_what_it_takes(given):
 def test_output_class_says_what_it_takes(given):
     with pytest.raises(SchemaError, match="set of sources"):
         output_class(given, LICENCES)
+
+
+def test_output_class_says_that_it_takes_a_mapping_of_licences():
+    licence: Any = LICENCES["open:a"]
+    with pytest.raises(SchemaError, match="licence of each source"):
+        output_class(frozenset({"open:a"}), licence)
 
 
 class _Name(str, Enum):  # ruff: ignore[manual-str-enum]  # StrEnum would hide a str(name)

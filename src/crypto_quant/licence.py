@@ -276,12 +276,14 @@ def output_class(sources: frozenset[str], licences: Mapping[str, Licence]) -> Ou
         licence or with ``storage="none"``, and the empty set, are "local".
 
     Raises:
-        SchemaError: ``sources`` is no set, such as a text or a ``Sourced`` itself.
+        SchemaError: ``sources`` is no set, such as a text or a ``Sourced`` itself, or ``licences`` is no mapping.
     """
     if not isinstance(sources, AbstractSet):
         raise SchemaError(
             f"output_class takes the set of sources, such as result.sources, not {type(sources).__name__}"
         )
+    if not isinstance(licences, Mapping):
+        raise SchemaError(f"output_class takes the licence of each source in a mapping, not {type(licences).__name__}")
     found = [licences.get(source) for source in sources]
     held = [licence for licence in found if isinstance(licence, Licence) and licence.storage != "none"]
     if not found or len(held) < len(found) or not all(licence.publish_charts for licence in held):
