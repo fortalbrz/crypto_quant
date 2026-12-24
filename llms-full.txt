@@ -6,7 +6,8 @@ Distribution PyCryptoQuant, import crypto_quant, command crypto-quant. No relati
 Sister project and model for structure: https://github.com/fortalbrz/commodities_quant (copied from, never imported).
 
 STATUS, 2026-12-24: DESIGN, PLANS AND A PACKAGE SKELETON; milestone M0a is being built on a branch.
-  What exists: the version, the error classes, the tooling and the tests. No command, no release on PyPI; of the functions only those of the compute backend.
+  What exists: the version, the error classes, the tooling and the tests. No command, no release on PyPI; of the functions only those of the
+  compute backend and the validation of a configuration (nothing loads a file yet).
   Do not tell a user to install it, import it or run `crypto-quant`; do not write code that depends on it.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
     [implemented]   the code exists; a limit is stated beside the mark
@@ -23,8 +24,9 @@ tools/gpu_remote.py [implemented; not yet run on the server from this repository
   Options: --host --python --remote-dir --root --include --wheel --timeout --keep --attach RUN --command CMD --pause-service NAME -v;
   arguments after -- go to pytest.
   Exit codes: the payload's own; 21 local build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout, 26 service not paused, 143 SIGTERM.
-src/crypto_quant/ [implemented: skeleton, backend and internal helpers] The version, the error classes of errors.py and the compute backend
-  of backend.py (both listed under <python_api>); the internal special.py (normal distribution) and _ui.py (console output).
+src/crypto_quant/ [implemented: skeleton, backend, configuration schema and internal helpers] The version, the error classes of errors.py,
+  the compute backend of backend.py and the schema and validation of config/schema.py (all three listed under <python_api>); the internal
+  special.py (normal distribution) and _ui.py (console output).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
 </implemented>
@@ -91,7 +93,18 @@ array_module(device: str) -> numpy | cupy      gpu_available() -> bool      to_n
   DependencyError: "cuda" without CuPy (the gpu extra). gpu_available never raises.
   GPU tests (pytest -m gpu): CPU parity in tests/test_backend.py and tests/test_special.py.
 
-# --- configuration (config/) --- [planned: M0a]
+# --- configuration: schema and validation (config/schema.py) --- [implemented; nothing loads a file yet]
+Key(kind, doc, choices=(), minimum=None, maximum=None, unset="never" | "paper", protected=False)
+  kind: str int float bool date list[str]; a date is "" or "YYYY-MM-DD", not after today. protected: doctor never changes it.
+Schema(version, root, tables, named, rules=())     tables must be present and complete; named: group -> name ("*" = any) -> keys, may be absent
+  rules: checks across tables, run only when all else is valid
+Issue(code, path, line, message, suggestion=None)     its message never quotes a text of the file
+  code: syntax missing_key missing_table unknown_key unknown_table wrong_type bad_value unset old_version new_version
+SCHEMA (version 1): config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute] device n_jobs seed
+validate(data, text, schema=SCHEMA, *, today=None) -> tuple[Issue, ...]     data from tomllib; all issues at once, another version alone
+find_line(text, path) -> int | None     1-based; an absent key gives the header of its table; None when no line is certain
+
+# --- configuration: loading and repair (config/) --- [planned: M0a]
 from crypto_quant import load_settings, Settings
 load_settings(path=None) -> Settings       search order: argument > $CRYPTO_QUANT_CONFIG > ./config.toml; no silent fall-back
 Settings (frozen): source, values (read-only), env, digest (no secret in it), .table(name), .path(name) -> absolute Path

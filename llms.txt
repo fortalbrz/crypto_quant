@@ -5,14 +5,14 @@
 > and the user's own MetaMask wallet (KyberSwap). Everything is configured in one TOML file; the default is paper trading with free data.
 >
 > **Status (2026-12-24): design, plans and a package skeleton; milestone M0a is being built on a branch.** What exists is the version,
-> the error classes, the compute backend, the tooling and the tests. There is no release and no command `crypto-quant`: do not tell a
-> user to install or import it. Describe everything else as planned.
+> the error classes, the compute backend, the schema and validation of the configuration, the tooling and the tests. There is no
+> release and no command `crypto-quant`: do not tell a user to install or import it. Describe everything else as planned.
 
 Names: distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository
 <https://github.com/fortalbrz/crypto_quant>. Python >= 3.13, MIT. No relation to the company CryptoQuant, nor to Nautech Systems
 Pty Ltd (NautilusTrader).
 
-The plans are written; of M0a only the skeleton, the compute backend and internal helpers are built.
+The plans are written; of M0a only the skeleton, the compute backend, the configuration schema and internal helpers are built.
 The research notes are of 2026-12-24; where the body of a note and its own Verification section differ, the Verification section wins.
 
 ## Start here
