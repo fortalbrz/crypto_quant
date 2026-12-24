@@ -877,7 +877,7 @@ def _parse(argv: Sequence[str]) -> argparse.Namespace:
         epilog="Arguments after -- go to pytest (default: -m gpu); --command runs a shell command instead.",
     )
     parser.add_argument("--host", default="gpu", help="SSH host or alias with key login (default: gpu)")
-    parser.add_argument("--python", default="3.12", help="Python version of the remote venv (default: 3.12)")
+    parser.add_argument("--python", default="3.13", help="Python version of the remote venv (default: 3.13)")
     parser.add_argument("--remote-dir", default="crypto-quant-gpu", help="remote base directory, relative to $HOME")
     parser.add_argument(
         "--root", type=Path, metavar="DIR", help="checkout to build and send, e.g. a worktree (default: the tool's own)"

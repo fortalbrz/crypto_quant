@@ -26,8 +26,9 @@ No approval, default or recommended option covers these. Queue them in "Pergunta
 - **Wallet.** No transaction, approval or signature, no signing page, no key or seed phrase, on any chain.
 - **Spending and contracts.** No subscription, purchase or sign-up; no acceptance of terms; no message to a venue, a vendor or
   KyberSwap.
-- **The author's machine.** A live bot or recorder that the author started keeps running: do not stop, restart or reconfigure
-  it. Do not edit the author's `config.toml` or `.env`, and never print a secret.
+- **The author's machines.** The recorder and the live bot run on the same server as the RTX 3090. Whatever the author started
+  there or on the PC keeps running: do not stop, restart, update or reconfigure it, and change nothing in its folder, service or
+  store over SSH. Reading its status is fine. Do not edit the author's `config.toml` or `.env`, and never print a secret.
 - **Design approval.** Until the author approves the design document, write no package code: research, notes and the document
   itself may go on. A later change to an approved design also waits for the author.
 - **Publishing.** No PyPI release, GitHub release, pull request merge or change of repository settings.
@@ -113,7 +114,7 @@ On each fire, in order:
    - launch the next queued item whose trigger is met, in the order that memory gives;
    - run at most one GPU job per card: the local RTX 5060 Ti and the remote RTX 3090 (section 9) can run in parallel when both
      are free. A local GPU job needs no other `python.exe` in `nvidia-smi`;
-   - timings and benchmarks need an idle machine: not while a live bot runs on this PC;
+   - timings and benchmarks need an idle machine: on the server not while the live bot runs;
    - a large task goes through the superpowers chain first: brainstorm, spec, builder check, plan, then an execution
      workflow.
 7. **Record.** Update the STATE block and the report: run IDs, commits, what ended, and what is next.
@@ -208,12 +209,15 @@ uv run python tools/gpu_remote.py --attach <run>                    # follow an 
    folder (`~/simone-gpu`): never touch that folder or its runs. If the card is busy, wait for the next heartbeat.
 2. **When to use it:** GPU tests, GPU benchmarks, and large sweeps or bootstraps that do not fit or would block the local card.
    The CPU stays the reference: compare a sample of the results within the stated tolerance.
-3. **Launch it in the background** and record the run ID in the STATE block. A lost connection, a timeout or a closed session
+3. **Leave room for the bot and the recorder.** The server has 15 GB of memory and little free disk. While either of them runs
+   there, start a job only if `free -g` and `df -h ~` leave it at least 4 GB of memory and 10 GB of disk after the job's own needs.
+   Large CPU backtests stay on the PC.
+4. **Launch it in the background** and record the run ID in the STATE block. A lost connection, a timeout or a closed session
    does not stop the remote run: use `--attach`, never a second copy.
-4. **Send only synthetic or openly licensed data.** Never use `--include` for `data/vendor/`, `data/store/`, `config.toml` or
+5. **Send only synthetic or openly licensed data.** Never use `--include` for `data/vendor/`, `data/store/`, `config.toml` or
    `.env`.
-5. **Do not use `--pause-service`.** Stopping a service on the server needs the author's approval for this project.
-6. Exit codes: the payload's own; 21 build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout. If the server is out of reach
+6. **Do not use `--pause-service`.** Stopping a service on the server needs the author's approval for this project.
+7. Exit codes: the payload's own; 21 build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout. If the server is out of reach
    (22 or 24), record it, go on with the local card or the CPU, and try again on a later heartbeat.
 
 ## Red flags
