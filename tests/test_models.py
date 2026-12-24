@@ -80,6 +80,16 @@ def test_utc_converts_and_refuses_a_naive_stamp():
             utc(bad)
 
 
+def test_keys_name_existing_columns():
+    assert all(set(t.key) <= set(t.columns) and t.time_column in t.columns for t in TABLES.values())
+
+
+@pytest.mark.parametrize("table", [t for t in TABLES if t not in {*NO_COMMON, *NO_INSTRUMENT}])
+def test_common_columns(table):
+    common = {"venue", "instrument_id", "source", "available_at", "first_seen_at", "retrieved_at", "pit"}
+    assert common <= set(TABLES[table].columns)
+
+
 def test_the_system_clock_gives_utc():
     before = datetime.now(UTC)
     now = SystemClock().now()
@@ -197,6 +207,7 @@ def test_a_missing_value_in_a_required_column_is_refused(table):
         (lambda f: f.assign(close=10**400), "close.*too large"),
         (lambda f: f.assign(trades=1.5), "trades.*4 rows.*position 0"),
         (lambda f: f.assign(trades=np.inf), "trades"),
+        (lambda f: f.assign(trades=pd.Series(1.5, index=f.index, dtype="Float64")), "trades.*4 rows"),
         (lambda f: f.assign(trades=2.0**60), "trades"),
         (lambda f: f.assign(trades=np.uint64(2**63)), "trades"),
         (lambda f: f.assign(trades=2**70), "trades"),
@@ -277,6 +288,18 @@ def test_mixed_offsets_and_large_integers_are_exact():
     frame = conform("book_snapshots", rows)
     assert frame.sequence.tolist() == [2**60 + 1, pd.NA]
     assert frame.period_end.tolist() == [T0, T0]
+    for dtype in ("int64", "uint64", "Int64"):
+        large = rows.assign(sequence=pd.Series([2**62, 2**60 + 1], dtype=dtype))
+        assert conform("book_snapshots", large).sequence.tolist() == [2**62, 2**60 + 1]
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_nanoseconds_in_an_object_column_are_not_cut(first):
+    rows = pd.concat([filled_row("trades")] * 2, ignore_index=True).assign(venue_trade_id=["1", "2"])
+    stamps = [T0, pd.Timestamp("2026-01-01 00:00:00.000000001", tz="UTC")]
+    column = pd.Series(stamps if first else stamps[::-1], dtype=object)
+    with pytest.raises(SchemaError, match=r"trades.*ts_raw.*microsecond.*1 row,"):
+        conform("trades", rows.assign(ts_raw=column))
 
 
 def test_a_stamp_out_of_range_is_a_schema_error():

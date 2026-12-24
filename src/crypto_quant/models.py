@@ -42,7 +42,7 @@ class Clock(Protocol):
 
 
 class SystemClock:
-    """The clock of the machine; nothing else in the package reads it."""
+    """The clock of the machine; nothing else in the package calls ``datetime.now``."""
 
     def now(self) -> datetime:
         """The present instant, aware, in UTC."""
@@ -386,9 +386,18 @@ def _is_count(value: float | np.number) -> bool:
 
 def _integers(table: str, name: str, values: pd.Series) -> pd.Series:
     _numbers(table, name, values)
-    bad = ~values.astype(object).map(_is_count).astype(bool)
-    _refuse(table, name, "a fraction or a number that int64 cannot hold exactly", bad)
-    return pd.Series(values.to_numpy(dtype=object).astype("int64"), index=values.index, dtype="Int64")
+    kind = values.dtype.kind
+    if kind != "i":  # a signed integer column fits as it is
+        if kind == "u":
+            bad = values > np.iinfo(np.int64).max
+        elif kind == "f":
+            numbers = values.to_numpy(dtype="float64")
+            whole = np.isfinite(numbers) & (numbers == np.trunc(numbers)) & (np.abs(numbers) <= 2**53)
+            bad = pd.Series(~whole, index=values.index)
+        else:
+            bad = ~values.astype(object).map(_is_count).astype(bool)
+        _refuse(table, name, "a fraction or a number that int64 cannot hold exactly", bad)
+    return values.astype("int64").astype("Int64")
 
 
 def _booleans(table: str, name: str, values: pd.Series) -> pd.Series:

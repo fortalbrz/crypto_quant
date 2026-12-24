@@ -197,7 +197,7 @@ Time columns, the only names used, all timestamp[us, UTC]:
   retrieved_at               when this version was downloaded
 pit = "seen" (recorded live) | "rule" (downloaded later; available_at follows a release rule).
 utc(datetime) -> datetime in UTC (naive or NaT: SchemaError)
-Clock: protocol with now() -> aware UTC.     SystemClock().now(): the only reader of the clock of the machine in the package.
+Clock: protocol with now() -> aware UTC.     SystemClock().now(): the only call of datetime.now in the package.
 TABLES: name -> TableSchema(name, key, columns (name -> Arrow type), time_column, versioned); read-only.
 empty_frame(table) -> frame without rows, with the types of the table
 conform(table, frame) -> new frame: columns of the schema, sorted by the key (versioned: then retrieved_at), fresh index.
