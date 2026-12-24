@@ -9,7 +9,7 @@ The defaults below are those of the shipped profile `paper-free.toml`.
 | Key | Value | Default | Meaning |
 |---|---|---|---|
 | `config_version` | whole number | `1` | Version of the layout of this file |
-| `mode` | text, one of `"paper"`, `"demo"`, `"live"`, protected | `"paper"` | What orders are: paper, demo or live |
+| `mode` | text, one of `"paper"`, `"demo"`, `"live"`, protected | `"paper"` | What orders are: paper, demo or live; this version runs only paper |
 | `paths.store` | text | `"data/store"` | Folder of the stored data; a relative path starts at the folder of this file |
 | `paths.extra_stores` | list of texts | `[]` | Read-only copies of the store, for example from another machine |
 | `compute.device` | text, one of `"cpu"`, `"cuda"` | `"cpu"` | Where arrays are computed: cpu or cuda (NVIDIA GPU) |
