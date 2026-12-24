@@ -75,7 +75,7 @@ class Settings:
         value = self.table(table).get(key)
         if not isinstance(value, str):
             raise ConfigError(f"{self.source} has no path {name}.")
-        return self.source.parent / _expand(value)
+        return self.source.parent / _expand(value, f"{name} of {self.source}")
 
 
 def locate(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Path:
@@ -93,10 +93,20 @@ def locate(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Pa
 
     Raises:
         ConfigMissingError: There is no file there.
+        ConfigError: The system refuses to look at the file, or the home folder of a ``~`` is unknown.
     """
     named = path if path is not None else environ.get(CONFIG_ENV) or None
-    source = cwd / _expand("config.toml" if named is None else named)
-    if source.is_file():
+    what = CONFIG_ENV if path is None else "the name of the configuration file"
+    source = cwd / _expand("config.toml" if named is None else named, what)
+    failure = None
+    found = False
+    try:
+        found = source.is_file()
+    except OSError as error:  # such as a folder that may not be searched; Python 3.14 answers False instead
+        failure = f"cannot read {source}: {error.strerror}"
+    if failure:
+        raise ConfigError(failure)
+    if found:
         return source
     if path is None and named is not None:
         where = f"{CONFIG_ENV} names {source}, which is not a file"
@@ -127,6 +137,8 @@ def read_document(source: Path) -> tuple[str, dict[str, Any]]:
         failure = ConfigMissingError(f"no configuration file {source}. Run `crypto-quant init` to write one.")
     except OSError as error:
         failure = ConfigError(f"cannot read {source}: {error.strerror}")
+    except ValueError:  # a name with a null character
+        failure = ConfigError(f"cannot read {str(source)!r}: the system refuses this name.")
     if failure:
         raise failure
     text = None
@@ -191,15 +203,15 @@ def profile_text(name: str = "paper-free") -> str:
     return (folder / f"{name}.toml").read_text(encoding="utf-8")
 
 
-def _expand(value: str | Path) -> Path:
-    """Replace a leading ``~`` with the home folder."""
+def _expand(value: str | Path, what: str) -> Path:
+    """Replace a leading ``~`` with the home folder; an error names ``what``, never the value."""
     expanded = None
     try:
         expanded = Path(value).expanduser()
     except RuntimeError:  # no home folder is known for the user
         pass
     if expanded is None:
-        raise ConfigError(f"cannot find the home folder for {value}. Write the full path instead of ~.")
+        raise ConfigError(f"cannot find the home folder for {what}. Write the full path instead of ~.")
     return expanded
 
 

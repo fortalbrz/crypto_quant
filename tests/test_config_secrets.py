@@ -6,6 +6,7 @@ import logging
 import os
 import pickle  # ruff: ignore[suspicious-pickle-import]
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -146,3 +147,24 @@ def test_a_file_that_cannot_be_read_is_a_configuration_error(tmp_path, monkeypat
     with pytest.raises(ConfigError, match="Permission denied") as caught:
         read_env(tmp_path, {})
     assert caught.value.__context__ is None
+
+
+def test_a_padded_key_pasted_alone_is_not_shown(tmp_path):
+    write(tmp_path, "c2VjcmV0a2V5==\ncGFzdGVka2V5=\nB=1\nC==x\n")  # base64 keys pasted alone, two names beside them
+    env = read_env(tmp_path, {})
+    assert env.names() == ("cGFzdGVka2V5", "B")
+    assert repr(env) == "Env(file names=('B',))"
+    assert value(env, "c2VjcmV0a2V5") == "="
+    assert (value(env, "C"), env.origin("C")) == ("=x", "file")
+
+
+@pytest.mark.parametrize("folder", ["a\0b", "x" * 40_000], ids=["null-character", "too-long"])
+def test_a_folder_name_the_system_refuses_is_a_configuration_error(folder):
+    failure = None
+    try:
+        read_env(Path(folder), {})
+    except ConfigError as error:
+        failure = error
+    # Only some systems refuse the long name; none may let another error out.
+    assert failure is None or (failure.__context__ is None and failure.__cause__ is None)
+    assert failure is not None or "\0" not in folder
