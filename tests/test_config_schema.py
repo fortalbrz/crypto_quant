@@ -9,6 +9,7 @@ from datetime import date
 import pytest
 import tomlkit
 
+from crypto_quant.config import schema as schema_module
 from crypto_quant.config.schema import SCHEMA, Issue, Key, Schema, find_line, validate
 from tests.config_samples import SAMPLE, SAMPLE_TEXT
 
@@ -369,8 +370,22 @@ def test_a_huge_config_version_is_an_issue_and_not_quoted(sign, code):
     assert len(issue.message) < 200
 
 
-@pytest.mark.parametrize("text", ["a = " + "9" * 5000, ".".join(["a"] * 3000) + " = 1"], ids=["number", "nesting"])
-def test_find_line_gives_nothing_when_the_parser_gives_up(text):
+def test_find_line_gives_nothing_when_the_parser_gives_up_on_a_number():
+    assert find_line("a = " + "9" * 5000, "a") is None
+
+
+def test_find_line_gives_nothing_when_the_parser_gives_up_on_nesting(monkeypatch):
+    # Which names are nested too deep depends on the patch release of Python, so the parser is made to say so.
+    text = "a = 1\n"
+    assert find_line(text, "a") == 1
+    real = tomllib.loads
+
+    def too_deep(given):
+        if given == text:  # the path "a" is still read
+            raise RecursionError
+        return real(given)
+
+    monkeypatch.setattr(schema_module.tomllib, "loads", too_deep)
     assert find_line(text, "a") is None
 
 
