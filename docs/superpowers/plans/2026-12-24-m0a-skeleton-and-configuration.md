@@ -44,7 +44,7 @@
 | `pyproject.toml`, `ruff.toml`, `Makefile`, `dist.cmd`, `.python-version`, `.github/workflows/ci.yml`, `release.yml` | tooling, copied and adapted |
 | `src/crypto_quant/__init__.py`, `errors.py` | version, public errors |
 | `src/crypto_quant/backend.py`, `special.py`, `_ui.py` | copied modules |
-| `src/crypto_quant/config/schema.py` | `Key`, `Schema`, `SCHEMA`, `validate`: what a file may contain |
+| `src/crypto_quant/config/schema.py` | `Key`, `Schema` with its cross-table `rules`, `SCHEMA`, `validate`: what a file may contain |
 | `src/crypto_quant/config/secrets.py` | `Secret`, `Env`, `read_env`: environment and `.env` |
 | `src/crypto_quant/config/loader.py` | `locate`, `read_document`, `load_settings`, `Settings` |
 | `src/crypto_quant/config/doctor.py` | `repair` (text in, text out), `check_machine` |
@@ -173,7 +173,7 @@ CONFIG_VERSION = 1
 class Key:
     kind: Literal["str", "int", "float", "bool", "date", "list[str]"]
     doc: str                                   # one line, shown by init and the reference page
-    choices: tuple[str | int, ...] = ()
+    choices: tuple[str | int, ...] = ()        # for "list[str]": the allowed elements
     minimum: float | None = None
     maximum: float | None = None
     unset: Literal["never", "paper"] = "never" # "paper": the text "unset" is valid while mode = "paper"
@@ -185,6 +185,7 @@ class Schema:
     root: Mapping[str, Key]
     tables: Mapping[str, Mapping[str, Key]]                  # must be present, and complete
     named: Mapping[str, Mapping[str, Mapping[str, Key]]]     # "providers" -> name -> keys; "*" = any name; may be absent
+    rules: tuple[Callable[[Mapping[str, Any]], Iterable[Issue]], ...] = ()   # checks across tables, run when all else is valid
 
 @dataclass(frozen=True)
 class Issue:
@@ -200,7 +201,7 @@ def find_line(text: str, path: str) -> int | None
 ```
 
 - `SCHEMA` of M0a: root `config_version` (int), `mode` (choices `paper`, `demo`, `live`; protected); `[paths]` `store` (str), `extra_stores` (list[str]); `[compute]` `device` (choices `cpu`, `cuda`), `n_jobs` (int, minimum 1), `seed` (int, minimum 0).
-- `tests/config_samples.py` holds `SAMPLE: Schema`, a larger schema for the tests of Tasks 4 to 9, with `[limits] max_daily_loss` (float, minimum 0, `unset="paper"`, protected), `[guards] protective_stop` (bool, protected), and `named["providers"]["deribit"]` with `enabled` (bool, protected) and `accept_terms` (date, protected); and `SAMPLE_TEXT`, a valid file for it with comments.
+- `tests/config_samples.py` holds `SAMPLE: Schema`, a larger schema for the tests of Tasks 4 to 9, with `[limits] max_daily_loss` (float, minimum 0, `unset="paper"`, protected), `[guards] protective_stop` (bool, protected), and `named["providers"]["deribit"]` with `enabled` (bool, protected), `accept_terms` (date, protected) and `api_key_env` (str, empty in the text); and `SAMPLE_TEXT`, a valid file for it with comments.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -246,7 +247,7 @@ def test_a_limit_is_a_finite_number_from_its_minimum_up(value):
 A date is the text `""` or `YYYY-MM-DD`, not later than today; add one test for each of the three cases.
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_config_schema.py --no-cov`. Expected: FAIL, module missing
-- [ ] **Step 3: Implement `schema.py`.** An int is valid where a float is asked; a bool is never an int. `find_line` scans the text for the table header and the key, since `tomllib` gives no positions. Suggestions come from `difflib.get_close_matches(cutoff=0.7)`. A version that differs stops the other checks. `uv add tomlkit`
+- [ ] **Step 3: Implement `schema.py`.** An int is valid where a float is asked; a bool is never an int. `find_line` scans the text for the table header and the key, since `tomllib` gives no positions. Suggestions come from `difflib.get_close_matches(cutoff=0.7)`. A version that differs stops the other checks. A `mode` that is not one of the choices is one issue, and the check of `unset` is then skipped, because nobody knows which rule applies. `uv add tomlkit`
 - [ ] **Step 4: Run** `make check`. Expected: PASS
 - [ ] **Step 5: Commit** with `feat: add the configuration schema and its validation`
 
@@ -536,7 +537,7 @@ CHECKS: tuple[Check, ...]                       # M0c adds source access and ext
 def check_machine(settings: Settings, checks: Iterable[Check] = CHECKS) -> tuple[Finding, ...]
 ```
 
-Checks of M0a: every key ending in `_env` names a variable that is set, with its origin (environment or file) and never its value; the store folder can be created and written; free disk space below 5 GB is a warning; `git ls-files` lists `config.toml` or `.env` as tracked: problem; on Linux `.env` readable by group or others: warning. A check that raises becomes a `problem` with the class of the error and the others still run.
+Checks of M0a: every key ending in `_env` names a variable that is set, with its origin (environment or file) and never its value (an empty name means not used, and a table with `enabled = false` is skipped: neither is a finding); the store folder can be created and written; free disk space below 5 GB is a warning (M0c reads `[recorder] min_free_gb` instead); `git ls-files` lists `config.toml` or `.env` as tracked: problem; on Linux `.env` readable by group or others: warning. A check that raises becomes a `problem` with the class of the error and the others still run.
 
 - [ ] **Step 1: Write the failing tests**, one per check, and:
 
@@ -548,6 +549,11 @@ def test_a_failing_check_does_not_stop_the_others(settings):
 
 def test_values_of_variables_never_appear(settings_with_env):      # .env holds K=hunter2, a key api_key_env = "K"
     assert all("hunter2" not in f.detail for f in check_machine(settings_with_env))
+
+def test_unused_variables_are_not_a_problem(settings_of):          # builds Settings from a text of SAMPLE
+    assert not problems(settings_of('heartbeat_url_env = ""'))     # empty name
+    assert not problems(settings_of('enabled = false\napi_key_env = "K"'))
+    assert problems(settings_of('enabled = true\napi_key_env = "K"')) == ["K"]
 
 def test_tracked_secret_file_is_a_problem(git_project):            # a git repository where .env is committed
     assert ("git", "problem") in {(f.name, f.status) for f in check_machine(git_project)}
@@ -626,4 +632,4 @@ Three more, with these assertions:
 | 13.5 name, errors | 1, 10 |
 | 14 rows on TOML, `ConfigMissingError`, `doctor`, `.env` | 4, 5, 7 |
 
-Left out on purpose, by the rule "each milestone adds the tables of its own features": `research-paid.toml` (M3b), `live-guarded.toml` and the tables `limits`, `guards`, `runner`, `alerts`, `heartbeat` (M4), `providers`, `data`, `recorder` (M0c). Their rules are already tested here through `SAMPLE`. The constants "shown by `config show` as fixed" come with M4.
+Left out on purpose, by the rule "each milestone adds the tables of its own features": `research-paid.toml` (M3b), `live-guarded.toml` and the tables `limits`, `guards`, `runner`, `alerts`, `heartbeat` (M4), `providers`, `recorder` (M0c), `data` (M1), and the keys `journal` (M2) and `state` (M4) of `[paths]`. "A present table is complete" therefore means complete for the schema of that release. Their rules are already tested here through `SAMPLE`. The constants "shown by `config show` as fixed" come with M4.
