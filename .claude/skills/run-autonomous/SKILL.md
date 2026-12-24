@@ -206,8 +206,8 @@ uv run python tools/gpu_remote.py --attach <run>                    # follow an 
 
 1. **Check that the card is free**, right before each launch:
    `ssh -o BatchMode=yes gpu "nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv"` must list no process.
-   The lock of the script covers only the runs of this project. Another project of the author uses the same card from its own
-   folder (`~/other-project-gpu`): never touch that folder or its runs. If the card is busy, wait for the next heartbeat.
+   The lock of the script covers only the runs of this project. Other projects of the author use the same card from their
+   own folders: on the server touch only `~/crypto-quant-gpu` and the runs of this project. If the card is busy, wait for the next heartbeat.
 2. **When to use it:** GPU tests, GPU benchmarks, and large sweeps or bootstraps that do not fit or would block the local card.
    The CPU stays the reference: compare a sample of the results within the stated tolerance.
 3. **Leave room for the bot and the recorder.** The server has 15 GB of memory and little free disk. While either of them runs
@@ -229,7 +229,7 @@ uv run python tools/gpu_remote.py --attach <run>                    # follow an 
 | "I will commit it all at the end" | Commit after every improvement; push too if the period allows it |
 | "It is only 25 USD, the limits cover it" | No real order while the author is away, whatever the size |
 | "The key is there, so live testing is allowed" | A key is not a permission; stay in paper |
-| "The 3090 must be free by now" | Check it right before the launch; another project shares it |
+| "The 3090 must be free by now" | Check it right before the launch; other projects share it |
 | "The limit has surely reset; relaunch everything" | Resume one run, then one per heartbeat |
 | "That run looks stuck; start it again" | Resume it by run ID; never start a second copy |
 | "The commits explain themselves" | Update the STATE block and the report every time something changes |
