@@ -13,4 +13,7 @@ def main() -> None:
     # A character that the pipe cannot hold (cp1252 on Windows) is escaped instead of ending the command.
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(errors="backslashreplace")
+    # A typed byte that is not text must not end a question: init then refuses the answer.
+    if isinstance(sys.stdin, io.TextIOWrapper):
+        sys.stdin.reconfigure(errors="surrogateescape")
     app()

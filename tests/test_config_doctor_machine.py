@@ -363,6 +363,14 @@ def test_a_repository_that_git_cannot_read_is_a_warning(repository):
     assert "could not be checked" in finding.detail
 
 
+def test_a_fresh_folder_is_healthy_and_stays_as_it_was(empty_folder, enough_space):
+    assert run("init", "--defaults").exit_code == 0
+    before = sorted(empty_folder.rglob("*"))
+    result = run("doctor", "--check")
+    assert result.exit_code == 0, result.output
+    assert sorted(empty_folder.rglob("*")) == before
+
+
 @needs_git
 def test_doctor_exits_0_when_git_gives_no_answer(repository, enough_space):
     (repository / ".git" / "config").write_text("[broken\n", encoding="utf-8")

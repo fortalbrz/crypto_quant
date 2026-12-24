@@ -4,6 +4,7 @@ from crypto_quant.config.loader import Settings, load_settings
 from crypto_quant.errors import (
     BackendError,
     ConfigError,
+    ConfigExistsError,
     ConfigMissingError,
     CryptoQuantError,
     DataNotFoundError,
@@ -13,6 +14,7 @@ from crypto_quant.errors import (
 __all__ = [
     "BackendError",
     "ConfigError",
+    "ConfigExistsError",
     "ConfigMissingError",
     "CryptoQuantError",
     "DataNotFoundError",

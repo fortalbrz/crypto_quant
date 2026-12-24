@@ -14,7 +14,7 @@ from typing import Annotated
 import typer
 
 from crypto_quant import __version__, _ui
-from crypto_quant.errors import ConfigError, CryptoQuantError
+from crypto_quant.errors import ConfigError, ConfigExistsError, CryptoQuantError
 
 app = typer.Typer(
     name="crypto-quant",
@@ -42,13 +42,14 @@ def guard() -> Generator[None]:
         Nothing. Other exceptions pass.
 
     Raises:
-        typer.Exit: With code 3 for a ``ConfigError``, with code 1 for any other ``CryptoQuantError``.
+        typer.Exit: With code 5 for a ``ConfigExistsError``, 3 for any other ``ConfigError``, 1 for the rest.
     """
     try:
         yield
     except CryptoQuantError as error:
         _ui.error(str(error))
-        raise typer.Exit(3 if isinstance(error, ConfigError) else 1) from None
+        code = 5 if isinstance(error, ConfigExistsError) else 3 if isinstance(error, ConfigError) else 1
+        raise typer.Exit(code) from None
 
 
 def interactive() -> bool:

@@ -17,6 +17,10 @@ class ConfigMissingError(ConfigError):
     """The configuration file does not exist."""
 
 
+class ConfigExistsError(ConfigError):
+    """Something is already where a new file would be written; it is never overwritten."""
+
+
 class DependencyError(CryptoQuantError, ImportError):
     """An optional dependency (an extra such as ``stats``) is not installed."""
 

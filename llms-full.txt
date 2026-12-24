@@ -80,7 +80,8 @@ A missing extra raises DependencyError with the install command.
 # --- errors (errors.py) --- [implemented: the classes; only backend.py and config/ raise any yet]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
-  ConfigMissingError(ConfigError): no TOML file; its message names the command to run (`crypto-quant init`, planned)
+  ConfigMissingError(ConfigError): no TOML file; its message names the command to run (`crypto-quant init`)
+  ConfigExistsError(ConfigError): something is already where a new file would be written; it is never overwritten
   ConfigInvalidError(ConfigError), in config/loader.py: .source, .issues (all at once); the text lists each with its line and points to
     `crypto-quant doctor`
 
@@ -114,6 +115,7 @@ statements(lines) -> (start, end, data up to there) of each statement; a blank o
 from crypto_quant import load_settings, Settings          the rest is imported from the two modules
 load_settings(path=None, *, schema=SCHEMA) -> Settings     reads the file and the .env beside it; ConfigMissingError, ConfigInvalidError
 locate(path, environ, cwd) -> Path     argument > $CRYPTO_QUANT_CONFIG (empty = not set) > ./config.toml; no silent fall-back; ~ expanded
+target(path, environ, cwd) -> Path     the same choice, for a file that need not exist
 read_document(source) -> (text, data)     no schema check; UTF-8, byte order mark allowed; any error of the text is one "syntax" issue
 parse_text(text) -> data | Issue          the same check of a text
 profile_text(name="paper-free") -> str     a shipped profile; an unknown name: ConfigError
@@ -146,6 +148,17 @@ write_atomic(path, data)     temporary file in the same folder, then os.replace;
   The file and its backup keep the mode (never wider while written); on Windows they take the access rights of the folder.
 write_with_backup(source, text, now) -> Path     copies to <name>.bak-YYYYMMDD-HHMMSS[-n] (never overwritten), then write_atomic (UTF-8)
 read_bytes(source) -> bytes     ConfigMissingError, ConfigError
+check_free(path)     ConfigExistsError when anything is there (folder, broken link); ConfigError when the folder is missing
+create_file(path, data, mode=0o666)     a new file only (O_EXCL), with its mode from the first byte; a failed write leaves nothing
+
+# --- configuration: init (config/wizard.py) --- [implemented]
+Pure: no prompt, no printing, no file written. Not imported by `import crypto_quant`.
+Answers(goal="study" | "paper", store, device="cpu" | "cuda", n_jobs)     default_answers() -> the values of paper-free.toml
+build_config(answers) -> str     the profile with store, device and n_jobs replaced; comments and order stay; mode stays "paper"
+problem_with(answers, path) -> str | None     what validate says about one key of the built file, without the answer
+env_template(text) -> str     an empty NAME= line, under a comment with its keys, per variable that an enabled *_env key names
+unusable_names(text) -> paths of the keys whose value cannot be a variable name (capitals, digits, _): maybe a pasted key
+extras_for(answers) -> ("PyCryptoQuant[gpu]",) for cuda, else ()
 
 # --- configuration: checks of the machine (config/doctor.py) --- [implemented]
 Finding(name, status="ok" | "warn" | "problem", detail)     no detail holds the value of a variable
@@ -293,9 +306,9 @@ Delisted perpetual: mean index of the last 30 minutes. Delisted spot long: -50 %
 </accounting>
 
 <cli>
-[implemented: --version, config show | diff | profile, doctor (cli/)] [planned: the rest; the milestone of each group is in brackets]
-Common options: --config --dry-run --resume --json (today --config on config show, diff and doctor; --json on the same three).
-Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard.
+[implemented: --version, init, config show | diff | profile, doctor (cli/)] [planned: the rest; the milestone of each group is in brackets]
+Common options: --config --dry-run --resume --json (today --config on init, config show, diff and doctor; --json on the last three).
+Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard (init: something is at the path).
 configuration  [implemented] config show [--config PATH] [--json] | diff [--config PATH] [--json] | profile
                  show: {"source": path, "values": {...}}; diff: [{"key", "yours", "shipped"}], null = absent; profile: the shipped file.
                  Results on stdout, messages on stderr; --json is one plain ASCII document. No value of .env or the environment is printed.
@@ -303,12 +316,20 @@ configuration  [implemented] config show [--config PATH] [--json] | diff [--conf
                [implemented] doctor [--config PATH] [--check] [--json]     repairs the file: lists changes and what you decide, shows a
                  diff, asks, writes a backup. Then, on a valid file, the checks of the machine (check_machine).
                  --check, or no terminal: nothing written. No answer is "no". A missing file: run init.
+                 A missing file, in a terminal: config show, config diff and doctor offer to run init for it, then go on; not with
+                 --json or --check. Declined or no answer: exit 3.
                  --json: like --check, one document {"issues": [{code, path, line, message, suggestion}], "findings": [{name, status,
                  detail}]}; a wrong file has no findings, a missing or unreadable one is an error on stderr.
                  Exit 0: no problem; 1: a check of the machine found a problem; 3: the file is or stays wrong (the checks are skipped),
                  was declined or could not be written.
                  [planned: M0c, M4] the checks of the sources and of the clock.
-               [planned: M0a] init [--defaults]
+               [implemented] init [--config PATH] [--defaults]     writes the file that the other commands would read. Asks: goal
+                 (study or paper; live and demo are explained, not offered), store, device, n_jobs; shows the file; "Write this file?"
+                 (default no). An empty line takes the value of the profile; a wrong answer is asked again. It reads standard input,
+                 terminal or not. --defaults: writes paper-free.toml, asks nothing. It creates no folder and overwrites nothing
+                 (exit 5). Input ended, Ctrl+C or "n": nothing written, exit 1. When the file names variables and there is no .env
+                 beside it, offers one with empty names, mode 600. Ends with the extras to install and `crypto-quant doctor`.
+                 [planned: with each milestone] questions about sources, venues, limits and alerts.
 data           [M0b] providers list | test, test providers [NAME]
                [M0c] record (--stream with M8), schedule, data fetch [--source --table --start --resume] | status | gaps | licences
                `record` takes one snapshot of each configured item and exits; a timer calls it; `schedule` prints the timer and installs nothing
@@ -329,7 +350,7 @@ output         [M3b] serve     [M4] records export --month YYYY-MM     [mileston
 <config>
 [planned: each table comes with the milestone of its feature] One TOML file; `init` writes it, `doctor` repairs it with a diff and a backup.
 [implemented: config_version, mode, [paths] store extra_stores, [compute], the profile paper-free.toml, the two CRYPTO_QUANT_ variables and
-  the .env rules below; `doctor` repairs the file and checks the machine; `init` is not written]
+  the .env rules below; `init` writes the file; `doctor` repairs it and checks the machine]
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
 Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
   table of a later release is an unknown key, so an error: start from `init`, never from this list.

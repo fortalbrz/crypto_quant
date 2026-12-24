@@ -8,7 +8,8 @@ from crypto_quant import errors
 
 
 @pytest.mark.parametrize(
-    "name", ["BackendError", "ConfigError", "ConfigMissingError", "DataNotFoundError", "DependencyError"]
+    "name",
+    ["BackendError", "ConfigError", "ConfigExistsError", "ConfigMissingError", "DataNotFoundError", "DependencyError"],
 )
 def test_every_error_derives_from_the_base(name):
     assert issubclass(getattr(errors, name), errors.CryptoQuantError)
@@ -16,6 +17,7 @@ def test_every_error_derives_from_the_base(name):
 
 def test_a_missing_file_is_a_configuration_error():
     assert issubclass(errors.ConfigMissingError, errors.ConfigError)
+    assert issubclass(errors.ConfigExistsError, errors.ConfigError)
 
 
 def test_a_missing_dependency_is_an_import_error():
