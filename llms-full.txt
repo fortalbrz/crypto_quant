@@ -8,7 +8,8 @@ Sister project and model for structure: https://github.com/fortalbrz/commodities
 STATUS, 2026-12-24: MILESTONE M0a IS COMPLETE; M0b IS NEXT.
   What exists: the version, the error classes, the compute backend, the normal distribution functions, the configuration (schema,
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
-  `config show | diff | profile` and `doctor`; the tooling and the tests. No data, backtest or order code. No release on PyPI.
+  `config show | diff | profile` and `doctor`; the time vocabulary and the table schemas (models.py); the tooling and the tests.
+  No data is fetched or stored yet; no backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
@@ -26,11 +27,12 @@ tools/gpu_remote.py [implemented; not yet run on the server from this repository
   Options: --host --python --remote-dir --root --include --wheel --timeout --keep --attach RUN --command CMD --pause-service NAME -v;
   arguments after -- go to pytest.
   Exit codes: the payload's own; 21 local build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout, 26 service not paused, 143 SIGTERM.
-src/crypto_quant/ [implemented: skeleton, backend, special functions, configuration, first commands and internal helpers]
+src/crypto_quant/ [implemented: skeleton, backend, special functions, configuration, first commands, table schemas, internal helpers]
   The version, the error classes, backend.py, special.py and the configuration: schema and validation (config/schema.py), loading
   (config/loader.py), .env (config/secrets.py), the answers of init (config/wizard.py), the repair and the checks of the machine
   (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
-  profiles/paper-free.toml (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py (console output).
+  profiles/paper-free.toml, models.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
+  (console output).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
 </implemented>
@@ -72,25 +74,26 @@ Live trading at exchanges is locked until NautilusTrader 2.0.0 is final (2.0.0rc
 <install>
 [implemented] from a source checkout: git clone https://github.com/fortalbrz/crypto_quant, cd crypto_quant, uv sync, then
   uv run crypto-quant init. An extra: uv sync --inexact --extra NAME.
-  Core today: numpy, pandas, python-dotenv, rich, tomlkit, typer.
+  Core today: numpy, pandas, pyarrow, python-dotenv, rich, tomlkit, typer.
   Extras today: stats (arch, statsmodels), api (fastapi, uvicorn), viz (plotly), gpu (cupy), all (stats, api, viz).
 [planned: M3a] from PyPI, distribution PyCryptoQuant; until a release exists, the name is not ours on the index.
-[planned: with each milestone] core: pyarrow, requests. Extras: trade (nautilus_trader, exact pin, a pre-release today),
+[planned: with each milestone] core: requests. Extras: trade (nautilus_trader, exact pin, a pre-release today),
   evm (web3>=8,<9, eth-abi, starlette, uvicorn), databento; trade joins `all` only when its pin is final.
 A missing extra raises DependencyError with the command that adds it.
 </install>
 
 <python_api>
-# --- errors (errors.py, config/loader.py) --- [implemented: the classes; only backend.py and config/ raise any yet]
+# --- errors (errors.py, config/loader.py) --- [implemented: the classes; only backend.py, config/ and models.py raise any yet]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
   ConfigMissingError(ConfigError): no TOML file; its message names the command to run (`crypto-quant init`)
   ConfigExistsError(ConfigError): something is already where a new file would be written; it is never overwritten
   ConfigInvalidError(ConfigError), in config/loader.py: .source, .issues (all at once); the text lists each with its line and points to
     `crypto-quant doctor`
+  SchemaError: wrong column or type, missing value, duplicate key, stamp without a time zone
+  StorageError: a write failed, nothing was left behind (nothing raises it yet)
 
 # --- more errors --- [planned: M0b]
-  SchemaError: wrong column, type, duplicate key, stamp without a time zone   StorageError: a write failed, nothing was left behind
   AmbiguousSpecError: a specification read without a date although several exist
   ProviderDisabledError(ConfigError): table missing, enabled = false, or terms not accepted
 Recoverable data problems never raise: they come back as gaps in a Batch and as log lines.
@@ -185,7 +188,7 @@ check_machine(settings, checks=CHECKS) -> tuple[Finding, ...]     a check that r
     variables than it needs, and runs no file monitor, hook or pager that the repository configures, and fetches nothing.
   .env: warn when group or others can read it (not on Windows).
 
-# --- time and tables (models.py) --- [planned: M0b]
+# --- time and tables (models.py) --- [implemented]
 Time columns, the only names used, all timestamp[us, UTC]:
   period_start, period_end   what the value describes; equal for an instant; the end of a bar is exclusive
   ts_raw                     the venue's own stamp, when it is snapped
@@ -193,17 +196,29 @@ Time columns, the only names used, all timestamp[us, UTC]:
   first_seen_at              when our store first saw the row
   retrieved_at               when this version was downloaded
 pit = "seen" (recorded live) | "rule" (downloaded later; available_at follows a release rule).
-utc(datetime) -> datetime (naive: SchemaError)     conform(table, frame) -> frame     empty_frame(table)     TABLES
-Batch(frame, gaps, downloads)     Gap(start, end, reason, detail)     reason: empty geo rate_limit error terms retired missed disk
+utc(datetime) -> datetime in UTC (naive or NaT: SchemaError)
+Clock: protocol with now() -> aware UTC.     SystemClock().now(): the only reader of the clock of the machine in the package.
+TABLES: name -> TableSchema(name, key, columns (name -> Arrow type), time_column, versioned); read-only.
+empty_frame(table) -> frame without rows, with the types of the table
+conform(table, frame) -> new frame: columns of the schema, sorted by the key (versioned: then retrieved_at), fresh index.
+  Stamps datetime64[us, UTC]; prices, sizes, rates, greeks float64; counts, levels, sequences Int64; flags boolean; the rest str.
+  It never guesses or changes a value. SchemaError (table, column, number of rows, first position): a missing or unknown column,
+  a wrong type, a naive stamp or one finer than a microsecond, a missing value in the key, a common column or the time column, a pit
+  other than seen and rule, a duplicate key (versioned: key + retrieved_at). Converted only when exact: integer -> float64, whole
+  float up to 2**53 -> Int64, aware stamp of another zone or resolution. A column without any value is accepted.
+Batch(frame, gaps=(), downloads=()): what a provider returns; the frame is not checked.
+Gap(start, end, reason, detail="")     Download(url, retrieved_at, bytes, sha256, terms_version, rows)     stamps aware, held in UTC
+  GapReason: empty geo rate_limit error terms retired missed disk
 
 # --- point-in-time reads (asof.py) --- [planned: M1]
 as_of(frame, t, latency, max_age): among rows with available_at + latency <= t the latest period_end, then the latest
   version with retrieved_at <= t (skipped for pit = "rule"); returns the value and its age; NaN beyond max_age.
 
-# --- tables (models.py) --- [planned: M0b]
-Tables (key | other columns). Common, except in downloads and coverage: venue, instrument_id (not in series and venue_status), source,
-  available_at, first_seen_at, retrieved_at, pit.
+# --- tables (models.py) --- [implemented: the schemas; nothing fills or stores them yet]
+Tables (key | other columns). Common, except in downloads and coverage: venue, instrument_id (not in series, venue_status and
+  asset_daily), source, available_at, first_seen_at, retrieved_at, pit.
   instruments      instrument_id, valid_from | the fields of InstrumentSpec, valid_from_basis (venue, first_seen)
+                   Decimal fields are exact text, nested fields JSON text; time column retrieved_at; every version is kept
   bars             instrument_id, price_type, interval, period_start | period_end, open, high, low, close, volume_base, volume_quote,
                    trades, taker_buy_base, is_final         price_type: trade mark index premium settlement
   funding          instrument_id, kind, period_end | ts_raw, rate, interval_h, ref_price, ref_kind       kind: realised predicted
@@ -216,7 +231,9 @@ Tables (key | other columns). Common, except in downloads and coverage: venue, i
   venue_status     venue, period_end, item | state, detail
   downloads        url, retrieved_at | bytes, sha256, terms_version, rows
   coverage         item, venue, scope, start, end, retrieved_at | state (done, gap), reason, detail, rows, bytes
-  asset_daily, book_snapshots: columns in design 6.3     later: liquidations, ptax, tax_events
+  asset_daily      asset_id, period_end | price_usd, cap_usd, cap_kind, supply, volume_usd
+  book_snapshots   instrument_id, period_end, side, level | sequence, price, size_base
+  series, asset_daily and instruments keep every version.     [planned: later milestones] liquidations, ptax, tax_events
 Conventions: prices and sizes float64; missing is NaN, never 0; volatility and rates are fractions; funding above zero means longs pay;
   a year has 365 days; two venues are never spliced into one series.
 

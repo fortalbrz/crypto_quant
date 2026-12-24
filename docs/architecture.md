@@ -26,7 +26,8 @@ All under `src/crypto_quant/`.
 | Base, further | `stats`, `units` | planned |
 | Configuration | `config/`, `profiles/` | exists for the tables of today |
 | Command line | `cli/` | `init`, `config`, `doctor` exist |
-| Data | `models`, `instruments`, `storage`, `asof`, `calendars`, `quality`, `recorder`, `providers/` | planned (M0b to M1) |
+| Data | `models` | exists: the time vocabulary and the table schemas |
+| Data, further | `instruments`, `storage`, `asof`, `calendars`, `quality`, `recorder`, `providers/` | planned (M0b to M1) |
 | Accounting and research | `ledger`, `funding`, `margin`, `panel`, `validation`, `study`, `signals/`, `portfolio` | planned (M2, M3) |
 | Event engine | `engine_nt/` | planned (M2) |
 | Execution | `strategy`, `planner`, `runner`, `brokers/`, `ops/` | planned (M2 to M5) |

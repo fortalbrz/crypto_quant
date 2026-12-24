@@ -8,6 +8,8 @@ __all__ = [
     "CryptoQuantError",
     "DataNotFoundError",
     "DependencyError",
+    "SchemaError",
+    "StorageError",
 ]
 
 
@@ -37,3 +39,11 @@ class DependencyError(CryptoQuantError, ImportError):
 
 class DataNotFoundError(CryptoQuantError):
     """Stored data that a call names is absent."""
+
+
+class SchemaError(CryptoQuantError):
+    """Rows or a stamp that do not fit: a wrong column or type, a duplicate key, a stamp without a time zone."""
+
+
+class StorageError(CryptoQuantError):
+    """A write to the store failed; nothing was left behind."""

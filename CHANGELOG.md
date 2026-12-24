@@ -16,4 +16,6 @@ All notable changes to this project are documented here. The format follows
 - **Commands**: `crypto-quant --version`, `init [--defaults]`, `config show | diff | profile`, and `doctor [--check] [--json]`,
   which repairs the file (it shows the changes, asks and keeps a backup) and checks the machine.
 - **Remote GPU runs**: `tools/gpu_remote.py`.
+- **Time vocabulary and table schemas** (`crypto_quant.models`): UTC stamps, one schema per table, `conform`, and
+  `Gap`, `Download` and `Batch`. `pyarrow` is now a dependency.
 - **Documents**: README, architecture and roadmap, and tests that keep the documents in step with the code.

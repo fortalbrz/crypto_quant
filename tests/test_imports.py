@@ -31,7 +31,7 @@ def test_each_module_imports_first() -> None:
 
 
 def test_the_package_stays_light_to_import() -> None:
-    heavy = ("typer", "rich", "cupy", "crypto_quant.cli", "crypto_quant.config.wizard")
+    heavy = ("typer", "rich", "cupy", "crypto_quant.cli", "crypto_quant.config.wizard", "crypto_quant.models")
     script = f"import sys, crypto_quant; print([name for name in {heavy!r} if name in sys.modules])"
     cmd = [sys.executable, "-c", script]  # fixed script, current interpreter
     out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout  # ruff: ignore[subprocess-without-shell-equals-true]

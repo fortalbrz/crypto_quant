@@ -3,8 +3,8 @@
 A Python SDK and a set of studies for crypto trading: free data, honest accounting, backtests, and one guarded path from paper
 trading to exchanges and your own wallet.
 
-> **In development.** The first milestone, the configuration, is complete. No data, backtest or trading code exists yet, and there is
-> no release.
+> **In development.** The first milestone, the configuration, is complete. No data is fetched or stored yet, no backtest or trading code
+> exists, and there is no release.
 
 **What it will do** (all of this is planned)
 

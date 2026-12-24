@@ -9,6 +9,8 @@ from crypto_quant.errors import (
     CryptoQuantError,
     DataNotFoundError,
     DependencyError,
+    SchemaError,
+    StorageError,
 )
 
 __all__ = [
@@ -19,7 +21,9 @@ __all__ = [
     "CryptoQuantError",
     "DataNotFoundError",
     "DependencyError",
+    "SchemaError",
     "Settings",
+    "StorageError",
     "load_settings",
 ]
 __version__ = "0.1.0.dev0"

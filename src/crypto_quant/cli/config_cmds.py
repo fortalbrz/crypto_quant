@@ -9,7 +9,6 @@ import sys
 import tomllib
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any, cast
 
@@ -41,6 +40,7 @@ from crypto_quant.config.wizard import (
     unusable_names,
 )
 from crypto_quant.errors import ConfigError, ConfigMissingError
+from crypto_quant.models import SystemClock
 
 FIRST_QUESTION = "What do you want to do (study, paper or live)"
 SAME_FILE = 'study and paper write the same file in this version: mode = "paper".'
@@ -262,7 +262,7 @@ def _repair_file(source: Path, *, check: bool) -> None:
     if read_bytes(source) != before:
         _ui.error(f"{source} changed while doctor was asking: nothing was written. Run doctor again.")
         raise typer.Exit(3)
-    backup = write_with_backup(source, result.text, datetime.now(UTC))
+    backup = write_with_backup(source, result.text, SystemClock().now())
     _ui.ok(f"written; the old file is {backup}")
     if sys.platform == "win32":
         _ui.info("the file and its backup take the access rights of the folder, not those of the old file")
