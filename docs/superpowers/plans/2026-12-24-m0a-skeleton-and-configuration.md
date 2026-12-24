@@ -19,7 +19,7 @@
 - `requires-python = ">=3.13"`; CI on Windows and Linux with Python 3.13 and 3.14; MIT licence.
 - Core dependencies: `numpy, pandas, pyarrow, requests, typer, rich, tomlkit, python-dotenv`. A dependency enters `pyproject.toml` in the task that first imports it.
 - Distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository `https://github.com/fortalbrz/crypto_quant`.
-- Generic modules are copied from `D:/dev/git/commodities_quant` and adapted; no dependency on that package. Read each file before copying it. That checkout is read-only here.
+- Generic modules are copied from the local checkout of the sister project `commodities_quant` and adapted; no dependency on that package. Read each file before copying it. That checkout is read-only here.
 - pytest with 90 % branch coverage; `make check` runs format, lint, types, tests in that order.
 - "No default is hidden in code": a default exists only in a shipped profile. A missing key and an unknown key are errors.
 - Every exception derives from `CryptoQuantError`.
@@ -27,7 +27,7 @@
 - Configuration files are read with `read_bytes().decode("utf-8-sig")` and written as encoded bytes, never in text mode: Windows would turn `\r\n` into `\r\r\n`.
 - Secrets never appear in the TOML, a log, an exception text, a `repr` or a digest.
 - `doctor` "**never** enables live, raises or invents a limit, loosens a guard or accepts terms".
-- English in code and docs. No name, e-mail, private path or machine name of the author in any committed file, the author field of `pyproject.toml` excepted.
+- English in code and docs. No name, e-mail, private path or machine name of the author in any committed file. The only exception is the name, without an e-mail, in `LICENSE` and in the author field of `pyproject.toml`, as in the sister project.
 
 ## Review Focus
 
@@ -151,12 +151,12 @@ def test_cuda_without_cupy_names_the_extra(monkeypatch):
 ### Task 3: Tests of the remote GPU runner
 
 **Files:**
-- Create: `tests/test_gpu_remote.py` (from `D:/dev/git/thesis/tests/test_gpu_remote.py`), `docs/gpu-remote.md`
+- Create: `tests/test_gpu_remote.py` (from the private project that `tools/gpu_remote.py` came from; its path is given with the task), `docs/gpu-remote.md`
 - Modify: `tools/gpu_remote.py` only if a test shows a fault
 
-- [ ] **Step 1: Copy the test file** and replace the names of the other project: package `simone` by `crypto_quant`, command `simone` by `crypto-quant`, remote folder `simone-gpu` by the one that `tools/gpu_remote.py` uses. The document describes the host only by its SSH alias `gpu`.
+- [ ] **Step 1: Copy the test file** and replace the names of the other project: its package by `crypto_quant`, its command by `crypto-quant`, its remote folder by the one that `tools/gpu_remote.py` uses. The document describes the host only by its SSH alias `gpu`.
 - [ ] **Step 2: Run** `uv run pytest tests/test_gpu_remote.py --no-cov`. Expected: no failure; tests that need a POSIX shell skip on Windows. (An earlier trial of the adapted file gave 89 passed and 7 skipped.)
-- [ ] **Step 3: Check for leftovers**: `git grep -n -i "simone\|thesis" -- tests tools docs/gpu-remote.md` prints nothing
+- [ ] **Step 3: Check for leftovers**: `git grep -n -i` with the names of the other project over `tests`, `tools` and `docs/gpu-remote.md` prints nothing
 - [ ] **Step 4: Commit** with `test: cover the remote GPU runner`
 
 The first real run on the server belongs to M0c.
@@ -353,6 +353,7 @@ def test_no_file_names_the_command(tmp_path):
         locate(None, {}, tmp_path)
 
 def test_the_shipped_profile_is_valid(tmp_path):
+    assert "\r" not in profile_text()             # also from a checkout with CRLF: only the file of the user keeps its own line ends
     (tmp_path / "config.toml").write_text(profile_text(), encoding="utf-8")
     settings = load_settings(tmp_path / "config.toml")
     assert settings.values["mode"] == "paper"
