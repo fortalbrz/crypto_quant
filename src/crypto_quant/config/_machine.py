@@ -65,7 +65,7 @@ class Finding:
 Check = Callable[[Settings], Iterable[Finding]]
 
 
-def variables(settings: Settings) -> Iterator[Finding]:
+def check_variables(settings: Settings) -> Iterator[Finding]:
     """Say of every variable that a key ending in ``_env`` names whether it is set, and from where."""
     for path, name in _named_variables(settings.values, ()):
         origin = settings.env.origin(name)
@@ -80,7 +80,7 @@ def variables(settings: Settings) -> Iterator[Finding]:
             yield Finding(name if shown else path, "problem", detail)
 
 
-def compute(settings: Settings) -> Iterator[Finding]:
+def check_compute(settings: Settings) -> Iterator[Finding]:
     """Try the device of ``[compute]``."""
     device = settings.table("compute")["device"]
     try:
@@ -91,7 +91,7 @@ def compute(settings: Settings) -> Iterator[Finding]:
         yield Finding("compute", "ok", f"device {device} works")
 
 
-def store(settings: Settings) -> Iterator[Finding]:
+def check_store(settings: Settings) -> Iterator[Finding]:
     """Try to write where the store is or will be, and look at the free space there. No folder is created."""
     folder = settings.path("paths.store")
     while not folder.exists() and folder != folder.parent:
@@ -113,7 +113,7 @@ def store(settings: Settings) -> Iterator[Finding]:
         yield Finding("disk", "ok", detail)
 
 
-def git(settings: Settings) -> Iterator[Finding]:
+def check_git(settings: Settings) -> Iterator[Finding]:
     """Ask git whether it tracks the configuration file or the ``.env`` beside it."""
     # The two folders may come from somebody else: a program in them is not the git of the user.
     avoid = frozenset({Path.cwd().resolve(), settings.source.parent.resolve()})
@@ -165,7 +165,7 @@ def git(settings: Settings) -> Iterator[Finding]:
     yield Finding("git", "problem", detail)
 
 
-def env_rights(settings: Settings) -> Iterator[Finding]:
+def check_env_rights(settings: Settings) -> Iterator[Finding]:
     """Warn when others can read ``.env``. Windows has no such rights: it gets no finding."""
     if os.name == "nt":
         return
@@ -175,7 +175,7 @@ def env_rights(settings: Settings) -> Iterator[Finding]:
         yield Finding(".env", "warn", detail)
 
 
-CHECKS: tuple[Check, ...] = (variables, compute, store, git, env_rights)
+CHECKS: tuple[Check, ...] = (check_variables, check_compute, check_store, check_git, check_env_rights)
 
 
 def check_machine(settings: Settings, checks: Iterable[Check] = CHECKS) -> tuple[Finding, ...]:
@@ -194,7 +194,7 @@ def check_machine(settings: Settings, checks: Iterable[Check] = CHECKS) -> tuple
         try:
             found.extend(tuple(check(settings)))  # a generator raises only when it is read
         except Exception as error:
-            name = getattr(check, "__name__", type(check).__name__)
+            name = getattr(check, "__name__", type(check).__name__).removeprefix("check_")
             found.append(Finding(name, "problem", f"the check failed: {type(error).__name__}"))
     return tuple(found)
 
