@@ -183,3 +183,6 @@ cython_debug/
 data/cache/
 data/vendor/
 data/drop/
+# Local working notes and reports of agents, remote GPU runs
+.superpowers/
+build/gpu-runs/
