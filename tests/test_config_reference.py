@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import MappingProxyType
 
+import pytest
+
 from crypto_quant.config.loader import profile_text
 from crypto_quant.config.reference import differences, render_reference, write_reference
 from crypto_quant.config.schema import AVAILABLE_MODES, SCHEMA, Key, Schema, _mode_doc
@@ -71,3 +73,25 @@ def test_the_page_says_which_modes_this_version_runs():
 def test_the_text_of_mode_is_built_from_the_available_modes():
     assert SCHEMA.root["mode"].doc == _mode_doc(AVAILABLE_MODES)
     assert _mode_doc(("paper", "demo")).endswith("this version runs only paper and demo")
+
+
+@pytest.mark.parametrize(("yours", "shipped"), [(1, True), (0, False), ([1], [True]), ([{"a": 0}], [{"a": False}])])
+def test_a_bool_is_never_a_number(yours, shipped):
+    assert differences({"k": yours}, {"k": shipped}) == (("k", yours, shipped),)
+
+
+@pytest.mark.parametrize(("yours", "shipped"), [(10, 10.0), ([10, 1.5], [10.0, 1.5]), (True, True)])
+def test_the_same_number_written_two_ways_is_no_difference(yours, shipped):
+    assert differences({"k": yours}, {"k": shipped}) == ()
+
+
+def test_an_empty_table_of_one_side_only_is_a_difference():
+    assert differences({"a": {"b": {}}}, {}) == (("a.b", {}, None),)
+    assert differences({}, {"a": {}}) == (("a", None, {}),)
+    assert differences({"a": {}}, {"a": 1}) == (("a", {}, 1),)
+
+
+def test_a_table_of_both_sides_is_compared_by_its_keys():
+    assert differences({"a": {}}, {"a": {}}) == ()
+    assert differences({"a": {}}, {"a": {"b": 1}}) == (("a.b", None, 1),)
+    assert differences({"a": {"b": 1}}, {"a": 2}) == (("a", None, 2), ("a.b", 1, None))

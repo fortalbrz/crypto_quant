@@ -32,6 +32,9 @@ _KINDS: Mapping[str, str] = MappingProxyType(
 )
 
 
+_FILLED = object()  # stands for a table that has keys
+
+
 def render_reference(schema: Schema, profile: str) -> str:
     """Write the reference page: every key of the schema with its kind, its default and what it does.
 
@@ -83,14 +86,20 @@ def differences(
 
     Returns:
         ``(path, yours, shipped)`` for each key whose value differs, the keys of the profile first. A key that one side
-        does not have is None on that side, which no TOML value can be. Lists are lists on both sides.
+        does not have is None on that side, which no TOML value can be. Lists are lists on both sides. A bool differs
+        from every number, while 10 and 10.0 are the same. An empty table that one side lacks is listed as ``{}``.
     """
-    yours, shipped = dict(_leaves(settings_values)), dict(_leaves(profile_values))
-    return tuple(
-        (path, yours.get(path), shipped.get(path))
-        for path in dict.fromkeys((*shipped, *yours))
-        if yours.get(path) != shipped.get(path)
-    )
+    yours, shipped = dict(_entries(settings_values)), dict(_entries(profile_values))
+    found = []
+    for path in dict.fromkeys((*shipped, *yours)):
+        mine, theirs = yours.get(path), shipped.get(path)
+        if mine is _FILLED or theirs is _FILLED:
+            if mine in ({}, _FILLED) and theirs in ({}, _FILLED):  # a table on both sides: its keys tell
+                continue
+            mine, theirs = (None if value is _FILLED else value for value in (mine, theirs))
+        if not _same(mine, theirs):
+            found.append((path, mine, theirs))
+    return tuple(found)
 
 
 def plain(value: Any) -> Any:
@@ -102,13 +111,26 @@ def plain(value: Any) -> Any:
     return value
 
 
-def _leaves(table: Mapping[str, Any], parts: tuple[str, ...] = ()) -> Iterator[tuple[str, Any]]:
-    """Name every value that is not a table, with its path as TOML writes it."""
+def _entries(table: Mapping[str, Any], parts: tuple[str, ...] = ()) -> Iterator[tuple[str, Any]]:
+    """Name every value and table, with its path as TOML writes it; a table with keys is only marked."""
     for name, value in table.items():
+        path = join_path((*parts, name))
         if isinstance(value, Mapping):
-            yield from _leaves(value, (*parts, name))
+            yield path, _FILLED if value else {}
+            yield from _entries(value, (*parts, name))
         else:
-            yield join_path((*parts, name)), plain(value)
+            yield path, plain(value)
+
+
+def _same(first: object, second: object) -> bool:
+    """Compare two TOML values; Python alone says that true equals 1."""
+    if isinstance(first, bool) or isinstance(second, bool):
+        return type(first) is type(second) and first == second
+    if isinstance(first, list) and isinstance(second, list):
+        return len(first) == len(second) and all(map(_same, first, second))
+    if isinstance(first, dict) and isinstance(second, dict):
+        return first.keys() == second.keys() and all(_same(first[name], second[name]) for name in first)
+    return first == second
 
 
 def _keys(schema: Schema) -> Iterator[tuple[tuple[str, ...], Key]]:

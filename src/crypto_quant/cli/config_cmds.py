@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import sys
 import tomllib
 from collections.abc import Iterable
 from dataclasses import replace
@@ -94,6 +95,8 @@ def doctor(
             raise typer.Exit(3)
         backup = write_with_backup(source, result.text, datetime.now(UTC))
         _ui.ok(f"written; the old file is {backup}")
+        if sys.platform == "win32":
+            _ui.info("the file and its backup take the access rights of the folder, not those of the old file")
         if result.left:
             _print_issues("still wrong in the new file:", result.left)
             raise typer.Exit(3)

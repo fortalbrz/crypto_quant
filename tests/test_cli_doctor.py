@@ -182,3 +182,9 @@ def test_standard_streams_at_the_null_device(config, args):
     assert b"Traceback" not in result.stderr
     assert config.read_bytes() == BROKEN
     assert backups(config) == []
+
+
+def test_the_access_rights_are_named_on_windows(config, terminal):
+    result = run("doctor", input="y\n")
+    assert result.exit_code == 0
+    assert ("take the access rights of the folder" in result.stdout) is (sys.platform == "win32")

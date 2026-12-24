@@ -88,8 +88,10 @@ def repair(text: str, schema: Schema, profile: str) -> Repair:
         new = text
     elif 2 * text.count("\r\n") > text.count("\n"):
         new = new.replace("\n", "\r\n")
-    left = validate(tomllib.loads(new), new, schema)
-    return Repair(new, tuple(changes), tuple(_explain(issue, schema) for issue in left))
+    data = tomllib.loads(new)
+    left = validate(data, new, schema)
+    meant = _misspelled(left)
+    return Repair(new, tuple(changes), tuple(_explain(issue, schema, data, meant) for issue in left))
 
 
 def write_atomic(path: Path, data: bytes) -> None:
@@ -98,6 +100,7 @@ def write_atomic(path: Path, data: bytes) -> None:
     Args:
         path: The file; a link keeps pointing at its target.
         data: The new content. When the system refuses, a ``ConfigError`` says so and the old file is as it was.
+            The file keeps its mode; on Windows it takes the access rights of the folder, not those of the old file.
     """
     failure = None
     try:
@@ -136,7 +139,8 @@ def write_with_backup(source: Path, text: str, now: datetime) -> Path:
     Args:
         source: The file.
         text: The new content, written as UTF-8 with its own line ends.
-        now: The time in the name of the backup.
+        now: The time in the name of the backup. Only its owner can read the backup until it has the mode of the
+            file; on Windows the file and the backup take the access rights of the folder, not those of the old file.
 
     Returns:
         The backup, ``<name>.bak-YYYYMMDD-HHMMSS``, with a number after it when that name is taken. When the
@@ -149,8 +153,10 @@ def write_with_backup(source: Path, text: str, now: datetime) -> Path:
     for number in itertools.count(1):
         created = False
         try:
-            with backup.open("xb") as file:  # "x": an older backup is never overwritten
-                created = True
+            # O_EXCL: an older backup is never overwritten. 0600 before the first byte: the file can be private.
+            handle = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+            created = True
+            with os.fdopen(handle, "wb") as file:
                 file.write(old)
                 file.flush()
                 os.fsync(file.fileno())
@@ -266,14 +272,22 @@ def _with_value(text: str, parts: tuple[str, ...], value: object) -> str | None:
 
 
 def _add(text: str, schema: Schema, profile: str, changes: list[Change]) -> str:
-    """Add each missing key and table as the profile writes it."""
+    """Add each missing key and table as the profile writes it.
+
+    Nothing is added beside a name that looks like a misspelling of it: whoever then corrects that name would have
+    it twice, or would lose the value under it. A protected key is added all the same, with its inactive value.
+    """
     shipped = tomllib.loads(profile)
     source = _lines(profile)
     source_statements = _statements(source)
-    for issue in validate(tomllib.loads(text), text, schema):
+    issues = validate(tomllib.loads(text), text, schema)
+    meant = _misspelled(issues)
+    for issue in issues:
         if issue.code not in {"missing_key", "missing_table"}:
             continue
         parts = split_path(issue.path)
+        if parts in meant and not _is_protected(schema, issue.path):
+            continue
         table = parts[:-1]
         lines = _lines(text)
         if issue.code == "missing_key":
@@ -323,18 +337,45 @@ def _upgrade(text: str, schema: Schema, changes: list[Change]) -> str:
     return candidate
 
 
-def _explain(issue: Issue, schema: Schema) -> Issue:
-    """Say why doctor left an issue, where the message of the check does not."""
+def _misspelled(issues: tuple[Issue, ...]) -> Mapping[tuple[str, ...], str]:
+    """Map each name that an unknown one looks like, with its table, to the path of the unknown one."""
+    found: dict[tuple[str, ...], str] = {}
+    for issue in issues:
+        if issue.suggestion and issue.code in {"unknown_key", "unknown_table"}:
+            found[*split_path(issue.path)[:-1], issue.suggestion] = issue.path
+    return found
+
+
+def _explain(issue: Issue, schema: Schema, data: dict[str, Any], meant: Mapping[tuple[str, ...], str]) -> Issue:
+    """Make the message of the check fit the repaired file, so that doing what it says gives a valid one."""
     if issue.code == "old_version":
         more = f"compare your file with `crypto-quant config profile`, then write config_version = {schema.version}."
         return replace(issue, message=f"doctor cannot bring this version of the file up to date: {more}")
-    table = split_path(issue.path)[:-1]
-    note = ""
+    parts = split_path(issue.path)
+    message = issue.message
+    if issue.code in {"missing_key", "missing_table"} and parts in meant:
+        path, other = issue.path, meant[parts]
+        if issue.code == "missing_table":
+            path, other = f"[{path}]", f"[{other}]"
+        message = f"{path} is missing, and {other} looks like a misspelling of it: "
+        message += "correct that name instead of adding another one."
     if _is_protected(schema, issue.path):
-        note = " This key is protected: doctor never changes it, the choice is yours."
-    elif issue.suggestion and _is_protected(schema, join_path((*table, issue.suggestion))):
-        note = f" {issue.suggestion} is yours to decide: doctor never changes it and does not move your value there."
-    return replace(issue, message=issue.message + note)
+        message += " This key is protected: doctor never changes it, the choice is yours."
+    if issue.suggestion and issue.code in {"unknown_key", "unknown_table"}:
+        right = (*parts[:-1], issue.suggestion)
+        name = issue.suggestion
+        if name in _table(data, parts[:-1]):  # writing that name again would make the file invalid
+            if issue.code == "unknown_key":
+                message = (
+                    f"{issue.path} is not a known key. {name} has a line of its own: if this is the value you want,"
+                )
+                message += " put your value there and remove this line."
+            else:
+                message = f"[{issue.path}] is not a known table. [{name}] is in the file: move the values you want"
+                message += " into it, in place of its lines, then remove this table."
+        if _is_protected(schema, join_path(right)):
+            message += f" {name} is yours to decide: doctor never changes it and does not move your value there."
+    return replace(issue, message=message)
 
 
 def _is_protected(schema: Schema, path: str) -> bool:
