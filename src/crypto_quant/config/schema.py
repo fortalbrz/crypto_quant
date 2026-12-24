@@ -91,6 +91,13 @@ def _available_mode(data: Mapping[str, Any]) -> Iterator[Issue]:
         yield Issue("bad_value", "mode", None, message)
 
 
+def _mode_doc(modes: tuple[str, ...]) -> str:
+    """Describe the key ``mode``, with the modes that this release runs."""
+    *first, last = modes
+    listed = f"{', '.join(first)} and {last}" if first else last
+    return f"What orders are: paper, demo or live; this version runs only {listed}"
+
+
 def _frozen[T](**entries: T) -> Mapping[str, T]:
     return MappingProxyType(entries)
 
@@ -99,7 +106,7 @@ SCHEMA = Schema(
     version=CONFIG_VERSION,
     root=_frozen(
         config_version=Key("int", "Version of the layout of this file"),
-        mode=Key("str", "What orders are: paper, demo or live", choices=("paper", "demo", "live"), protected=True),
+        mode=Key("str", _mode_doc(AVAILABLE_MODES), choices=("paper", "demo", "live"), protected=True),
     ),
     tables=_frozen(
         paths=_frozen(

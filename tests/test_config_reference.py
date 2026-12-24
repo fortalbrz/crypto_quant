@@ -7,7 +7,7 @@ from types import MappingProxyType
 
 from crypto_quant.config.loader import profile_text
 from crypto_quant.config.reference import differences, render_reference, write_reference
-from crypto_quant.config.schema import SCHEMA, Key, Schema
+from crypto_quant.config.schema import AVAILABLE_MODES, SCHEMA, Key, Schema, _mode_doc
 
 ROOT = Path(__file__).parents[1]
 
@@ -60,3 +60,14 @@ def test_differences_show_a_key_of_one_side_only():
     yours = {"accounts": {"a.b": {"country": "BR"}}}
     shipped = {"compute": {"seed": 1}}
     assert differences(yours, shipped) == (("compute.seed", None, 1), ('accounts."a.b".country', "BR", None))
+
+
+def test_the_page_says_which_modes_this_version_runs():
+    page = render_reference(SCHEMA, profile_text())
+    row = next(line for line in page.splitlines() if line.startswith("| `mode` |"))
+    assert f"this version runs only {' and '.join(AVAILABLE_MODES)}" in row
+
+
+def test_the_text_of_mode_is_built_from_the_available_modes():
+    assert SCHEMA.root["mode"].doc == _mode_doc(AVAILABLE_MODES)
+    assert _mode_doc(("paper", "demo")).endswith("this version runs only paper and demo")
