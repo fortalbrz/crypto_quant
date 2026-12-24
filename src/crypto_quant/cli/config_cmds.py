@@ -182,7 +182,7 @@ def _write_config(source: Path, *, ask: bool) -> None:
         create_file(env, template.encode("utf-8"), 0o600)
         _ui.ok(f"written: {env}; type the values yourself")
     for extra in extras_for(answers):
-        _ui.info(f"this setup needs the extra {extra}; the package is not on PyPI yet")
+        _ui.info(f"this setup needs the extra {extra}: in the source checkout, run `uv sync --inexact --extra {extra}`")
 
 
 def _ask_answers() -> Answers:

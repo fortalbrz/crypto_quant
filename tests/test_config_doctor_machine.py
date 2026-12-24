@@ -183,11 +183,11 @@ def test_a_check_that_fails_is_named_like_its_findings(settings, monkeypatch):
 
 def test_a_device_that_does_not_work(settings, monkeypatch):
     def missing(device):
-        raise DependencyError('install "PyCryptoQuant[gpu]"')
+        raise DependencyError("run `uv sync --inexact --extra gpu`")
 
     monkeypatch.setattr(_machine, "array_module", missing)
     finding = one(settings, "compute")
-    assert (finding.status, finding.detail) == ("problem", 'install "PyCryptoQuant[gpu]"')
+    assert (finding.status, finding.detail) == ("problem", "run `uv sync --inexact --extra gpu`")
 
 
 @pytest.mark.parametrize(("free", "status"), [(5 * 10**9, "ok"), (5 * 10**9 - 1, "warn")])

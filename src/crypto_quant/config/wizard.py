@@ -123,9 +123,9 @@ def extras_for(answers: Answers) -> tuple[str, ...]:
         answers: The choices.
 
     Returns:
-        Such as ``("PyCryptoQuant[gpu]",)``; empty when the base package is enough.
+        Such as ``("gpu",)``; empty when the base package is enough.
     """
-    return ("PyCryptoQuant[gpu]",) if answers.device == "cuda" else ()
+    return ("gpu",) if answers.device == "cuda" else ()
 
 
 def _variables(text: str) -> tuple[tuple[str, str], ...]:

@@ -105,7 +105,7 @@ def test_the_shipped_profile_names_no_variable():
 
 
 def test_extras():
-    assert extras_for(ANSWERS) == ("PyCryptoQuant[gpu]",)
+    assert extras_for(ANSWERS) == ("gpu",)
     assert extras_for(default_answers()) == ()
 
 

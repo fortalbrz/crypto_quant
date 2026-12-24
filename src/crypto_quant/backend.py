@@ -34,7 +34,8 @@ def _load_cupy() -> ModuleType:
     except ModuleNotFoundError as exc:
         if exc.name != "cupy":  # CuPy is there, something it needs is not
             raise BackendError(f"{_NO_CUDA} ({exc})") from exc
-        msg = "device 'cuda' needs CuPy, which is not installed: pip install \"PyCryptoQuant[gpu]\""
+        msg = "device 'cuda' needs CuPy, which is not installed: in the source checkout, run "
+        msg += "`uv sync --inexact --extra gpu`"
         raise DependencyError(msg) from exc
     except Exception as exc:  # CUDA libraries or driver missing or broken
         raise BackendError(f"{_NO_CUDA} ({type(exc).__name__}: {exc})") from exc

@@ -54,7 +54,7 @@ def test_the_default_answers_write_the_profile(empty_folder):
     result = run("init", input=YES)
     assert result.exit_code == 0, result.output
     assert (empty_folder / "config.toml").read_bytes() == profile_text().encode()
-    assert "PyCryptoQuant" not in result.output
+    assert "--extra" not in result.output
     assert result.output.index(str(empty_folder / "config.toml")) < result.output.index(FIRST_QUESTION)
     assert SAME_FILE in result.output
 
@@ -65,8 +65,9 @@ def test_the_answers_are_written(empty_folder):
     data = written(empty_folder)
     assert data["paths"]["store"] == "D:\\data\\store"
     assert (data["compute"]["device"], data["compute"]["n_jobs"]) == ("cuda", 4)
-    assert "PyCryptoQuant[gpu]" in result.output
+    assert "in the source checkout, run `uv sync --inexact --extra gpu`" in result.output
     assert "pip install" not in result.output
+    assert "PyCryptoQuant" not in result.output
 
 
 @pytest.mark.parametrize(

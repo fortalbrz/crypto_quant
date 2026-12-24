@@ -159,7 +159,7 @@ build_config(answers) -> str     the profile with store, device and n_jobs repla
 problem_with(answers, path) -> str | None     what validate says about one key of the built file, without the answer
 env_template(text) -> str     an empty NAME= line, under a comment with its keys, per variable that an enabled *_env key names
 unusable_names(text) -> paths of the keys whose value cannot be a variable name (capitals, digits, _): maybe a pasted key
-extras_for(answers) -> ("PyCryptoQuant[gpu]",) for cuda, else ()
+extras_for(answers) -> ("gpu",) for cuda, else ()
 
 # --- configuration: checks of the machine (config/doctor.py) --- [implemented]
 Finding(name, status="ok" | "warn" | "problem", detail)     no detail holds the value of a variable
