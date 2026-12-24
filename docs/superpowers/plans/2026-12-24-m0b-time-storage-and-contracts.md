@@ -1,7 +1,6 @@
 # M0b: Time, Instruments, Storage and Contract Suites Implementation Plan
 
-> **DRAFT.** The author has not approved the design yet. No task may start before that approval; a change of the design changes
-> this plan first.
+> The design was approved on 2026-12-24. A change of the design changes this plan first.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

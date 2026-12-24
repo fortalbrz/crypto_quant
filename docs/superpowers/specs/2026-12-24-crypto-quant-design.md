@@ -1,6 +1,7 @@
 # crypto-quant: design
 
-Version 2, 2026-12-24. Status: **waiting for the author's approval**. No package code exists yet.
+Version 2, 2026-12-24. Status: **approved by the author on 2026-12-24**, with two changes accepted the same day: when
+cross margin is checked (8.3) and how often option trades are recorded (7.3 and 6.3).
 
 This document is the contract for releases 0.1, 0.1.1 and 0.2 (milestones M0 to M5b). Milestones M5c to M8 are an outline: each
 gets its own short spec when its turn comes. Evidence lives in the [research notes](../../research/), mainly the
@@ -253,7 +254,7 @@ sizes are `float64`. Missing is NaN, never 0.
   Final rows are unique on their key; revised tables (`series`, `asset_daily`) keep every version.
 - CME open interest is known only at its publication, usually the next UTC day: `available_at` says so.
 - In `trades`, `iv`, `mark` and `index_price` are filled for options only. Deribit can publish a large block trade up to 8 hours late
-  under its original stamp: a back-filled block trade gets `available_at = period_end + 8 h`, and the daily item reads the last
+  under its original stamp: a back-filled block trade gets `available_at = period_end + 8 h`, and the recorder reads the last
   8 hours again.
 - `bid_iv` and `ask_iv` may be missing; a zero bid or ask is not a quote.
 - Two venues are never spliced into one series. A fallback is another instrument, and the result names it.
@@ -375,7 +376,8 @@ on which **they** read and accepted its terms (`accept_terms`); `init` and `doct
 
 `crypto-quant record` takes one snapshot of each configured item and exits; a scheduler calls it. This survives restarts and
 needs no daemon. It is append-only, writes to the store, and logs every missed slot as a gap. Items, in order of what is lost
-per day: Deribit option chain for BTC and ETH (hourly); Deribit option trades (daily, after the back-fill); Binance
+per day: Deribit option chain for BTC and ETH (hourly); Deribit option trades (every 12 hours, each time from 8 hours before the last read, because the
+main host keeps only about 25 hours and the history host will be switched off); Binance
 `exchangeInfo` and `fundingInfo` (daily); venue status (hourly); margin tiers (daily, only with a read-only key, since that
 endpoint is signed). Liquidation streams need a permanent connection: `record --stream`, optional.
 
@@ -468,7 +470,9 @@ against known answers, on Windows and on Linux.
 - Liquidation triggers on mark, never on last. Isolated prices, linear: long `(qP0 - W) / (q(1 - mm))`, short
   `(W + qP0) / (q(1 + mm))`; inverse with notional `Q`: long `Q(1 + mm) / (W + Q/P0)`, short `Q(1 - mm) / (Q/P0 - W)`.
   There is no liquidation price for an inverse short with `W >= Q/P0`, nor for a linear long with `W >= qP0`. Cross margin
-  tests `E < sum(mm_i notional_i)` at every mark; with several positions this part was not tested yet and is an M2 test.
+  tests `E < sum(mm_i notional_i)` **once per instant, after all marks of that instant**: a test after each single mark liquidates a
+  hedged account by mistake. The loss is shared by maintenance margin. Linear legs were tested against an exact ledger; inverse
+  legs, other collateral and partial liquidation are M2 tests. [author: the timing]
 - Auto-deleveraging is not predicted. A scenario hook closes a share (25, 50, 100 %) of the winning legs at a given price.
 - Impact is pluggable. Default `0.9 sigma_D sqrt(Q / V_D)` with trailing inputs, shown next to the Hyperliquid 2025-26
   curves; a capacity claim must hold under both.
@@ -1569,6 +1573,8 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | Brazilian studies | in; B3 rows only if allowed (they are not: 15.3) |
 | Name | PyCryptoQuant |
 | Demo keys | the author creates them later; until then the venues refuse live |
+| Cross margin | checked once per instant, after all marks of that instant (8.3) |
+| Recording of option trades | every 12 hours (7.3) |
 
 ### 16.2 Open, with the default used until the author says otherwise
 

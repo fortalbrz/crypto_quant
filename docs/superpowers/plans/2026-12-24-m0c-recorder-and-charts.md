@@ -1,7 +1,6 @@
 # M0c: First Providers, Recorder and Charts Implementation Plan
 
-> **DRAFT.** The author has not approved the design yet. No task may start before that approval; a change of the design changes
-> this plan first.
+> The design was approved on 2026-12-24. A change of the design changes this plan first.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -38,7 +37,6 @@ All constraints of M0a and M0b hold. In addition:
 
 ## Decisions that the design leaves open
 
-- **Option trades are read every 12 hours, not daily.** The main host of Deribit keeps about 25 hours. A daily read that goes back 8 more hours needs 32 and would depend on `history.deribit.com`, which Deribit will switch off. Every 12 hours needs 20. *This differs from the word "daily" in 7.3 and waits for the author.*
 - **`[recorder] option_assets = ["BTC", "ETH"]`** is a new key: the design names the two coins, and a user may want one.
 - **`margin_tiers` is not a valid item yet**: it needs a signed request, so it comes with the exchange accounts (M5a).
 - **One snapshot has one time**: `period_end` is when the answer arrived. The rows of one Deribit answer carry several creation times, a few seconds apart, and the table has no column for them.
