@@ -609,13 +609,36 @@ Three more, with these assertions:
 ### Task 10: Documents and the check of the wheel
 
 **Files:**
-- Create: `AGENTS.md`, `CLAUDE.md` (points to `AGENTS.md`), `docs/architecture.md`, `docs/roadmap.md`
-- Modify: `README.md`, `CHANGELOG.md`, `tests/test_imports.py`
+- Create: `docs/architecture.md`, `docs/roadmap.md`
+- Modify: `llms.txt`, `llms-full.txt`, `AGENTS.md` ("State of the project"), `README.md`, `CHANGELOG.md`, `tests/test_imports.py`
 - Test: `tests/test_docs.py`
 
 - [ ] **Step 1: Write the failing test**: every command in a `bash` block of `README.md` that starts with `crypto-quant` exists in the typer app; every relative link in the Markdown files outside `docs/research/` points to a file; `README.md` holds the sentence "It is not affiliated with, endorsed by or supported by Nautech Systems Pty Ltd" and says that it has no relation to the company CryptoQuant.
+
+The files for LLMs must not drift, so the same test file holds:
+
+```python
+def test_public_names_are_in_the_reference():
+    assert [n for n in public_names() if n not in FULL] == []          # __all__ of crypto_quant and of each public module
+
+def test_commands_keys_and_variables_are_in_the_reference():
+    assert [c for c in command_paths(app) if c not in COMMANDS_IN_FULL] == []      # "config show", "init", ...
+    assert [k for k in schema_paths(SCHEMA) if k.split(".")[-1] not in CONFIG_BLOCK] == []
+    assert [v for v in ("CRYPTO_QUANT_CONFIG", "CRYPTO_QUANT_LIVE_ACCOUNT") if v not in FULL] == []
+
+def test_marks_tell_the_truth():
+    for name in public_names():
+        assert mark_of(name, FULL) == "implemented", name             # nothing that exists is still called planned
+    for name in re.findall(r"^([a-z_]+)\(", implemented_blocks(FULL), re.MULTILINE):
+        assert name in public_names(), name                           # and nothing is called implemented that is not there
+
+def test_llms_txt_follows_the_format():                               # one H1, a quote below it, then H2 lists of links
+    assert re.match(r"# crypto-quant\n\n> ", INDEX) and all(line.startswith("- [") for line in list_lines(INDEX))
+```
+
+In `llms-full.txt` a mark `[implemented]` or `[planned: Mx]` on a `# --- ... ---` line holds for the block below it. The status sentences of `llms.txt`, `llms-full.txt`, `AGENTS.md` and `README.md` ("design and plans only") are replaced here by what works.
 - [ ] **Step 2: Run.** Expected: FAIL
-- [ ] **Step 3: Write the documents.** `AGENTS.md` follows the sister project, with the rules of design 3, 5 and 14. `README.md` is short: what it will be, that it is in development, install from source, `init`, `doctor`, link to the design. The full README is M3a.
+- [ ] **Step 3: Write the documents.** `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `llms.txt` and `llms-full.txt` exist since the design phase: update the marks and signatures of what M0a built. `README.md` is short: what it will be, that it is in development, install from source, `init`, `doctor`, link to the design. The full README is M3a.
 - [ ] **Step 4: Run** `make check` and `make dist-check`. Expected: PASS; the wheel installed in a clean environment runs `crypto-quant init --defaults` and `crypto-quant doctor --check` with exit code 0
 - [ ] **Step 5: Commit** with `docs: add the first README, architecture and rules for agents`
 

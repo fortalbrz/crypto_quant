@@ -25,6 +25,7 @@ All constraints of M0a hold. In addition:
 - "Raw data is never changed." A stored file is never opened for writing again.
 - "A recoverable failure returns a `Batch` with a gap and a log line; it does not raise."
 - "An unknown permission is `False`."
+- Each task that adds a public name, command or key changes its block and mark in `llms-full.txt` in the same commit (`tests/test_docs.py` fails otherwise).
 - No module reads the clock itself: a function that needs the time takes `now: datetime` or a `Clock`.
 - Invented instruments carry invented names (`AAA`, `BBB`), so that no synthetic number can pass for a real one.
 
