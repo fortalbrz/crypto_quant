@@ -186,3 +186,10 @@ data/drop/
 # Local working notes and reports of agents, remote GPU runs
 .superpowers/
 build/gpu-runs/
+
+# Per-machine configuration and its backups (they may hold account settings)
+config.toml
+config.toml.bak-*
+# Recorded market data and the order journal
+data/store/
+data/journal/
