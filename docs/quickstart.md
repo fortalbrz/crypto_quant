@@ -730,7 +730,8 @@ Do not add the tables of a later milestone to your file now: this version refuse
 
 #### M0b: store, licences and a synthetic market
 
-A store for dated data, a record of what each source allows, and an invented market to test with, without the network.
+A store for dated data and an invented market to test with, without the network. The record of what each source allows
+[exists already](sdk.md#crypto_quantlicence).
 
 ```text
 planned: M0b - not available yet

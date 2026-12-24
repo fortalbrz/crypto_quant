@@ -205,9 +205,14 @@ def parameters(module: Any, text: str) -> list[tuple[str, Any, Any]]:
     function = ast.parse(f"def {head}: ...").body[0]
     assert isinstance(function, ast.FunctionDef)
     found, kinds = function.args, inspect.Parameter
-    empty: list[ast.expr | None] = [None] * (len(found.args) - len(found.defaults))
-    pairs = [(kinds.POSITIONAL_OR_KEYWORD, *pair) for pair in zip(found.args, empty + found.defaults, strict=True)]
+    positional = [(kinds.POSITIONAL_ONLY, argument) for argument in found.posonlyargs]
+    positional += [(kinds.POSITIONAL_OR_KEYWORD, argument) for argument in found.args]
+    empty: list[ast.expr | None] = [None] * (len(positional) - len(found.defaults))
+    defaults = empty + found.defaults
+    pairs = [(kind, argument, default) for (kind, argument), default in zip(positional, defaults, strict=True)]
+    pairs += [(kinds.VAR_POSITIONAL, found.vararg, None)] if found.vararg else []
     pairs += [(kinds.KEYWORD_ONLY, *pair) for pair in zip(found.kwonlyargs, found.kw_defaults, strict=True)]
+    pairs += [(kinds.VAR_KEYWORD, found.kwarg, None)] if found.kwarg else []
     return [(argument.arg, kind, _value(module, default)) for kind, argument, default in pairs]
 
 
