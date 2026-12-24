@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import pickle  # ruff: ignore[suspicious-pickle-import]
 import subprocess
 import sys
@@ -314,8 +315,31 @@ def test_a_home_folder_that_cannot_be_found_is_a_configuration_error(tmp_path, m
         raise RuntimeError("Could not determine home directory.")
 
     monkeypatch.setattr(Path, "expanduser", no_home)
-    with pytest.raises(ConfigError, match="home folder"):
+    with pytest.raises(ConfigError, match=r"home folder.*paths\.store") as from_file:
         settings.path("paths.store")
-    with pytest.raises(ConfigError, match="home folder") as caught:
+    with pytest.raises(ConfigError, match="home folder") as from_argument:
         locate("~nobody/config.toml", {}, tmp_path)
+    with pytest.raises(ConfigError, match=f"home folder.*{CONFIG_ENV}") as from_variable:
+        locate(None, {CONFIG_ENV: "~nobody/config.toml"}, tmp_path)
+    for caught in (from_file, from_argument, from_variable):
+        assert "~nobody" not in str(caught.value)
+        assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize("code", [errno.EACCES, errno.ENAMETOOLONG])
+def test_a_file_that_the_system_will_not_look_at_is_a_configuration_error(tmp_path, monkeypatch, code):
+    def refuse(self):
+        raise OSError(code, "refused by the system")
+
+    monkeypatch.setattr(Path, "is_file", refuse)
+    with pytest.raises(ConfigError, match=r"config\.toml: refused by the system") as caught:
+        locate(None, {}, tmp_path)
     assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None
+
+
+def test_a_name_with_a_null_character_is_a_configuration_error():
+    with pytest.raises(ConfigError, match="cannot read") as caught:
+        read_document(Path("a\0b"))
+    assert caught.value.__context__ is None
+    assert caught.value.__cause__ is None

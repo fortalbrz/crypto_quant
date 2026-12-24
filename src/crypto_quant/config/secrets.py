@@ -46,8 +46,8 @@ class Env:
         self._file = dict(file)
 
     def __repr__(self) -> str:
-        """Show the names of the file, never a value."""
-        return f"Env(file names={self.names()})"
+        """Show names, never a value; a name with an empty value is left out too, as it may be a pasted key."""
+        return f"Env(file names={tuple(name for name in self.names() if self._file[name])})"
 
     def get(self, name: str) -> Secret | None:
         """Return the value of a variable; None when it is not set or empty."""
@@ -60,8 +60,8 @@ class Env:
         return found[1] if found else None
 
     def names(self) -> tuple[str, ...]:
-        """Return the names that the file writes with ``=``."""
-        return tuple(self._file)
+        """Return the file's ``NAME=`` names, but none whose value starts with ``=``: that is a padded key."""
+        return tuple(name for name, value in self._file.items() if not value.startswith("="))
 
     def _find(self, name: str) -> tuple[str, Literal["environment", "file"]] | None:
         real = self._environ.get(name)
@@ -84,7 +84,7 @@ def read_env(folder: Path, environ: Mapping[str, str]) -> Env:
         Both, with variable expansion off, so that a ``$`` in a secret is kept.
 
     Raises:
-        ConfigError: The file cannot be read or is not UTF-8.
+        ConfigError: The file cannot be read or is not UTF-8, or the system refuses the name of the folder.
     """
     path = folder / ".env"
     failure = None
@@ -95,6 +95,8 @@ def read_env(folder: Path, environ: Mapping[str, str]) -> Env:
         failure = f"{path} is not a UTF-8 text. Save it as UTF-8 (`>` in Windows PowerShell writes UTF-16)."
     except OSError as error:
         failure = f"cannot read {path}: {error.strerror}"
+    except ValueError:  # a null character, or on Windows a name that is too long
+        failure = f"cannot read {str(path)!r}: the system refuses this name."
     if failure:
         raise ConfigError(failure)
     # A name without "=" is dropped: it may be a key that was pasted alone, and names are shown.

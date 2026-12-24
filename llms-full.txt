@@ -116,7 +116,7 @@ Settings (frozen): source, values (read-only, lists are tuples), env, digest (sh
   .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path
   Relative paths start at the folder of the TOML file, never at the working folder.
 read_env(folder, environ) -> Env     only folder/.env; no expansion; not UTF-8: ConfigError; CRYPTO_QUANT_LIVE_ACCOUNT in it is ignored
-Env.get(name) -> Secret | None; .origin(name) -> "environment" | "file" | None; .names() of the file. Empty = not set.
+Env.get(name) -> Secret | None; .origin(name) -> "environment" | "file" | None; .names() of the file (none whose value starts with "=": a padded key). Empty = not set.
   A variable of the real environment that is empty does not hide the value of the file.
 Secret.reveal() -> str; repr and str of Secret and Env hide every value.
 
