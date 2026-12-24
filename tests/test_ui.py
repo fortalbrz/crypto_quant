@@ -36,7 +36,7 @@ def test_table_cells() -> None:
     assert "1255" in text  # default float format {:.4g}
     assert text.count("nan") == 3  # missing price, missing symbol, NaT
     assert "2027-01-14" in text
-    justify = {c.header.plain: c.justify for c in table.columns}
+    justify = {str(c.header): c.justify for c in table.columns}
     assert justify["price"] == justify["n"] == "right"
     assert justify["symbol"] == "left"
     assert "1254.75" in _render(_ui.table(frame, floatfmt="{:.2f}"))
