@@ -658,3 +658,20 @@ reservation in one `BEGIN IMMEDIATE` transaction):
 The rare long waits come from SQLite's own back-off when many processes write without a pause, far above the rate of a real run.
 They are no danger for the limit, but the sender must set a busy timeout and treat its expiry as DENIED. Not tested: Linux, a power
 cut, and a network drive, where SQLite locks are unreliable; the store must be on a local disk.
+
+## Addendum: which stops fire in the sandbox (tested 2026-12-24)
+
+2.0.0rc11 on public Binance USD-M data, no key, no real order. One buy and one sell stop per trigger, 8 USD from a price of about
+48,522. All prices passed both levels within 63 seconds. Two runs at the same time, one with trades subscribed and one without:
+
+| Trigger | Trades subscribed | Quotes only |
+|---|---|---|
+| `BID_ASK`, `DEFAULT` | both fired | both fired |
+| `LAST_PRICE` | both fired | **accepted, never fired** |
+| `MARK_PRICE` | **accepted, never fired** | **accepted, never fired** |
+
+- A stop on the last price needs a subscription to trades; without it nothing warns. `bid_ask` works in both cases and stays the
+  choice for paper.
+- **Fill price.** With trades subscribed every stop filled exactly at its trigger. With quotes only, the sell stop at 48,514.00
+  filled at 48,498.80, the first bid below it. In the same minute paper with trades showed no slippage where paper with quotes
+  showed 15 USD, so paper fills of stops flatter the result when trades are subscribed. One observation, not a measurement.
