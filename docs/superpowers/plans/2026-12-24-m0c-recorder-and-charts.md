@@ -213,7 +213,7 @@ def test_nothing_is_requested_before_the_terms_are_accepted(network):
 The comment beside a test without a body is its assertion.
 
 - [ ] **Step 2: Run.** Expected: FAIL
-- [ ] **Step 3: Implement.** The next page starts at the last stamp of the page before; rows are dropped by `trade_id`. A warning is logged when `usOut` of the answer differs from our clock by more than 60 s. `ref`: `qty_base = amount`, `raw_qty = contracts`, both in coins, because the contract size is 1.
+- [ ] **Step 3: Implement.** The next page starts at the last stamp of the page before; rows are dropped by `trade_id`. A warning is logged when `usOut` of the answer differs from our clock by more than 60 s. Quantities: `qty_base = amount`, `raw_qty = contracts`, both in coins, because the contract size is 1.
 - [ ] **Step 4: Run** `make check`. The live test runs only with a configuration in which the user accepted the terms. Expected: PASS
 - [ ] **Step 5: Commit** with `feat: add the Deribit option chain and trades`
 
@@ -372,7 +372,7 @@ Exit codes of `record`: 0 every due item done; 4 some done and some failed, or n
 
 **Files:**
 - Create: `docs/recorder.md`
-- Modify: `README.md`, `CHANGELOG.md`, `docs/architecture.md`, `docs/roadmap.md`, `tests/test_docs.py`
+- Modify: `README.md`, `CHANGELOG.md`, `docs/architecture.md`, `docs/roadmap.md`, `llms.txt`, `llms-full.txt`, `AGENTS.md`, `tests/test_docs.py`
 
 - [ ] **Step 1: Extend `tests/test_docs.py`**: every item of `ITEMS` and every exit code of `record` appears in `docs/recorder.md`; its `crypto-quant` commands exist.
 - [ ] **Step 2: Write `docs/recorder.md`**: what is lost without it; the terms the user has to read first; `init`, `doctor`, `record`, `schedule`; how to install the timer; `data gaps`; the `scp` recipe and `extra_stores`; the disk use per day. Until the server has run for a day, the table says "estimated from one snapshot" with the numbers of the research addendum.
