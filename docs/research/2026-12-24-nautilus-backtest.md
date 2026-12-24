@@ -529,3 +529,8 @@ The body above is already corrected.
 | speed and memory of the complete setup; twelve parallel processes |
 | exactness of the data wrangler and size limits of 2.8; the table of subclassed classes |
 | cross margin over several positions, options, L2 books, Linux |
+
+**Later the same day, Linux.** The complete setup of the known answers ran on Ubuntu 26.04 with Python 3.13 and
+`nautilus_trader` 2.0.0rc11, and printed the same values as on Windows: next open 103.00 and 104.00, volume cap 5, 10, none, 50,
+liquidation 45,226.13 and 54,726.37 with cash 0, funding -1.01 and 0. Speed on Linux was not measured. "Linux" in the lists of
+untested items above now covers only what that script does not run.

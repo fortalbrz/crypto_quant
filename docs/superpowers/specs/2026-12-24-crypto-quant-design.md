@@ -2,7 +2,7 @@
 
 Version 2, 2026-12-24. Status: **waiting for the author's approval**. No package code exists yet.
 
-This document is the contract for release 0.1 and 0.2 (milestones M0 to M5b). Milestones M5c to M8 are an outline: each
+This document is the contract for releases 0.1, 0.1.1 and 0.2 (milestones M0 to M5b). Milestones M5c to M8 are an outline: each
 gets its own short spec when its turn comes. Evidence lives in the [research notes](../../research/), mainly the
 [synthesis](../../research/2026-12-24-synthesis.md) and the four notes of the second round:
 [Nautilus backtest](../../research/2026-12-24-nautilus-backtest.md), [Nautilus live](../../research/2026-12-24-nautilus-live.md),
@@ -163,7 +163,7 @@ fails if any other file imports a Nautilus order method.
 | chain | one table in `chains.toml` | data only | none |
 | swap aggregator | class implementing `SwapQuoter` | `brokers/registry.py` | none |
 | wallet | class implementing `Signer` | `brokers/registry.py` | none |
-| live reference price | class implementing `QuoteSource` | `providers/registry.py`, named in `[execution.kyberswap] usdc_usd_sources` | none |
+| live reference price | class implementing `QuoteSource` | `providers/registry.py`, named in `[data] usdc_usd_sources` | none |
 | alert channel | class implementing `AlertChannel` | `ops/alerts.py` | none |
 | strategy | class implementing `Strategy` | path or entry point named in the TOML | none |
 
@@ -344,7 +344,7 @@ on which **they** read and accepted its terms (`accept_terms`); `init` and `doct
 | CME bitcoin and ether futures, ES, NQ, gold | Databento, **paid**, connector or `csv` | Yahoo (ES, NQ, gold) | key / terms | never spliced with crypto venues; rolls masked |
 | order books and trades, history | Bybit and OKX archives, **from M6** | Tardis, **paid** (M3b) | not in v1 / key | the protocols and tables exist from M0 |
 | USD price of a coin for the swap guard, USDC/USD | live quotes of 12.2 | | exchanges on; Bitstamp and Chainlink: terms | read only for a swap or a live run; used at once, no quote history is stored |
-| USD price of USDT and USDC (`X_k` of 8.1) | Binance USDC/USDT bars, combined with USDC/USD | Bybit USDC/USDT | on | USDC/USD is `[data] usdc_usd = 1.0` in backtest, paper and demo, labelled `assumed` in every result; in live it is the Bitstamp quote of 12.2 |
+| USD price of USDT and USDC (`X_k` of 8.1) | Binance USDC/USDT bars, combined with USDC/USD | Bybit USDC/USDT | on | USDC/USD is `[data] usdc_usd = 1.0` in backtest, paper and demo, labelled `assumed` in every result; in live it is one fresh quote of `[data] usdc_usd_sources` |
 | rates, FX, positioning | NY Fed SOFR, Treasury, ECB, CFTC | none needed | on | COT is published twice a week since 2026-12-16 |
 | BRL: PTAX, USD/BRL, Selic | BCB (SGS 1 and 11, PTAX) | none needed | on | open licence (ODbL) with attribution |
 | factor and portfolio returns | Open Crypto Pricing (CC BY 4.0) | none | on | includes dead coins; coin-level files not confirmed |
@@ -364,8 +364,11 @@ on which **they** read and accepted its terms (`accept_terms`); `init` and `doct
 - **Not used**: Kraken (its terms ban scripts), Coinbase (terms ban index and ML use), CoinGecko, CryptoCompare, FRED as a
   stored source, DefiLlama, Mercado Bitcoin (terms not readable), Laevitas (terms forbid storage), payment by x402 (needs a
   private key held by the program).
-- **Bitstamp** gives one live USDC/USD quote, for the swap guard and for `X_k` in live, and nothing else; its legal pages could not
-  be read, so the user has to accept its terms before live. Its API page allows "incorporation and redistribution" and points commercial users to a licence agreement.
+- **USDC/USD in live** comes from `[data] usdc_usd_sources`, Bitstamp and Chainlink. A swap needs both to agree (12.2), because the
+  price protects a trade that cannot be undone. Valuing an exchange account needs one of them, fresh and within 100 bps of one
+  dollar; otherwise no new entry. [default] Both are off until the user accepts their terms, so live at an exchange needs at least
+  one of them.
+- **Bitstamp** gives only that quote; its legal pages could not be read. Its API page allows "incorporation and redistribution" and points commercial users to a licence agreement.
 - Yahoo is optional and off. [author] Databento comes first in the docs, because Yahoo's terms do not allow this use.
 
 ### 7.3 Recorder
@@ -572,7 +575,8 @@ two passes nothing watches the daily loss: positions rest on their venue stops, 
   positions and their stops; state HALTED; alert on every channel.
 - **After a restart** [author]: reconcile first (11.3). The run continues alone only if it was ACTIVE, everything agrees and every
   intent is settled. A run that was REDUCING or HALTED waits for `trade resume`.
-- **HALTED still places a missing protective stop** [author], and nothing else that sends an order. Its trigger is the original
+- **HALTED still places a missing protective stop** [author] and keeps stops at the right size (table of 11.3) [default]; it sends no
+  entry and no exit. Its trigger is the original
   one; when the market is already past it, the stop distance is taken from the current reference. If the venue refuses that stop,
   nothing is sold: the alert `position_unprotected` goes to every channel and repeats every 15 minutes, and the stop is tried
   again at each reconciliation, until it rests or the operator closes the position. [default]
@@ -777,16 +781,33 @@ The HTTP API has no order route at all.
   (cancel entries, query, and restore the stop invariant: place a missing stop, replace one that is too small, cancel a surplus
   one). HALTED and REDUCING are journaled with their cause and survive a restart; only
   `trade resume` by the operator raises a journaled state.
-- **Kill switch**: a `HALT` file and `crypto-quant trade halt`, checked before every send and polled every second. It is cleared
-  by hand and halts all environments. The file lives in `[paths] state`, where each run registers at its start. `trade halt`
+- **What each state may send.** This table is normative; where a sentence elsewhere says something else, the table wins.
+
+| State or phase | New entry | Exit | Stop: place a missing one, replace one that is too small, cancel a surplus one | Cancel own entries | Ends by |
+|---|---|---|---|---|---|
+| ACTIVE | yes | yes | yes | yes | |
+| REDUCING | no | yes | yes | all, on entering | `trade resume <name>` |
+| HALTED | no | **no** | yes [author: a missing one; default: the other two] | all, on entering | `trade resume <name>`; with a `HALT` file, `trade resume --all` |
+| start, until reconciled | no | no | yes | no, unless the journaled state is REDUCING or HALTED | the journaled state |
+| `STOP` file, process still alive | no | no | yes | all | the process exits; later `trade resume <name>` |
+| flatten | no | yes | yes | all | HALTED with the `HALT` file |
+
+  A wallet swap is an entry when it buys anything but USDC and an exit when it sells into USDC; the operator's click is needed in
+  every case, and no state ever sends one by itself.
+- **Ending a halt.** `trade resume <name>` raises one run and is refused while a `HALT` file exists. `trade resume --all` lists every
+  halted run and the cause, asks for a typed confirmation, removes the file and raises them. Neither works while the loss of the day
+  is still at or above `max_daily_loss`: that halt lasts at least until 00:00 UTC. [default]
+- **Kill switch**: a `HALT` file and `crypto-quant trade halt`, checked before every send and polled every second. It
+  halts all environments. The file lives in `[paths] state`, where each run registers at its start. `trade halt`
   prints that folder, waits up to 5 seconds and lists every run that confirmed HALTED; it exits with code 1 when a registered run
   did not confirm, or when none is registered. An error while checking means HALTED. It cancels entries and keeps positions.
-- **`trade halt --flatten`** is the way to ask for more: it runs only in a terminal, shows the positions and asks for a typed
+- **`trade halt --flatten`** is the way to ask for more. Like `trade halt` it covers every run of the machine, or one with `--run
+  <name>`. It closes positions at exchanges; coins in the wallet need the user's clicks, and the command lists them. It runs only in a terminal, shows the positions and asks for a typed
   confirmation. That confirmation is journaled and puts each run it names in REDUCING, also from HALTED. Until the flatten ends, the
   `HALT` file, the `STOP` file and a breached loss limit do not block its exits and stops; they still block every entry. This is
   the only exception to the kill switch and to the rule that only `trade resume` raises a state. The live process of the run
   executes it; when there is none, the command takes the account lock, reconciles first and executes it itself. Each position is
-  closed by the exit rule below, and the run ends in HALTED with the `HALT` file written. It sends exits and stops only. [default]
+  closed by the exit rule below, and the run ends in HALTED with the `HALT` file written (with `--run`, in HALTED without the file). It sends exits and stops only. [default]
 - **An order at the venue that the journal does not know** halts trading and is reported, never cancelled. Use a sub-account
   where nobody trades by hand.
 - **Periodic checks** of open orders and positions are switched on (Nautilus leaves them off); the factory refuses a missing
@@ -1055,7 +1076,11 @@ confirmation is journaled. One address should trade from one machine, and the wa
 
 ## 13. Interfaces
 
-### 13.1 The configuration file [author]
+### 13.1 The configuration file
+
+**[author]**: the file always exists and holds the defaults; missing or unknown key is an error; three profiles; no secret in the
+file; the tables `mode`, `data`, `providers`, `execution`, `limits`, `guards`, `runner`, `alerts` and `pipelines`. **[default]**: every
+other table and key below, above all `accounts`, `runs`, `decision`, `backtest`, `paper`, `heartbeat` and the numbers in `guards`.
 
 **A TOML file always exists and its values are the defaults.** The package holds no second set of defaults in code.
 
@@ -1109,6 +1134,7 @@ funding = ["binance", "bybit"]
 options = []
 macro = ["nyfed", "treasury", "ecb", "cftc", "bcb"]
 usdc_usd = 1.0                          # assumed in backtest, paper and demo; live reads a quote
+usdc_usd_sources = ["bitstamp", "chainlink"]   # live: a swap needs both, an exchange account one
 
 [providers.binance]
 enabled = true
@@ -1116,6 +1142,14 @@ enabled = true
 [providers.deribit]
 enabled = false
 accept_terms = ""                       # the date on which YOU accepted them; no tool fills this
+
+[providers.bitstamp]
+enabled = false
+accept_terms = ""
+
+[providers.chainlink]
+enabled = false
+accept_terms = ""
 
 [paper]
 capital = 10000
@@ -1157,7 +1191,6 @@ api_secret_env = "BINANCE_API_SECRET"
 enabled = false
 accept_terms = ""
 chains = ["base", "polygon"]
-usdc_usd_sources = ["bitstamp", "chainlink"]   # fewer than two enabled and fresh: swaps are denied
 slippage_bps = 50
 max_slippage_bps = 100                  # the schema accepts no value above 100
 
@@ -1242,7 +1275,9 @@ warning is shown. [author] The rest of this part is my call. [default]
 - `init` offers to create it with empty names; the user types the values. `doctor` reports which names are set and from where
   (environment or file), never a value. On Linux it warns when other users can read the file.
 
-### 13.4 Command line [author]
+### 13.4 Command line
+
+The commands are the approved list [author] with the additions named under the table [default].
 
 `crypto-quant`, built with `typer` and `rich`:
 
@@ -1253,12 +1288,14 @@ warning is shown. [author] The rest of this part is my call. [default]
 | data | `data fetch`, `data status`, `data gaps`, `data licences`, `record`, `providers list`, `providers test` |
 | research | `backtest`, `simulate`, `sweep`, `validate`, `carry` (with `--forecast`), `trend`, `vol` (with `--target`), `index`, `factors`, `portfolio`, `risk` |
 | strategies | `strategy new`, `strategy list`, `strategy check` |
-| execution | `paper`, `trade plan`, `trade run <name>`, `trade stop <name>`, `trade status`, `trade reconcile`, `trade halt` (with `--flatten`), `trade resume <name>` (with `--instrument`) |
+| execution | `paper`, `trade plan`, `trade run <name>`, `trade stop <name>`, `trade status`, `trade reconcile`, `trade halt` (with `--flatten`, `--run`), `trade resume <name>` or `--all` |
 | wallet | `wallet quote`, `wallet swap`, `wallet allowance`, `wallet revoke` |
 | output | `report`, `notebook run`, `records export`, `serve` |
 | tests for users | `test self`, `test providers`, `test strategy <name>`, `test pipeline <name>`, `test alerts`, `test execution <venue>` |
 
-Added by me to the approved list: `data licences`, `portfolio`, `trade stop`, `records export`. [default]
+Added by me: the commands `data licences`, `portfolio`, `trade stop` and `records export`; the run name in `trade run`, `stop` and
+`resume`; the options `trade halt --flatten` and `--run`, `trade resume --all` and `--instrument`, `trade reconcile --close` and
+`--accept-opening`, `wallet allowance --acknowledge`, `carry --forecast` and `vol --target`. [default]
 
 - Common options: `--config`, `--dry-run`, `--resume`, `--json`. Exit codes are stable and documented: 0 done, 1 failed, 2
   wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard.
@@ -1350,11 +1387,11 @@ README says that it has no relation to the company CryptoQuant, nor to NautilusT
 | reference stale: entry; exit | DENIED; sent as a market order |
 | each limit of 11.3 exceeded alone by an entry | DENIED, each with its own reason |
 | an asset in `denied_assets`; returned account id differs | DENIED; the run stops before the first order |
-| `HALT` file present; the check itself raises | entries cancelled, nothing sent but a missing stop; the same |
+| `HALT` file present; the check itself raises | entries cancelled, no entry and no exit; missing stops are placed; the same |
 | `trade halt` from another working folder: same `state`; another `state` | the run is HALTED; exit code 1 and the folder is named |
 | `trade halt --flatten` from HALTED, one spot holding and its stop | stop cancelled, one sale, no entry, state HALTED |
 | `trade stop`, then the supervisor starts the process twice and once after a reboot | nothing is sent, no client is built, exit code 0 |
-| `trade run --live` with `unattended = false`: no terminal; terminal | exit code 5, nothing sent; one pass, then exit |
+| `trade run <name> --live` with `unattended = false`: no terminal; terminal | exit code 5, nothing sent; one pass, then exit |
 | an order at the venue that the journal does not know | HALTED, reported, not cancelled |
 | each venue: one submission, the first answer lost | exactly one request reaches the fake venue |
 | order path cut on purpose; then an order, then a cancel | HALTED within the limit in both cases |
@@ -1371,6 +1408,8 @@ README says that it has no relation to the company CryptoQuant, nor to NautilusT
 | second process of a run; another run on the same account | refused with exit code 5 |
 | `trade stop` while a spot stop is renewed | the process exits only after the new stop is confirmed |
 | `trade halt`, then `trade halt --flatten`; the same after a loss breach; the same with no live process | positions closed, no entry, state HALTED |
+| `HALT` present: `trade resume <name>`; `trade resume --all` | refused; file removed, runs raised |
+| every cell of the table of actions in 11.3 | sent or refused as the table says |
 | `trade resume <name> --instrument` | the instrument is free; state and drawdown reference unchanged |
 | attended pass 10 h after the slot | no entry, next slot printed, exit code 0 |
 | first day of a live run, `live_vs_sim` never finished; a wallet swap | the entry is sent; the check does not apply |
@@ -1399,6 +1438,7 @@ README says that it has no relation to the company CryptoQuant, nor to NautilusT
 | network fetch for B3 | refused |
 | guard, one mutation at a time | DENIED, each with its own reason |
 | dishonest API, quote and minimum both 10 % low | DENIED by the independent price only |
+| live at an exchange: one USDC/USD source fresh; none | entry allowed; entry denied, exits and stops sent |
 | Chainlink value 79,314 s old | not counted as fresh; DENIED |
 | WETH on Base priced from ETH/USDC; a pinned token without `price_asset` | passes; DENIED `no_independent_price` |
 | local fork of Base and of Polygon, impersonated account (marker `fork`) | exact approval, swap, balance change equal to the `Swapped` event, allowance back to 0; the calldata is used at once and never committed |
@@ -1529,7 +1569,14 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | 12 | May a run enter again after its stop fired? | only after the target was 0 or changed sign, or the operator clears it |
 | 13 | Width of the price collar and age of its reference | 1 % and 10 s |
 | 14 | A first release sooner: M3 split into 0.1 and 0.1.1 | split |
-| 15 | Taxes: rate for weekends, place of self-custody, regime at Binance | recorded, not decided; ask an accountant |
+| 15 | Coins that are in an account before the first run, or deposited later | they are the user's: never sold, no stop; only settlement cash up to `capital` is used |
+| 16 | `trade run --live` without `unattended` | one pass with a typed confirmation, then it ends |
+| 17 | When a run decides | once a day at 00:00 UTC, sent 15 minutes later; after an outage once on current data, if at most 6 hours late |
+| 18 | Price of the stop | average entry price less the distance; it does not trail |
+| 19 | Runs per account | one |
+| 20 | HALTED also corrects the size of a stop and cancels a surplus one | yes; it never sells |
+| 21 | Dollar value of an exchange account in live | one of Bitstamp or Chainlink is enough; a swap needs both |
+| 22 | Taxes: rate for weekends, place of self-custody, regime at Binance | recorded, not decided; ask an accountant |
 
 ## 17. Milestones
 
@@ -1549,7 +1596,8 @@ Each milestone gets its own plan, built test first, and ends with `make check` g
 **A run of 14 days passes** with 14 days in a row, at least 10 decisions, one planned kill and one planned network cut, no unexplained
 event, no HALTED without a planned cause, no time without a stop beyond the windows of 11.3, and every alert received. A failure
 starts the count again. The author opens the Telegram, ntfy, e-mail and Healthchecks.io accounts before the run of M4; until then M4
-stays open and only M3 can go on.
+stays open and only M3a and M3b can go on. The run of M4 has every limit filled, although paper does not demand it, and includes one
+planned breach of the daily loss.
 
 M3a and M4 are independent after M2, M3b follows M3a, and M5a and M5b follow M4. Research-only users can stop at 0.1.
 
