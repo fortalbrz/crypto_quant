@@ -7,8 +7,8 @@ Sister project and model for structure: https://github.com/fortalbrz/commodities
 
 STATUS, 2026-12-24: DESIGN, PLANS AND A PACKAGE SKELETON; milestone M0a is being built on a branch.
   What exists: the version, the error classes, the tooling and the tests; of the functions only those of the compute backend and the
-  validation, loading and repair of a configuration; of the commands only `--version`, `config show | diff | profile` and `doctor`
-  (the file only, not the machine). No release on PyPI.
+  validation, loading and repair of a configuration and the checks of the machine; of the commands only `--version`,
+  `config show | diff | profile` and `doctor`. No release on PyPI.
   Do not tell a user to install it, import it or run `crypto-quant`; do not write code that depends on it.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
     [implemented]   the code exists; a limit is stated beside the mark
@@ -27,7 +27,7 @@ tools/gpu_remote.py [implemented; not yet run on the server from this repository
   Exit codes: the payload's own; 21 local build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout, 26 service not paused, 143 SIGTERM.
 src/crypto_quant/ [implemented: skeleton, backend, configuration, first commands and internal helpers] The version, the error classes,
   the compute backend of backend.py and the configuration: schema and validation (config/schema.py), loading (config/loader.py), .env
-  (config/secrets.py), the repair (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
+  (config/secrets.py), the repair and the checks of the machine (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
   profiles/paper-free.toml (all listed under <python_api>); the command line cli/ (see <cli>); the internal special.py (normal
   distribution) and _ui.py (console output).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
@@ -146,6 +146,17 @@ write_atomic(path, data)     temporary file in the same folder, then os.replace;
   The file and its backup keep the mode (never wider while written); on Windows they take the access rights of the folder.
 write_with_backup(source, text, now) -> Path     copies to <name>.bak-YYYYMMDD-HHMMSS[-n] (never overwritten), then write_atomic (UTF-8)
 read_bytes(source) -> bytes     ConfigMissingError, ConfigError
+
+# --- configuration: checks of the machine (config/doctor.py) --- [implemented]
+Finding(name, status="ok" | "warn" | "problem", detail)     no detail holds the value of a variable
+Check = Callable[[Settings], Iterable[Finding]]     reads the machine; writes nothing but a temporary file that is removed at once
+CHECKS: tuple[Check, ...]     today: variables, compute, store, git, env_rights; M0c adds source access, M4 the clock and the extra trade
+check_machine(settings, checks=CHECKS) -> tuple[Finding, ...]     a check that raises is a problem with the class of the error only
+  variables: every non-empty key ending in _env of a table without enabled = false names a set variable; the detail says from where.
+    The name is shown only when the variable is set or looks like a name (capitals), else the path of the key.
+  compute: array_module(device) works.  store: the nearest existing parent of paths.store can be written; disk: warn below 5 GB free.
+  git: problem when git tracks the configuration file or the .env beside it; no git, no repository, or git failing: ok.
+  .env: warn when group or others can read it (not on Windows).
 
 # --- time and tables (models.py) --- [planned: M0b]
 Time columns, the only names used, all timestamp[us, UTC]:
@@ -280,16 +291,20 @@ Delisted perpetual: mean index of the last 30 minutes. Delisted spot long: -50 %
 
 <cli>
 [implemented: --version, config show | diff | profile, doctor (cli/)] [planned: the rest; the milestone of each group is in brackets]
-Common options: --config --dry-run --resume --json (today --config on config show, diff and doctor; --json on config show and diff).
+Common options: --config --dry-run --resume --json (today --config on config show, diff and doctor; --json on the same three).
 Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard.
 configuration  [implemented] config show [--config PATH] [--json] | diff [--config PATH] [--json] | profile
                  show: {"source": path, "values": {...}}; diff: [{"key", "yours", "shipped"}], null = absent; profile: the shipped file.
                  Results on stdout, messages on stderr; --json is one plain ASCII document. No value of .env or the environment is printed.
                  Exit 3 for a configuration error, 1 for another error of the package.
-               [implemented] doctor [--config PATH] [--check]     repairs the file: lists changes and what you decide, shows a diff, asks,
-                 writes a backup. --check, or no terminal: the list only, nothing written. No answer is "no". A missing file: run init.
-                 Exit 0: valid (also after a repair); 3: something is or stays wrong, was declined or could not be written.
-                 Planned in M0a: the checks of the machine (variables, extras, sources, clock, disk, permissions, secrets in git).
+               [implemented] doctor [--config PATH] [--check] [--json]     repairs the file: lists changes and what you decide, shows a
+                 diff, asks, writes a backup. Then, on a valid file, the checks of the machine (check_machine).
+                 --check, or no terminal: nothing written. No answer is "no". A missing file: run init.
+                 --json: like --check, one document {"issues": [{code, path, line, message, suggestion}], "findings": [{name, status,
+                 detail}]}; a wrong file has no findings, a missing or unreadable one is an error on stderr.
+                 Exit 0: no problem; 1: a check of the machine found a problem; 3: the file is or stays wrong (the checks are skipped),
+                 was declined or could not be written.
+                 [planned: M0c, M4] the checks of the sources and of the clock.
                [planned: M0a] init [--defaults]
 data           [M0b] providers list | test, test providers [NAME]
                [M0c] record (--stream with M8), schedule, data fetch [--source --table --start --resume] | status | gaps | licences
@@ -311,7 +326,7 @@ output         [M3b] serve     [M4] records export --month YYYY-MM     [mileston
 <config>
 [planned: each table comes with the milestone of its feature] One TOML file; `init` writes it, `doctor` repairs it with a diff and a backup.
 [implemented: config_version, mode, [paths] store extra_stores, [compute], the profile paper-free.toml, the two CRYPTO_QUANT_ variables and
-  the .env rules below; `doctor` repairs the file; `init` is not written]
+  the .env rules below; `doctor` repairs the file and checks the machine; `init` is not written]
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
 Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
   table of a later release is an unknown key, so an error: start from `init`, never from this list.
