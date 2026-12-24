@@ -4,24 +4,24 @@
 > funding, fees and liquidation, two backtest engines that agree with it, and one guarded path from backtest to paper, exchanges
 > and the user's own MetaMask wallet (KyberSwap). Everything is configured in one TOML file; the default is paper trading with free data.
 >
-> **Status (2026-12-24): design, plans and a package skeleton; milestone M0a is being built on a branch.** What exists is the version,
-> the error classes, the compute backend, the schema, validation, loading and repair of the configuration, the checks of the machine, the commands `crypto-quant --version`,
-> `init`, `config show | diff | profile` and `doctor`, the tooling and the tests. There is no release: do not tell a user to install or import it.
-> Describe everything else as planned.
+> **Status (2026-12-24): milestone M0a is complete; M0b is next.** What exists is the version, the error classes, the compute backend,
+> the normal distribution functions, the configuration (schema, loading, `.env`, repair) and the checks of the machine, the commands
+> `crypto-quant --version`, `init`, `config show | diff | profile` and `doctor`, the tooling and the tests. There is no release: it runs
+> from a source checkout only. Describe everything else as planned.
 
 Names: distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository
 <https://github.com/fortalbrz/crypto_quant>. Python >= 3.13, MIT. No relation to the company CryptoQuant, nor to Nautech Systems
 Pty Ltd (NautilusTrader).
 
-The plans are written; of M0a only the skeleton, the compute backend, the configuration, `init`, `doctor`, the first commands
-and internal helpers are built.
 The research notes are of 2026-12-24; where the body of a note and its own Verification section differ, the Verification section wins.
 
 ## Start here
 
 - [Full machine-oriented reference](llms-full.txt): interfaces, configuration keys, commands, formulas, safety rules and data traps in one file, each block marked implemented or planned
 - [Rules for agents and contributors](AGENTS.md): what may be done now, hard rules, workflow, quality gates
-- [README](README.md): short introduction for people
+- [README](README.md): short introduction for people, with the install from the source checkout
+- [Architecture](docs/architecture.md): layers, packages, how a value flows, what exists today
+- [Roadmap](docs/roadmap.md): the milestones, what is done and what is next
 - [Configuration reference](docs/configuration.md): every key of the TOML file that exists today, with its default (generated)
 - [Design, version 2](docs/superpowers/specs/2026-12-24-crypto-quant-design.md): the contract for releases 0.1 to 0.2; it wins over every other document; approved on 2026-12-24
 

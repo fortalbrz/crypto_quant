@@ -21,6 +21,17 @@ from crypto_quant.config.schema import SCHEMA, Issue, Schema, validate
 from crypto_quant.config.secrets import Env, read_env
 from crypto_quant.errors import ConfigError, ConfigMissingError
 
+__all__ = [
+    "ConfigInvalidError",
+    "Settings",
+    "load_settings",
+    "locate",
+    "parse_text",
+    "profile_text",
+    "read_document",
+    "target",
+]
+
 CONFIG_ENV = "CRYPTO_QUANT_CONFIG"
 _AT_LINE = re.compile(r"\(at line (\d+), column \d+\)$")
 _BACKSLASH_IN_DOUBLE_QUOTES = re.compile(r'"[^"]*\\')

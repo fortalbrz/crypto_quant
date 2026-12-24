@@ -1,5 +1,15 @@
 """Exception hierarchy: everything the package raises derives from :class:`CryptoQuantError`."""
 
+__all__ = [
+    "BackendError",
+    "ConfigError",
+    "ConfigExistsError",
+    "ConfigMissingError",
+    "CryptoQuantError",
+    "DataNotFoundError",
+    "DependencyError",
+]
+
 
 class CryptoQuantError(Exception):
     """Base class of every error raised by crypto-quant."""

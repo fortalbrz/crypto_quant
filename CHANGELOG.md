@@ -10,3 +10,10 @@ All notable changes to this project are documented here. The format follows
 - **Package skeleton** (`crypto_quant`, distribution `PyCryptoQuant`): the version, the error hierarchy under
   `CryptoQuantError`, the tooling (uv, ruff, pyrefly, pytest with a 90 % branch coverage gate) and the CI and release
   workflows.
+- **Compute backend**: NumPy on the CPU or CuPy on an NVIDIA GPU (extra `gpu`), and normal distribution functions on both.
+- **One TOML file for every setting**: schema, strict loading with all errors at once and their lines, the shipped profile
+  `paper-free.toml`, secrets from the environment or `.env`, and the generated [configuration reference](docs/configuration.md).
+- **Commands**: `crypto-quant --version`, `init [--defaults]`, `config show | diff | profile`, and `doctor [--check] [--json]`,
+  which repairs the file (it shows the changes, asks and keeps a backup) and checks the machine.
+- **Remote GPU runs**: `tools/gpu_remote.py`.
+- **Documents**: README, architecture and roadmap, and tests that keep the documents in step with the code.

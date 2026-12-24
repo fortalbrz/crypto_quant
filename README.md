@@ -3,26 +3,61 @@
 A Python SDK and a set of studies for crypto trading: free data, honest accounting, backtests, and one guarded path from paper
 trading to exchanges and your own wallet.
 
-> **In development.** The repository holds the research, the design, the plans and a package skeleton. There is nothing to use yet.
+> **In development.** The first milestone, the configuration, is complete. No data, backtest or trading code exists yet, and there is
+> no release.
 
-**What it will do**
+**What it will do** (all of this is planned)
 
 - Store free market data with the time at which each value could be known, so that a backtest cannot look ahead.
 - Book price, funding, borrow, fees, slippage and liquidation in one ledger that both backtest engines must match.
 - Study trend, carry, volatility, indices, factors and tail risk, each with an interval and the number of trials behind it.
 - Run the same strategy in backtest, on paper, on exchanges through NautilusTrader, and as swaps from your own MetaMask wallet through
   KyberSwap. Paper is the default; real orders need explicit steps by you.
-- Keep every setting in one TOML file, with `init` to write it and `doctor` to repair it.
 
-**Read more**
+## Install from the source checkout
 
-- [Design](docs/superpowers/specs/2026-12-24-crypto-quant-design.md) and [plans](docs/superpowers/plans)
-- [Research notes](docs/research), starting with the [synthesis](docs/research/2026-12-24-synthesis.md)
+You need git, [uv](https://docs.astral.sh/uv/) and Python 3.13 or later, on Windows or Linux.
+
+```bash
+git clone https://github.com/fortalbrz/crypto_quant
+cd crypto_quant
+uv sync
+uv run crypto-quant init      # asks a few questions, shows the file and writes ./config.toml
+uv run crypto-quant doctor    # repairs the file if it can, and checks the machine
+```
+
+The package is not on PyPI. Do not install a package from an index under this name.
+
+## What works today
+
+Every setting is in one TOML file, `config.toml`. No default is hidden in the code, and git ignores the file in this repository.
+
+```bash
+uv run crypto-quant --version
+uv run crypto-quant config show       # the values of your file
+uv run crypto-quant config diff       # where they differ from the shipped profile
+uv run crypto-quant config profile    # the shipped profile, which holds the defaults
+uv run crypto-quant doctor --check    # change nothing; exit code 1 or 3 for a problem
+```
+
+`init --defaults` writes the shipped profile without questions. Every key is explained in the
+[configuration reference](docs/configuration.md).
+
+**What does not work yet:** market data, storage, backtests, studies, charts, the API, paper trading and every kind of order.
+Only the mode `paper` is accepted, and this version cannot send any order.
+
+## Read more
+
+- [Design](docs/superpowers/specs/2026-12-24-crypto-quant-design.md): the contract for what is planned
+- [Roadmap](docs/roadmap.md): the milestones, what is done and what is next
+- [Architecture](docs/architecture.md): layers, packages and how a value flows
+- [Plans](docs/superpowers/plans) and [research notes](docs/research), starting with the
+  [synthesis](docs/research/2026-12-24-synthesis.md)
 - For LLMs and agents: [llms.txt](llms.txt), [llms-full.txt](llms-full.txt), [AGENTS.md](AGENTS.md)
 
 Nothing here is financial or legal advice. Check what your own country allows before you trade.
 
-crypto-quant has no relation to the company CryptoQuant. It builds on NautilusTrader. It is not affiliated with, endorsed by or
-supported by Nautech Systems Pty Ltd.
+crypto-quant has no relation to the company CryptoQuant. It is planned to build on NautilusTrader, which is not a dependency
+yet. It is not affiliated with, endorsed by or supported by Nautech Systems Pty Ltd.
 
 License: [MIT](LICENSE)

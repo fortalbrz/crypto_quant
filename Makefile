@@ -45,13 +45,16 @@ docs: ## Write the configuration reference (docs/configuration.md)
 build: ## Build sdist and wheel
 	$(UV) build
 
-dist-check: ## Build, check the metadata (twine) and smoke-test the wheel in a scratch environment
+dist-check: ## Build, check the metadata (twine) and run the wheel in a new empty folder outside the checkout
 	rm -rf dist .dist-check
 	$(UV) build
 	uvx twine check dist/*
 	$(UV) venv -q .dist-check
 	$(UV) pip install -q --python .dist-check "$$(ls dist/*.whl)"
-	$(UV) run -q --no-project --python .dist-check crypto-quant --version
+	set -e; unset CRYPTO_QUANT_CONFIG CRYPTO_QUANT_LIVE_ACCOUNT; \
+	tmp="$$(mktemp -d)"; trap 'cd "$(CURDIR)" && rm -rf "$$tmp"' EXIT; cd "$$tmp"; \
+	run() { $(UV) run -q --no-project --python "$(CURDIR)/.dist-check" crypto-quant "$$@"; }; \
+	run --version; run init --defaults; run doctor --check
 
 clean: ## Remove caches and build output
 	rm -rf build dist .dist-check .pytest_cache .ruff_cache htmlcov .coverage *.egg-info src/*.egg-info

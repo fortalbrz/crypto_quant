@@ -18,6 +18,18 @@ from datetime import date
 from types import MappingProxyType
 from typing import Any, Literal
 
+__all__ = [
+    "CLOSE_MATCH",
+    "SCHEMA",
+    "Issue",
+    "Key",
+    "Schema",
+    "join_path",
+    "split_path",
+    "statements",
+    "validate",
+]
+
 UNSET = "unset"
 CONFIG_VERSION = 1
 AVAILABLE_MODES = ("paper",)  # the modes this release can run; "demo" and "live" need the execution layer

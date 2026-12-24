@@ -14,6 +14,13 @@ import numpy as np
 
 from crypto_quant.errors import BackendError, CryptoQuantError, DependencyError
 
+__all__ = [
+    "DEVICES",
+    "array_module",
+    "gpu_available",
+    "to_numpy",
+]
+
 logger = logging.getLogger(__name__)
 
 DEVICES = ("cpu", "cuda")
