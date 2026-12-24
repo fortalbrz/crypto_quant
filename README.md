@@ -26,6 +26,10 @@ uv run crypto-quant init      # asks a few questions, shows the file and writes 
 uv run crypto-quant doctor    # repairs the file if it can, and checks the machine
 ```
 
+The messages of the commands say `crypto-quant ...`: in the checkout, put `uv run` in front.
+
+For an NVIDIA GPU, add the extra with `uv sync --inexact --extra gpu`; a later plain `uv sync` removes it again.
+
 The package is not on PyPI. Do not install a package from an index under this name.
 
 ## What works today

@@ -81,7 +81,7 @@ A missing extra raises DependencyError with the command that adds it.
 </install>
 
 <python_api>
-# --- errors (errors.py) --- [implemented: the classes; only backend.py and config/ raise any yet]
+# --- errors (errors.py, config/loader.py) --- [implemented: the classes; only backend.py and config/ raise any yet]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
   ConfigMissingError(ConfigError): no TOML file; its message names the command to run (`crypto-quant init`)
@@ -117,7 +117,7 @@ SCHEMA (version 1): config_version, mode (only "paper" accepted), [paths] store 
 validate(data, text, schema=SCHEMA, *, today=None) -> tuple[Issue, ...]     data from tomllib; all issues at once, another version alone
   config/schema.py also has find_line(text, path) -> int | None, inside the module: 1-based; an absent key gives
   the header of its table; None when no line is certain
-join_path(parts) -> str     names joined by dots, quoted where TOML needs it;  split_path(path) -> names, () for no path
+join_path(parts) -> str     names joined by dots, quoted where TOML needs it;   split_path(path) -> names, () for no path
 statements(lines) -> (start, end, data up to there) of each statement; a blank or comment line is one of its own
 CLOSE_MATCH = 0.7     how alike two names must be to suggest one for the other
 
@@ -361,13 +361,18 @@ output         [M3b] serve     [M4] records export --month YYYY-MM     [mileston
 
 <config>
 [planned: each table comes with the milestone of its feature] One TOML file; `init` writes it, `doctor` repairs it with a diff and a backup.
-[implemented: config_version, mode, [paths] store extra_stores, [compute], the profile paper-free.toml, the two CRYPTO_QUANT_ variables and
-  the .env rules below; `init` writes the file; `doctor` repairs it and checks the machine]
+[implemented: the keys listed next, the profile paper-free.toml, the two CRYPTO_QUANT_ variables and the .env rules below; `init` writes
+  the file; `doctor` repairs it and checks the machine]
+Keys of this release [implemented]:
+  (root)      config_version mode
+  [paths]     store extra_stores
+  [compute]   device n_jobs seed
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
 Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
   table of a later release is an unknown key, so an error: start from `init`, never from this list.
   Known order: M0a config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute]; M0c providers, recorder; M1 data;
   M2 paths.journal; M4 paths.state, limits, guards, runner, alerts, heartbeat. Profiles: paper-free M0a, research-paid M3b, live-guarded M4.
+All tables as designed [planned: with each milestone]:
   config_version, mode = "paper" | "demo" | "live"
   [paths] store journal state extra_stores                 [compute] device n_jobs seed
   [data] bars funding options macro usdc_usd usdc_usd_sources
@@ -467,7 +472,13 @@ Refuted by the research: the CME weekend gap (CME trades crypto around the clock
 <conventions>
 Rules for contributors: AGENTS.md. Plans: docs/superpowers/plans/.
 Tests [implemented]: offline by default; markers live, demo, paid, ibkr_paper, fork and gpu are opt-in; fixtures use invented
-  numbers; 90 % branch coverage. tests/test_docs.py fails when this file, llms.txt or README.md disagrees with the code.
+  numbers; 90 % branch coverage.
+  tests/test_docs.py checks these and no more. Every name in an __all__ is in an implemented block of <python_api> whose title names its
+  module. Every name before "(" that starts a line there (indented or not) or follows three blanks is exported by a module of the block
+  (a dotted one: an attribute of it); parameters, methods written with a leading dot, prose and names placed elsewhere are not checked.
+  <cli> marks as implemented exactly the commands of the app; the list of implemented keys in <config> is that of the schema; the two
+  CRYPTO_QUANT_ variables are named. llms.txt keeps its format; the commands of README.md exist and it keeps its disclaimers; relative
+  links of the documents point to something.
   [planned: with each milestone] the known answers of design 14.
 Concurrency [planned]: pure functions, no module-level mutable state, a random generator per worker; results do not depend on n_jobs.
 </conventions>

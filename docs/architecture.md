@@ -46,7 +46,8 @@ All under `src/crypto_quant/`.
 - Only `providers/`, `storage`, `recorder`, `brokers/`, `engine_nt/` and `ops/` touch the outside world. Today `config/` and `cli/`
   also read and write the configuration files, and `doctor` looks at the machine.
 - Only `engine_nt/` imports NautilusTrader, and only `engine_nt/executor.py` sends an order to it.
-- `cli`, `api` and notebooks call `services` and hold no logic.
+- Planned rule: `cli`, `api` and notebooks call `services` and hold no logic. Today there is no `services`, and `cli` calls
+  `config` directly.
 - Optional libraries are imported when they are used. `import crypto_quant` loads neither the command line nor CuPy.
 - GPL and AGPL code is never copied or imported.
 

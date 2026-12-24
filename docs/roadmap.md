@@ -1,7 +1,10 @@
 # Roadmap
 
-The milestones of the [design](superpowers/specs/2026-12-24-crypto-quant-design.md), section 17, which also says when each one is
-done. Each gets its own [plan](superpowers/plans), built test first. There are no dates. What exists today is listed in the
+The milestones of the [design](superpowers/specs/2026-12-24-crypto-quant-design.md), section 17, which also says when M0 as a whole
+and each later milestone are done. For M0a, M0b and M0c see their plans:
+[M0a](superpowers/plans/2026-12-24-m0a-skeleton-and-configuration.md),
+[M0b](superpowers/plans/2026-12-24-m0b-time-storage-and-contracts.md),
+[M0c](superpowers/plans/2026-12-24-m0c-recorder-and-charts.md). Each milestone gets its own plan, built test first. There are no dates. What exists today is listed in the
 [README](../README.md).
 
 | Milestone | What it brings | State |

@@ -1,13 +1,13 @@
 """The documents say what the code does: public names, commands, keys, marks and links.
 
-The documents are read inside the tests, never at import: ``tools/gpu_remote.py`` sends ``tests/`` to a server
-without them, and there each test that needs one is skipped.
+The documents are read inside the tests, never at import. Where there is no ``docs/`` folder (the server of
+``tools/gpu_remote.py``, an unpacked sdist), each test that needs a document is skipped; beside ``docs/``, a missing
+document is a failure.
 """
 
 from __future__ import annotations
 
 import importlib
-import os
 import pkgutil
 import re
 import shlex
@@ -20,24 +20,22 @@ import typer.main
 
 import crypto_quant
 from crypto_quant.cli._app import app
-from crypto_quant.config.schema import SCHEMA, Schema, join_path
+from crypto_quant.config.schema import SCHEMA, Schema
 
 ROOT = Path(__file__).resolve().parents[1]
 VARIABLES = ("CRYPTO_QUANT_CONFIG", "CRYPTO_QUANT_LIVE_ACCOUNT")
 NAUTECH = "It is not affiliated with, endorsed by or supported by Nautech Systems Pty Ltd"
-# Folders that hold no document of the repository (build output and what git ignores), and the research notes.
-SKIPPED_NAMES = frozenset(
-    {".git", ".venv", ".dist-check", ".superpowers", ".pytest_cache", ".ruff_cache", "__pycache__", "htmlcov"}
-)
-SKIPPED_PATHS = frozenset({"build", "dist", "docs/research", "data/cache", "data/vendor", "data/drop", "data/store"})
+# Where the documents of the repository are, besides the Markdown files and llms*.txt of its root.
+DOCUMENT_FOLDERS = ("docs", ".claude/skills", "src", "tests", "tools")
+# A name with "(" that starts a line, indented or not, or follows three or more blanks: a signature of <python_api>.
+SIGNATURE = re.compile(r"(?:^[ \t]*|(?<=   ))([A-Za-z_]\w*(?:\.\w+)*)\(", re.MULTILINE)
 BLOCK_HEADER = re.compile(r"^# --- [^\n]*? --- \[((?:implemented|planned)[^\]]*)\]", re.MULTILINE)
 
 
 def read(name: str) -> str:
-    path = ROOT / name
-    if not path.is_file():
-        pytest.skip(f"{name} is not beside the tests: tools/gpu_remote.py does not send the documents")
-    return path.read_text(encoding="utf-8")
+    if not (ROOT / "docs").is_dir():
+        pytest.skip("no docs/ folder beside the tests: these are not the files of a checkout")
+    return (ROOT / name).read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -88,13 +86,41 @@ def marked_blocks(full: str) -> list[tuple[str, str]]:
     ]
 
 
-def mark_of(name: str, full: str) -> str | None:
-    """The mark of the first block that holds the name; None when no block does."""
-    return next((mark for mark, block in marked_blocks(full) if has_word(name, block)), None)
+def implemented_blocks(full: str) -> list[tuple[list[str], str]]:
+    """``(modules, block)`` for each implemented block; the modules are the files that its title names."""
+    found = []
+    for mark, block in marked_blocks(full):
+        if mark == "implemented":
+            title = block.split(" --- [", 1)[0]
+            paths = re.findall(r"([\w/]+)\.py", title)
+            found.append(([f"crypto_quant.{path.replace('/', '.')}" for path in paths], block))
+    return found
 
 
-def implemented_blocks(full: str) -> str:
-    return "\n".join(block for mark, block in marked_blocks(full) if mark == "implemented")
+def names_missing_from_their_block(full: str) -> list[str]:
+    """Public names that no implemented block of their own module holds; the package itself only re-exports."""
+    missing = []
+    for module in public_modules():
+        if module is not crypto_quant:
+            held = "\n".join(block for names, block in implemented_blocks(full) if module.__name__ in names)
+            missing += [f"{module.__name__}.{n}" for n in getattr(module, "__all__", ()) if not has_word(n, held)]
+    return missing
+
+
+def signatures_of_nothing(full: str) -> list[str]:
+    """Signatures of implemented blocks that no module of the block exports; "A.b(" is an attribute of A."""
+    modules = {module.__name__: module for module in public_modules()}
+    wrong = []
+    for names, block in implemented_blocks(full):
+        exported = {n: getattr(modules[m], n) for m in names for n in modules[m].__all__}
+        for signature in SIGNATURE.findall(block):
+            first, *attributes = signature.split(".")
+            found = exported.get(first)
+            for attribute in attributes:
+                found = getattr(found, attribute, None)
+            if found is None:
+                wrong.append(f"{', '.join(names)}: {signature}")
+    return wrong
 
 
 def command_paths(typer_app: typer.Typer) -> list[str]:
@@ -123,17 +149,24 @@ def commands_in_full(full: str) -> list[str]:
     return found
 
 
-def schema_paths(schema: Schema) -> list[str]:
-    """Every key of the schema as "table.key"; a key of a named table has the group and the name or "*"."""
-    paths = [join_path((name,)) for name in schema.root]
-    paths += [join_path((table, key)) for table, keys in schema.tables.items() for key in keys]
-    paths += [
-        join_path((group, name, key))
-        for group, named in schema.named.items()
-        for name, keys in named.items()
-        for key in keys
-    ]
-    return paths
+def schema_keys(schema: Schema) -> dict[str, set[str]]:
+    """The keys of each table of the schema; the key "*" of a named group is written "<name>"."""
+    tables = {"(root)": set(schema.root)} | {f"[{table}]": set(keys) for table, keys in schema.tables.items()}
+    for group, named in schema.named.items():
+        for name, keys in named.items():
+            tables[f"[{group}.{'<name>' if name == '*' else name}]"] = set(keys)
+    return tables
+
+
+def implemented_keys(full: str) -> dict[str, set[str]]:
+    """The lines "table  key key ..." below "Keys of this release [implemented]:" in <config>."""
+    listed = re.search(
+        r"^Keys of this release \[implemented\]:\n((?:  .*\n)+)", section("config", full) + "\n", re.MULTILINE
+    )
+    assert listed, "<config> has no list of the implemented keys"
+    lines = re.findall(r"^  (\(root\)|\[[^\]]+\]) +(.+)$", listed[1], re.MULTILINE)
+    assert len(lines) == len(listed[1].splitlines()), "a line of the list is not a table and its keys"
+    return {table: set(keys.split()) for table, keys in lines}
 
 
 def list_lines(index: str) -> list[str]:
@@ -173,11 +206,19 @@ def command_problem(words: list[str]) -> str | None:
     return None
 
 
-def markdown_files(root: Path) -> Iterator[Path]:
-    for folder, names, files in os.walk(root):
-        inside = Path(folder).relative_to(root)
-        names[:] = [n for n in names if n not in SKIPPED_NAMES and (inside / n).as_posix() not in SKIPPED_PATHS]
-        yield from (Path(folder) / f for f in files if f.endswith(".md") or re.fullmatch(r"llms.*\.txt", f))
+def documents(root: Path) -> Iterator[Path]:
+    """The places that are read; nothing else, so no virtual environment, build output or untracked folder."""
+    yield from root.glob("*.md")
+    yield from root.glob("llms*.txt")
+    for folder in DOCUMENT_FOLDERS:
+        for path in (root / folder).rglob("*.md"):
+            if not path.is_relative_to(root / "docs" / "research"):
+                yield path
+
+
+def text_of(document: Path) -> str:
+    """The text of a document; a byte that is not UTF-8 is replaced, so that a stray file cannot end the test."""
+    return document.read_text(encoding="utf-8", errors="replace")
 
 
 def without_code(text: str) -> str:
@@ -204,8 +245,8 @@ def anchors(text: str) -> set[str]:
 def dead_links(root: Path) -> list[str]:
     """The relative links of the documents under ``root`` that point to no file or heading of the repository."""
     dead = []
-    for document in markdown_files(root):
-        text = without_code(document.read_text(encoding="utf-8"))
+    for document in documents(root):
+        text = without_code(text_of(document))
         for link in re.findall(r"\]\(\s*<?([^)\s>]+)", text):
             if re.match(r"[a-z][a-z0-9+.-]*:|//", link):  # another site, or a mail address
                 continue
@@ -213,7 +254,7 @@ def dead_links(root: Path) -> list[str]:
             target = (document.parent / path).resolve() if path else document
             found = target.is_relative_to(root) and target.exists()
             if found and anchor and target.suffix in {".md", ".txt"}:
-                found = anchor in anchors(target.read_text(encoding="utf-8"))
+                found = anchor in anchors(text_of(target))
             if not found:
                 dead.append(f"{document.relative_to(root).as_posix()}: {link}")
     return sorted(dead)
@@ -233,16 +274,15 @@ def test_public_names_are_in_the_reference(full):
 
 def test_commands_keys_and_variables_are_in_the_reference(full):
     assert sorted(set(command_paths(app)) - set(commands_in_full(full))) == []
-    config = section("config", full)
-    assert [k for k in schema_paths(SCHEMA) if not has_word(k.split(".")[-1], config)] == []
+    assert implemented_keys(full) == schema_keys(SCHEMA)
     assert [v for v in VARIABLES if not has_word(v, full)] == []
 
 
 def test_marks_tell_the_truth(full):
-    for name in public_names():
-        assert mark_of(name, full) == "implemented", name  # nothing that exists is still called planned
-    for name in re.findall(r"^([a-z_]+)\(", implemented_blocks(full), re.MULTILINE):
-        assert name in public_names(), name  # and nothing is called implemented that is not there
+    assert names_missing_from_their_block(full) == []  # nothing that exists is still called planned
+    assert signatures_of_nothing(full) == []  # and nothing is called implemented that is not there
+    own = {n for m in public_modules() if m is not crypto_quant for n in getattr(m, "__all__", ())}
+    assert sorted(set(crypto_quant.__all__) - own) == []  # so the names of the package are checked above
     assert sorted(set(commands_in_full(full)) - set(command_paths(app))) == []
 
 
