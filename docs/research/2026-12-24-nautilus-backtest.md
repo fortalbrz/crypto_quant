@@ -534,3 +534,22 @@ The body above is already corrected.
 `nautilus_trader` 2.0.0rc11, and printed the same values as on Windows: next open 103.00 and 104.00, volume cap 5, 10, none, 50,
 liquidation 45,226.13 and 54,726.37 with cash 0, funding -1.01 and 0. Speed on Linux was not measured. "Linux" in the lists of
 untested items above now covers only what that script does not run.
+
+## Addendum: cross margin with several positions (tested 2026-12-24)
+
+The watcher was extended to several linear positions in one account and compared with a separate exact `Decimal` ledger, on
+2.0.0rc11, Windows. Rule: liquidate when `E < sum(mm_i |q_i| M_i)`; close every leg at `M_i - E s_i / q_i`, where `s_i` is the
+leg's share of the maintenance margin. For one leg this is the bankruptcy price of the isolated case, and cash always ends at 0.
+
+| Case | Exact ledger | Watcher |
+|---|---|---|
+| one long, 2 at 50,000, wallet 10,000 | first mark below the limit at second 37 | same second, fill 45,000, cash 0 |
+| two longs falling together, rates 0.5 % and 1 % | E 600.00 below 679.50 at second 94 | same, both closed, cash 0 |
+| hedged pair, both marks jump 20 % in the same second | never liquidated | **checked at each mark: false liquidation** (E read as -8,000); checked once per instant: none |
+| hedged pair, the basis opens by 20 a second | E 480 below 500 at second 76 | same when checked once per instant |
+| gap that leaves equity at -4,000 | second 1 | same, cash 0.02 from the rounding of the fill prices to the tick |
+
+**The trap**: marks arrive one instrument at a time. A check after each mark sees one new and one old price, and closes a hedged
+book that is safe. The check must run once per instant, after all marks of that instant; a time alert one nanosecond later did it.
+Sharing the loss by maintenance margin is a convention of ours: venues close positions in their own order, often in parts.
+Not tested: inverse legs in a cross account, collateral in another currency, partial liquidation.
