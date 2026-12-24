@@ -69,6 +69,10 @@ def test_only_a_bool_is_a_permission(name, value):
     [
         ("storage", "cloud"),
         ("storage", None),
+        ("storage", pd.NA),
+        ("storage", np.array(["local", "none"])),
+        ("retention", pd.NA),
+        ("retention", np.array(["unknown", "perpetual"])),
         ("retention", "forever"),
         ("retention", ""),
         ("terms_url", ""),

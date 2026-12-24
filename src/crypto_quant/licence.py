@@ -27,8 +27,8 @@ __all__ = [
     "output_class",
 ]
 
-Storage = Literal["allowed", "local", "none"]
-Retention = Literal["perpetual", "while_account_open", "delete_on_cancel", "unknown"]
+_Storage = Literal["allowed", "local", "none"]
+_Retention = Literal["perpetual", "while_account_open", "delete_on_cancel", "unknown"]
 OutputClass = Literal["open", "chart-only", "local"]
 
 _DATA = (np.ndarray, pd.DataFrame, pd.Series, pd.Index, pd.api.extensions.ExtensionArray)
@@ -39,7 +39,7 @@ _ARROW = (pa.Array, pa.ChunkedArray, pa.Table, pa.RecordBatch, pa.Tensor)
 class Licence:
     """What the terms of one source allow, as somebody read them on ``read_on`` at ``terms_url``."""
 
-    storage: Storage
+    storage: _Storage
     redistribute: bool = False
     publish_charts: bool = False
     allow_ml: bool = False
@@ -47,7 +47,7 @@ class Licence:
     commercial: bool = False
     share_models: bool = False
     automated: bool = False  # False: files by hand only
-    retention: Retention = "unknown"
+    retention: _Retention = "unknown"
     terms_url: str
     read_on: date
 
@@ -57,9 +57,10 @@ class Licence:
             value = getattr(self, field.name)
             if field.default is False and not isinstance(value, bool):
                 raise SchemaError(f"licence, {field.name}: not a bool: {value!r}")
-        for name, allowed in (("storage", get_args(Storage)), ("retention", get_args(Retention))):
-            if getattr(self, name) not in allowed:
-                raise SchemaError(f"licence, {name}: {getattr(self, name)!r} is none of {', '.join(allowed)}")
+        for name, allowed in (("storage", get_args(_Storage)), ("retention", get_args(_Retention))):
+            value = getattr(self, name)
+            if not isinstance(value, str) or value not in allowed:  # pd.NA cannot be compared
+                raise SchemaError(f"licence, {name}: {value!r} is none of {', '.join(allowed)}")
         if not isinstance(self.terms_url, str) or not self.terms_url.strip():
             raise SchemaError(f"licence, terms_url: no address: {self.terms_url!r}")
         if isinstance(self.read_on, datetime) or not isinstance(self.read_on, date):
