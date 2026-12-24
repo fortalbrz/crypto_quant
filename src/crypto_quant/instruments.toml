@@ -44,7 +44,7 @@ read_on = 2026-12-24
 
 # Read on 2026-12-24 from the public API of the venue: maker_commission and taker_commission of
 # https://www.deribit.com/api/v2/public/get_instruments (currency BTC, ETH and USDC; kind spot and future).
-# Spot: most pairs; some pairs, mostly of two coins of one value, were listed without a fee.
+# Spot: most pairs; some pairs, among them BTC_USDT and ETH_USDT, were listed without a fee.
 [fees.deribit.spot]
 maker = "0.0002"
 taker = "0.0005"
