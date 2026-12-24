@@ -21,4 +21,7 @@ All notable changes to this project are documented here. The format follows
 - **Instruments** (`crypto_quant.instruments`): dated specifications (`InstrumentSpec`, `to_rows`, `changes`,
   `Specs`), the classes of assets and the standard fees of Binance and Deribit in `instruments.toml`, and
   `AmbiguousSpecError`.
+- **Licences** (`crypto_quant.licence`): the record of what a source allows (`Licence`), values that keep their
+  sources (`Sourced`, `from_frame`, `derive`) and `output_class`, where the strictest source wins; and
+  `DataArgumentError`.
 - **Documents**: README, architecture and roadmap, and tests that keep the documents in step with the code.

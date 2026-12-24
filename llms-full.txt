@@ -9,7 +9,7 @@ STATUS, 2026-12-24: MILESTONE M0a IS COMPLETE; M0b IS NEXT.
   What exists: the version, the error classes, the compute backend, the normal distribution functions, the configuration (schema,
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
   `config show | diff | profile` and `doctor`; the time vocabulary and the table schemas (models.py); the dated specifications of instruments
-  (instruments.py); the tooling and the tests.
+  (instruments.py); licences and values that keep their sources (licence.py); the tooling and the tests.
   No data is fetched or stored yet; no backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
@@ -87,11 +87,12 @@ A missing extra raises DependencyError with the command that adds it.
 # --- errors (errors.py, config/loader.py) --- [implemented: the classes; no code raises StorageError yet]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
+  DataArgumentError (also TypeError): data given to derive as an option
   ConfigMissingError(ConfigError): no TOML file; its message names the command to run (`crypto-quant init`)
   ConfigExistsError(ConfigError): something is already where a new file would be written; it is never overwritten
   ConfigInvalidError(ConfigError), in config/loader.py: .source, .issues (all at once); the text lists each with its line and points to
     `crypto-quant doctor`
-  SchemaError: wrong column or type, missing value, duplicate key, stamp without a time zone
+  SchemaError: wrong column or type, missing value, duplicate key, stamp without a time zone, a wrong record or set of sources
   StorageError: a write failed, nothing was left behind (nothing raises it yet)
   AmbiguousSpecError: a specification read without a date although the instrument has several
 
@@ -275,11 +276,21 @@ AssetMap(reviewed_on, stables, wrapped, tradfi, reused)     load_asset_map() rea
 standard_fees(venue, kind) -> FeeSchedule     lowest tier, no token discount; binance and deribit spot, perp, future, read on
   2026-12-24 (sources in instruments.toml); another pair: DataNotFoundError. Not the fees of an account.
 
-# --- licences (licence.py) --- [planned: M0b; enforcement in services: M1]
+# --- licences (licence.py) --- [implemented; no provider has a record yet; enforcement in services: M1]
 Licence(storage, redistribute, publish_charts, allow_ml, allow_index, commercial, share_models, automated, retention, terms_url, read_on)
-  An unknown permission is False.
-Sourced(value, sources); derive(function, *inputs) -> Sourced with the union of the sources; an input without sources makes the result private.
-output_class(sources, licences) -> "open" | "chart-only" | "local"; the strictest source wins; unknown = local.
+  Frozen, by keyword. storage = allowed local none; retention = perpetual while_account_open delete_on_cancel unknown.
+  An unknown permission is False (retention "unknown"); storage, terms_url and read_on have no default. A permission that is no bool,
+  another storage or retention, an empty terms_url or a read_on that is no plain date (a datetime is none): SchemaError.
+Sourced(value, sources)  frozen; sources is a frozenset of non-empty texts such as "binance:rest"; the empty set means unknown.
+  A set is taken as a frozenset; a text, a list or a Sourced as value: SchemaError.
+from_frame(frame) -> Sourced of the frame, from its column source; no column, two of that name, no row, or a value that is
+  missing, blank or no text: the empty set. For a frame as read from the store or of a Batch, before any other operation.
+derive(function, *inputs, **options) -> Sourced with the union of the sources; no input, or one that is no Sourced or has no
+  sources: the empty set. The function gets the plain values; a Sourced that it returns is joined, never nested. An option that
+  is or holds (list, tuple, set, mapping) a Sourced, frame, series, index or array: DataArgumentError (a TypeError). It does not
+  see data that the function reaches by itself.
+output_class(sources, licences) -> OutputClass = "open" (every source redistribute and publish_charts) | "chart-only" (every
+  source publish_charts) | "local" (anything else, a source without a licence or with storage "none", the empty set).
 
 # --- store (storage.py, coverage.py) --- [planned: M0b]
 Store(root, extra=()).append(table, frame) -> paths     .append_batch(table, batch)

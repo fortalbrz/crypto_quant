@@ -15,6 +15,7 @@ from crypto_quant import errors
         "ConfigError",
         "ConfigExistsError",
         "ConfigMissingError",
+        "DataArgumentError",
         "DataNotFoundError",
         "DependencyError",
         "SchemaError",
@@ -32,3 +33,7 @@ def test_a_missing_file_is_a_configuration_error():
 
 def test_a_missing_dependency_is_an_import_error():
     assert issubclass(errors.DependencyError, ImportError)
+
+
+def test_data_given_as_an_option_is_a_type_error():
+    assert issubclass(errors.DataArgumentError, TypeError)

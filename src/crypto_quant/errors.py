@@ -7,6 +7,7 @@ __all__ = [
     "ConfigExistsError",
     "ConfigMissingError",
     "CryptoQuantError",
+    "DataArgumentError",
     "DataNotFoundError",
     "DependencyError",
     "SchemaError",
@@ -38,12 +39,16 @@ class DependencyError(CryptoQuantError, ImportError):
     """An optional dependency (an extra such as ``stats``) is not installed."""
 
 
+class DataArgumentError(CryptoQuantError, TypeError):
+    """Data was given as an option, where the sources it came from would be lost; it must be an input."""
+
+
 class DataNotFoundError(CryptoQuantError):
     """Stored data that a call names is absent."""
 
 
 class SchemaError(CryptoQuantError):
-    """Rows or a stamp that do not fit: a wrong column or type, a duplicate key, a stamp without a time zone."""
+    """Rows, a stamp or a record that do not fit: a wrong column, type or value, a duplicate key, a naive stamp."""
 
 
 class StorageError(CryptoQuantError):
