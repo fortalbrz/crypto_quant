@@ -1,0 +1,13 @@
+# crypto-quant, profile paper-free: paper trading with free data, no key and no account.
+# Every value here is a default you may change. A missing key and an unknown key are errors.
+config_version = 1
+mode = "paper"                          # paper | demo | live
+
+[paths]
+store = "data/store"                    # a relative path starts at the folder of this file
+extra_stores = []                       # read-only copies, for example from the recording machine
+
+[compute]
+device = "cpu"                          # cpu | cuda
+n_jobs = 1
+seed = 20260101

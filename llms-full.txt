@@ -7,7 +7,7 @@ Sister project and model for structure: https://github.com/fortalbrz/commodities
 
 STATUS, 2026-12-24: DESIGN, PLANS AND A PACKAGE SKELETON; milestone M0a is being built on a branch.
   What exists: the version, the error classes, the tooling and the tests. No command, no release on PyPI; of the functions only those of the
-  compute backend and the validation of a configuration (nothing loads a file yet).
+  compute backend and the validation and loading of a configuration.
   Do not tell a user to install it, import it or run `crypto-quant`; do not write code that depends on it.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
     [implemented]   the code exists; a limit is stated beside the mark
@@ -24,9 +24,10 @@ tools/gpu_remote.py [implemented; not yet run on the server from this repository
   Options: --host --python --remote-dir --root --include --wheel --timeout --keep --attach RUN --command CMD --pause-service NAME -v;
   arguments after -- go to pytest.
   Exit codes: the payload's own; 21 local build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout, 26 service not paused, 143 SIGTERM.
-src/crypto_quant/ [implemented: skeleton, backend, configuration schema and internal helpers] The version, the error classes of errors.py,
-  the compute backend of backend.py and the schema and validation of config/schema.py (all three listed under <python_api>); the internal
-  special.py (normal distribution) and _ui.py (console output).
+src/crypto_quant/ [implemented: skeleton, backend, configuration and internal helpers] The version, the error classes of errors.py,
+  the compute backend of backend.py and the configuration: schema and validation (config/schema.py), loading (config/loader.py), .env
+  (config/secrets.py) and the shipped profile profiles/paper-free.toml (all listed under <python_api>); the internal special.py (normal
+  distribution) and _ui.py (console output).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
 </implemented>
@@ -74,26 +75,27 @@ A missing extra raises DependencyError with the install command.
 </install>
 
 <python_api>
-# --- errors (errors.py) --- [implemented: the classes; only backend.py raises any yet]
+# --- errors (errors.py) --- [implemented: the classes; only backend.py and config/ raise any yet]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
-  ConfigMissingError(ConfigError): no TOML file
+  ConfigMissingError(ConfigError): no TOML file; its message names the command to run (`crypto-quant init`, planned)
+  ConfigInvalidError(ConfigError), in config/loader.py: .source, .issues (all at once); the text lists each with its line and points to
+    `crypto-quant doctor` (planned)
 
-# --- more errors --- [planned: ConfigInvalidError and the command named by ConfigMissingError M0a; the rest M0b]
-  ConfigMissingError: its message names the command to run     ConfigInvalidError(ConfigError): .issues, all at once
+# --- more errors --- [planned: M0b]
   SchemaError: wrong column, type, duplicate key, stamp without a time zone   StorageError: a write failed, nothing was left behind
   AmbiguousSpecError: a specification read without a date although several exist
   ProviderDisabledError(ConfigError): table missing, enabled = false, or terms not accepted
 Recoverable data problems never raise: they come back as gaps in a Batch and as log lines.
 
-# --- compute backend (backend.py) --- [implemented; nothing calls it yet, and the configuration that names the device is not written]
+# --- compute backend (backend.py) --- [implemented; nothing calls it yet]
 array_module(device: str) -> numpy | cupy      gpu_available() -> bool      to_numpy(array) -> numpy.ndarray      DEVICES = ("cpu", "cuda")
   The device is an argument that comes from [compute] device. No environment variable and no "auto". CPU is the reference.
   BackendError: a name outside DEVICES, or "cuda" with CuPy installed but no usable card or driver.
   DependencyError: "cuda" without CuPy (the gpu extra). gpu_available never raises.
   GPU tests (pytest -m gpu): CPU parity in tests/test_backend.py and tests/test_special.py.
 
-# --- configuration: schema and validation (config/schema.py) --- [implemented; nothing loads a file yet]
+# --- configuration: schema and validation (config/schema.py) --- [implemented]
 Key(kind, doc, choices=(), minimum=None, maximum=None, unset="never" | "paper", protected=False)
   kind: str int float bool date list[str]; a date is "" or "YYYY-MM-DD", not after today. protected: doctor never changes it.
 Schema(version, root, tables, named, rules=())     tables must be present and complete; named: group -> name ("*" = any) -> keys, may be absent
@@ -104,12 +106,21 @@ SCHEMA (version 1): config_version, mode (only "paper" accepted), [paths] store 
 validate(data, text, schema=SCHEMA, *, today=None) -> tuple[Issue, ...]     data from tomllib; all issues at once, another version alone
 find_line(text, path) -> int | None     1-based; an absent key gives the header of its table; None when no line is certain
 
-# --- configuration: loading and repair (config/) --- [planned: M0a]
-from crypto_quant import load_settings, Settings
-load_settings(path=None) -> Settings       search order: argument > $CRYPTO_QUANT_CONFIG > ./config.toml; no silent fall-back
-Settings (frozen): source, values (read-only), env, digest (no secret in it), .table(name), .path(name) -> absolute Path
+# --- configuration: loading (config/loader.py, config/secrets.py) --- [implemented; no command uses it yet]
+from crypto_quant import load_settings, Settings          the rest is imported from the two modules
+load_settings(path=None, *, schema=SCHEMA) -> Settings     reads the file and the .env beside it; ConfigMissingError, ConfigInvalidError
+locate(path, environ, cwd) -> Path     argument > $CRYPTO_QUANT_CONFIG (empty = not set) > ./config.toml; no silent fall-back; ~ expanded
+read_document(source) -> (text, data)     no schema check; UTF-8, byte order mark allowed; any error of the text is one "syntax" issue
+profile_text(name="paper-free") -> str     a shipped profile; an unknown name: ConfigError
+Settings (frozen): source, values (read-only, lists are tuples), env, digest (sha256 of the values; no comment, no variable),
+  .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path
   Relative paths start at the folder of the TOML file, never at the working folder.
-Env.get(name) -> Secret | None; Secret.reveal() -> str; repr and str of both hide the value.
+read_env(folder, environ) -> Env     only folder/.env; no expansion; not UTF-8: ConfigError; CRYPTO_QUANT_LIVE_ACCOUNT in it is ignored
+Env.get(name) -> Secret | None; .origin(name) -> "environment" | "file" | None; .names() of the file. Empty = not set.
+  A variable of the real environment that is empty does not hide the value of the file.
+Secret.reveal() -> str; repr and str of Secret and Env hide every value.
+
+# --- configuration: repair (config/) --- [planned: M0a]
 repair(text, schema, profile) -> Repair(text, changes, left)      pure; what `doctor` runs
 
 # --- time and tables (models.py) --- [planned: M0b]
