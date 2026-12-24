@@ -10,6 +10,7 @@ from crypto_quant import errors
 @pytest.mark.parametrize(
     "name",
     [
+        "AmbiguousSpecError",
         "BackendError",
         "ConfigError",
         "ConfigExistsError",

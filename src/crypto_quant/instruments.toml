@@ -1,0 +1,61 @@
+# What crypto_quant knows about assets, reused symbols and fees. Tickers in capitals, as a venue writes them.
+reviewed_on = 2026-12-24
+
+stables = ["BUSD", "DAI", "EURC", "FDUSD", "GUSD", "PYUSD", "RLUSD", "TUSD", "USDC", "USDE", "USDP", "USDS", "USDT"]
+tradfi = ["PAXG", "XAUT"]  # tokens of gold; M1 completes the list from the archive. A coin of no list counts as crypto.
+
+# wrapped asset = the asset it wraps
+[wrapped]
+BTCB = "BTC"
+CBBTC = "BTC"
+WBTC = "BTC"
+WETH = "ETH"
+WAVAX = "AVAX"
+WBNB = "BNB"
+WPOL = "POL"
+WSOL = "SOL"
+
+# A symbol that a venue used again for another coin: from that day, 00:00 UTC, it names the listing of this number.
+[[reused]]
+venue = "binance"
+symbol = "LUNAUSDT"
+from = 2022-05-31
+listing = 2
+
+# Standard fees: the lowest tier, without a discount for paying in a token; fractions of the notional, written as text.
+
+# Read on 2026-12-24 at https://www.binance.com/en/fee/schedule
+[fees.binance.spot]
+maker = "0.001"
+taker = "0.001"
+read_on = 2026-12-24
+
+# Read on 2026-12-24 at https://www.binance.com/en/support/faq/detail/360033544231 : the rates of a Regular User in its
+# examples for USDT-margined perpetual and coin-margined contracts. USDC-margined contracts may be charged otherwise.
+[fees.binance.perp]
+maker = "0.0002"
+taker = "0.0005"
+read_on = 2026-12-24
+
+[fees.binance.future]
+maker = "0.0002"
+taker = "0.0005"
+read_on = 2026-12-24
+
+# Read on 2026-12-24 from the public API of the venue: maker_commission and taker_commission of
+# https://www.deribit.com/api/v2/public/get_instruments (currency BTC, ETH and USDC; kind spot and future).
+# Spot: most pairs; some pairs, mostly of two coins of one value, were listed without a fee.
+[fees.deribit.spot]
+maker = "0.0002"
+taker = "0.0005"
+read_on = 2026-12-24
+
+[fees.deribit.perp]
+maker = "0.00015"
+taker = "0.00035"
+read_on = 2026-12-24
+
+[fees.deribit.future]
+maker = "0.00015"
+taker = "0.00035"
+read_on = 2026-12-24

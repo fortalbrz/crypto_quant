@@ -54,7 +54,9 @@ dist-check: ## Build, check the metadata (twine) and run the wheel in a new empt
 	set -e; unset CRYPTO_QUANT_CONFIG CRYPTO_QUANT_LIVE_ACCOUNT; \
 	tmp="$$(mktemp -d)"; trap 'cd "$(CURDIR)" && rm -rf "$$tmp"' EXIT; cd "$$tmp"; \
 	run() { $(UV) run -q --no-project --python "$(CURDIR)/.dist-check" crypto-quant "$$@"; }; \
-	run --version; run init --defaults; run doctor --check
+	run --version; run init --defaults; run doctor --check; \
+	$(UV) run -q --no-project --python "$(CURDIR)/.dist-check" python -c \
+	"from crypto_quant.instruments import load_asset_map; load_asset_map()"
 
 clean: ## Remove caches and build output
 	rm -rf build dist .dist-check .pytest_cache .ruff_cache htmlcov .coverage *.egg-info src/*.egg-info

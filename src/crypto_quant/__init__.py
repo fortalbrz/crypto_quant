@@ -2,6 +2,7 @@
 
 from crypto_quant.config.loader import Settings, load_settings
 from crypto_quant.errors import (
+    AmbiguousSpecError,
     BackendError,
     ConfigError,
     ConfigExistsError,
@@ -14,6 +15,7 @@ from crypto_quant.errors import (
 )
 
 __all__ = [
+    "AmbiguousSpecError",
     "BackendError",
     "ConfigError",
     "ConfigExistsError",

@@ -8,7 +8,8 @@ Sister project and model for structure: https://github.com/fortalbrz/commodities
 STATUS, 2026-12-24: MILESTONE M0a IS COMPLETE; M0b IS NEXT.
   What exists: the version, the error classes, the compute backend, the normal distribution functions, the configuration (schema,
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
-  `config show | diff | profile` and `doctor`; the time vocabulary and the table schemas (models.py); the tooling and the tests.
+  `config show | diff | profile` and `doctor`; the time vocabulary and the table schemas (models.py); the dated specifications of instruments
+  (instruments.py); the tooling and the tests.
   No data is fetched or stored yet; no backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
@@ -27,11 +28,11 @@ tools/gpu_remote.py [implemented; not yet run on the server from this repository
   Options: --host --python --remote-dir --root --include --wheel --timeout --keep --attach RUN --command CMD --pause-service NAME -v;
   arguments after -- go to pytest.
   Exit codes: the payload's own; 21 local build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout, 26 service not paused, 143 SIGTERM.
-src/crypto_quant/ [implemented: skeleton, backend, special functions, configuration, first commands, table schemas, internal helpers]
+src/crypto_quant/ [implemented: skeleton, backend, special functions, configuration, first commands, table schemas, instruments, internal helpers]
   The version, the error classes, backend.py, special.py and the configuration: schema and validation (config/schema.py), loading
   (config/loader.py), .env (config/secrets.py), the answers of init (config/wizard.py), the repair and the checks of the machine
   (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
-  profiles/paper-free.toml, models.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
+  profiles/paper-free.toml, models.py, instruments.py with instruments.toml (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
   (console output).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
@@ -83,7 +84,7 @@ A missing extra raises DependencyError with the command that adds it.
 </install>
 
 <python_api>
-# --- errors (errors.py, config/loader.py) --- [implemented: the classes; only backend.py, config/ and models.py raise any yet]
+# --- errors (errors.py, config/loader.py) --- [implemented: the classes; no code raises StorageError yet]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
   ConfigMissingError(ConfigError): no TOML file; its message names the command to run (`crypto-quant init`)
@@ -92,9 +93,9 @@ CryptoQuantError: base of everything the package raises.
     `crypto-quant doctor`
   SchemaError: wrong column or type, missing value, duplicate key, stamp without a time zone
   StorageError: a write failed, nothing was left behind (nothing raises it yet)
+  AmbiguousSpecError: a specification read without a date although the instrument has several
 
 # --- more errors --- [planned: M0b]
-  AmbiguousSpecError: a specification read without a date although several exist
   ProviderDisabledError(ConfigError): table missing, enabled = false, or terms not accepted
 Recoverable data problems never raise: they come back as gaps in a Batch and as log lines.
 
@@ -214,7 +215,7 @@ Gap(start, end, reason, detail="")     Download(url, retrieved_at, bytes, sha256
 as_of(frame, t, latency, max_age): among rows with available_at + latency <= t the latest period_end, then the latest
   version with retrieved_at <= t (skipped for pit = "rule"); returns the value and its age; NaN beyond max_age.
 
-# --- tables (models.py) --- [implemented: the schemas; nothing fills or stores them yet]
+# --- tables (models.py) --- [implemented: the schemas; nothing stores them yet; only instruments.py makes rows]
 Tables (key | other columns). Common, except in downloads and coverage: venue, instrument_id (not in series, venue_status and
   asset_daily), source, available_at, first_seen_at, retrieved_at, pit.
   instruments      instrument_id, valid_from | the fields of InstrumentSpec, valid_from_basis (venue, first_seen)
@@ -237,15 +238,34 @@ Tables (key | other columns). Common, except in downloads and coverage: venue, i
 Conventions: prices and sizes float64; missing is NaN, never 0; volatility and rates are fractions; funding above zero means longs pay;
   a year has 365 days; two venues are never spliced into one series.
 
-# --- instruments (instruments.py, instruments.toml) --- [planned: M0b]
+# --- instruments (instruments.py, instruments.toml) --- [implemented; no provider fetches specifications yet]
 instrument_id = "{venue}:{kind}:{symbol}", e.g. "binance:perp:BTCUSDT"; "#2" when a venue reuses a symbol for another coin.
-  kind: spot perp future option token.   asset_id joins the same coin across venues; a ticker does not.
-InstrumentSpec (frozen; Decimal fields): instrument_id, venue, symbol, kind, asset_id, asset_class (crypto stable wrapped tradfi index
-  premarket), base, quote, settle, inverse, multiplier, qty_unit (base contract quote), qty_step, min_qty, min_notional,
-  price_rule (Tick(size) | SignificantFigures(n, max_decimals)), calendar, expiry, strike, option_type, funding_schedule, fee_schedule,
-  maintenance_tiers, valid_from, valid_to
-make_id(venue, kind, symbol, listing=1)     parse_id(id)     Specs(rows).at(id, t) -> SpecAt(spec, assumed)     .only(id)
-changes(stored, snapshot) -> only rows that are new; "0.01000000" and "0.01" are the same value.
+  Venue: a-z 0-9 _. Symbol: as the venue writes it, printable, without ":" "#" and blanks. asset_id joins the same coin across
+  venues; a ticker does not.
+Kind = spot perp future option token.   AssetClass = crypto stable wrapped tradfi index premarket
+InstrumentSpec (frozen): instrument_id, venue, symbol, kind, asset_id, asset_class, base, quote, settle, inverse, multiplier,
+  qty_unit (base contract quote), qty_step, min_qty, min_notional, price_rule (PriceRule), calendar, expiry, strike,
+  option_type ("C" "P" None), funding_schedule, fee_schedule, maintenance_tiers, valid_from (included), valid_to (excluded)
+  Numbers are finite Decimal (a float is a SchemaError), stamps aware and held in UTC, the id agrees with venue, kind, symbol.
+PriceRule = Tick(size) | SignificantFigures(n, max_decimals)
+FundingSchedule(interval_h, cap, floor, interest, payment_price "mark" | "oracle")     FeeSchedule(maker, taker, read_on)
+Tier(up_to, rate, amount)
+make_id(venue, kind, symbol, listing=1)     parse_id(instrument_id) -> (venue, kind, symbol, listing)
+canonical(Decimal) -> the one text of a number: "0.01000000" -> "0.01", "1E+2" -> "100", every zero "0"
+to_rows(specs, source=, basis="venue" | "first_seen", now=) -> rows of the table instruments, pit "seen"
+changes(stored, snapshot) -> only the rows that are new; the snapshot has one row per instrument
+  A field that differs (read_on of the fees does not count): a row from the time of the snapshot. An end: the row is repeated
+  with valid_to. A closed instrument that is open again: a new row and a warning. Absence closes nothing. A snapshot that is
+  not later than the stored row adds nothing, with a warning when it differs.
+Specs(rows)     any order, with versions and copies; the latest retrieved_at of each (instrument_id, valid_from)
+  .at(instrument_id, t) -> SpecAt(spec, assumed)   valid_from <= t < valid_to. assumed: first seen after t. Before the first
+    row: that row when valid_from is only when we saw it (basis "first_seen"), else DataNotFoundError. Also unknown or ended.
+  .only(instrument_id) -> InstrumentSpec     AmbiguousSpecError when there are several rows
+AssetMap(reviewed_on, stables, wrapped, tradfi, reused)     load_asset_map() reads instruments.toml, once per process
+  .asset_class(ticker) -> stable | wrapped | tradfi | crypto (in no list)     .listing(venue, symbol, t) -> int
+  reused: Reuse(venue, symbol, start, listing)
+standard_fees(venue, kind) -> FeeSchedule     lowest tier, no token discount; binance and deribit spot, perp, future, read on
+  2026-12-24 (sources in instruments.toml); another pair: DataNotFoundError. Not the fees of an account.
 
 # --- licences (licence.py) --- [planned: M0b; enforcement in services: M1]
 Licence(storage, redistribute, publish_charts, allow_ml, allow_index, commercial, share_models, automated, retention, terms_url, read_on)

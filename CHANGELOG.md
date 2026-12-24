@@ -18,4 +18,7 @@ All notable changes to this project are documented here. The format follows
 - **Remote GPU runs**: `tools/gpu_remote.py`.
 - **Time vocabulary and table schemas** (`crypto_quant.models`): UTC stamps, one schema per table, `conform`, and
   `Gap`, `Download` and `Batch`. `pyarrow` is now a dependency.
+- **Instruments** (`crypto_quant.instruments`): dated specifications (`InstrumentSpec`, `to_rows`, `changes`,
+  `Specs`), the classes of assets and the standard fees of Binance and Deribit in `instruments.toml`, and
+  `AmbiguousSpecError`.
 - **Documents**: README, architecture and roadmap, and tests that keep the documents in step with the code.

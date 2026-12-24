@@ -1,6 +1,7 @@
 """Exception hierarchy: everything the package raises derives from :class:`CryptoQuantError`."""
 
 __all__ = [
+    "AmbiguousSpecError",
     "BackendError",
     "ConfigError",
     "ConfigExistsError",
@@ -47,3 +48,7 @@ class SchemaError(CryptoQuantError):
 
 class StorageError(CryptoQuantError):
     """A write to the store failed; nothing was left behind."""
+
+
+class AmbiguousSpecError(CryptoQuantError):
+    """A specification was asked without a date although the instrument has several."""
