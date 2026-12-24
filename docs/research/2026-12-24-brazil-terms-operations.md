@@ -342,8 +342,15 @@ ETH/USD and 0.99978 for USDC/USD.
 | Polygon | 0.99985 | 16 s | every 27 s, or a move of 0.005 % |
 
 The Base feed can never pass a freshness rule of 10 s (design 12.3), and a move below 0.3 % does not appear in it. The
-Polygon feed is a usable candidate for swaps on **both** chains, but only with its own `max_age`, for example 60 s. The
-provider's terms were not read, so the second dollar source is still open and swaps stay denied.
+Polygon feed is a usable candidate for swaps on **both** chains, but only with its own `max_age`, for example 60 s.
+
+**Chainlink's terms**, read later the same day: Terms of Service 6.0, effective 2026-08-18, https://chain.link/terms [page].
+They ban the use of "any robot, spider, crawler, scraper, or other automated means or interface not provided by us, to access
+the Website or Services or to extract data", and license access "in accordance with their intended uses and using their
+designated public interfaces". The documentation shows the read of a feed from outside the chain with Web3 packages, Python
+included (https://docs.chain.link/data-feeds/using-data-feeds, "Offchain reads using Web3 packages") [doc]. Brazil is not named;
+the terms exclude sanctioned places and places where the use is illegal. My reading: one live read through the published
+contract, not stored, is an intended use. That is an interpretation, not a permission in plain words.
 
 ## 4. Findings C: alerts and unattended operation
 
