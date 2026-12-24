@@ -196,14 +196,14 @@ Time columns, the only names used, all timestamp[us, UTC]:
   first_seen_at              when our store first saw the row
   retrieved_at               when this version was downloaded
 pit = "seen" (recorded live) | "rule" (downloaded later; available_at follows a release rule).
-utc(datetime) -> datetime in UTC (naive or NaT: SchemaError)
+utc(datetime) -> datetime in UTC (no datetime, naive, NaT, finer than a microsecond or out of range: SchemaError)
 Clock: protocol with now() -> aware UTC.     SystemClock().now(): the only call of datetime.now in the package.
 TABLES: name -> TableSchema(name, key, columns (name -> Arrow type), time_column, versioned); read-only.
 empty_frame(table) -> frame without rows, with the types of the table
 conform(table, frame) -> new frame: columns of the schema, sorted by the key (versioned: then retrieved_at), fresh index.
   Stamps datetime64[us, UTC]; prices, sizes, rates, greeks float64; counts, levels, sequences Int64; flags boolean; the rest str.
   It never guesses or changes a value. SchemaError (table, column, number of rows, first position): a missing or unknown column,
-  a wrong type, a naive stamp or one finer than a microsecond, a missing value in the key, a common column or the time column, a pit
+  a wrong type, a text that is not valid Unicode, a naive stamp, one finer than a microsecond or out of range, a missing value in the key, a common column or the time column, a pit
   other than seen and rule, a duplicate key (versioned: key + retrieved_at). Converted only when exact: integer -> float64, whole
   float up to 2**53 -> Int64, aware stamp of another zone or resolution. A column without any value is accepted.
 Batch(frame, gaps=(), downloads=()): what a provider returns; the frame is not checked.

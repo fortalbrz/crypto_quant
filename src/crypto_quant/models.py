@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -50,7 +50,7 @@ class SystemClock:
 
 
 def utc(value: datetime) -> datetime:
-    """Convert a stamp to UTC.
+    """Convert a stamp to UTC, without cutting anything.
 
     Args:
         value: A stamp with a time zone.
@@ -59,11 +59,16 @@ def utc(value: datetime) -> datetime:
         The same instant in UTC.
 
     Raises:
-        SchemaError: The stamp has no time zone, or is missing (NaT).
+        SchemaError: Not a stamp with a time zone (also NaT), finer than a microsecond, or out of range in UTC.
     """
-    if pd.isna(value) or value.utcoffset() is None:
-        raise SchemaError(f"a stamp without a time zone: {value!r}")
-    return value.astimezone(UTC)
+    if not isinstance(value, datetime) or pd.isna(value) or value.utcoffset() is None:
+        raise SchemaError(f"not a stamp with a time zone: {value!r}")
+    if getattr(value, "nanosecond", 0):
+        raise SchemaError(f"a stamp finer than a microsecond: {value!r}")
+    try:
+        return value.astimezone(UTC)
+    except (OverflowError, ValueError):
+        raise SchemaError(f"a stamp out of range in UTC: {value!r}") from None
 
 
 @dataclass(frozen=True)
@@ -298,8 +303,9 @@ def conform(table: str, frame: pd.DataFrame) -> pd.DataFrame:
         ``retrieved_at``), with a fresh index.
 
         Anything else is a ``SchemaError`` that names the table, the column and the rows: a missing or unknown column,
-        a value of a wrong type, a stamp without a time zone or finer than a microsecond, a missing value in a column
-        of the key, a common column or the time column, a ``pit`` other than "seen" and "rule", a duplicate key.
+        a value of a wrong type, a text that is not valid Unicode, a stamp without a time zone, finer than a
+        microsecond or out of range, a missing value in a column of the key, a common column or the time column,
+        a ``pit`` other than "seen" and "rule", a duplicate key.
     """
     schema = _schema(table)
     _check_columns(schema, list(frame.columns))
@@ -366,15 +372,32 @@ def _numbers(table: str, name: str, values: pd.Series) -> None:
         _require(table, name, values, (int, float, np.integer, np.floating), "a number")
 
 
+def _is_wide(dtype: object) -> bool:
+    """Whether a float column is wider than float64, as ``longdouble`` is on Linux."""
+    return getattr(dtype, "kind", "") == "f" and getattr(dtype, "itemsize", 8) > 8
+
+
+def _keeps_value(number: float | np.number) -> bool:
+    """Whether float64 holds a number, compared in a type that loses nothing."""
+    if isinstance(number, (int, np.integer)):
+        whole = int(number)  # NumPy would round the integer to a float before it compares
+        return int(float(whole)) == whole
+    return bool(np.longdouble(float(number)) == number)
+
+
 def _floats(table: str, name: str, values: pd.Series) -> pd.Series:
     _numbers(table, name, values)
     try:
-        result = values.astype("float64")
+        with np.errstate(over="ignore"):  # a long double out of range is refused below
+            result = values.astype("float64")
     except OverflowError:
         raise SchemaError(f"table {table}, column {name}: a number too large for float64") from None
-    if values.dtype.kind != "f":  # an integer above 2**53 may have no float of its own
-        changed = result.to_numpy().astype(object) != values.to_numpy(dtype=object)
-        _refuse(table, name, "an integer that float64 cannot hold exactly", pd.Series(changed, index=values.index))
+    kind = values.dtype.kind
+    if kind != "f" or _is_wide(values.dtype):
+        # A column of integers can only have lost something from 2**53 on.
+        suspects = values[np.abs(result.to_numpy()) >= 2**53] if kind in "iu" else values
+        kept = suspects.astype(object).map(_keeps_value).astype(bool)
+        _refuse(table, name, "a number that float64 cannot hold exactly", ~kept)
     return result
 
 
@@ -390,7 +413,7 @@ def _integers(table: str, name: str, values: pd.Series) -> pd.Series:
     if kind != "i":  # a signed integer column fits as it is
         if kind == "u":
             bad = values > np.iinfo(np.int64).max
-        elif kind == "f":
+        elif kind == "f" and not _is_wide(values.dtype):
             numbers = values.to_numpy(dtype="float64")
             whole = np.isfinite(numbers) & (numbers == np.trunc(numbers)) & (np.abs(numbers) <= 2**53)
             bad = pd.Series(~whole, index=values.index)
@@ -406,25 +429,58 @@ def _booleans(table: str, name: str, values: pd.Series) -> pd.Series:
     return values.astype("boolean")
 
 
+def _is_unicode(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _texts(table: str, name: str, values: pd.Series) -> pd.Series:
     if pd.api.types.infer_dtype(values, skipna=False) != "string":  # one pass in C for the usual object column
         _require(table, name, values, (str,), "a text")
-    return values.astype(object).astype("str")
+    objects = values.astype(object)
+    try:
+        return objects.astype("str")
+    except UnicodeEncodeError:  # half of a pair, as json.loads gives for a cut emoji
+        _refuse(table, name, "a text that is not valid Unicode", ~objects.map(_is_unicode).astype(bool))
+        raise
+
+
+_EPOCH = datetime(1970, 1, 1)
+_MICROSECOND = timedelta(microseconds=1)
+
+
+def _microseconds(value: datetime) -> int:
+    """Microseconds since 1970 in UTC of an aware stamp that has no nanoseconds, by integer arithmetic."""
+    if isinstance(value, pd.Timestamp):
+        return int(value.as_unit("us").asm8.astype("int64"))
+    # utcoffset honours fold; comparing two stamps of one zone does not.
+    return (value.replace(tzinfo=None) - _EPOCH - cast("timedelta", value.utcoffset())) // _MICROSECOND
 
 
 def _stamps(table: str, name: str, values: pd.Series) -> pd.Series:
-    if not isinstance(values.dtype, pd.DatetimeTZDtype):
-        values = values.astype(object)
-        _require(table, name, values, (datetime,), "a stamp")
-        naive = values.map(lambda value: value.utcoffset() is None).astype(bool)
-        _refuse(table, name, "a stamp without a time zone", naive)
+    """Aware stamps as UTC microseconds.
+
+    No ``pd.to_datetime``: its cache takes the two 01:30 of an autumn clock change for one stamp.
+    """
+    finer = "a stamp finer than a microsecond"
     try:
-        exact = pd.to_datetime(values, utc=True)  # every value is aware here, so nothing is assumed
-        result = exact.dt.as_unit("us")
-    except pd.errors.OutOfBoundsDatetime:
+        if isinstance(values.dtype, pd.DatetimeTZDtype):
+            result = values.dt.tz_convert("UTC").dt.as_unit("us")
+            nanoseconds = pd.DatetimeIndex(values).nanosecond
+            _refuse(table, name, finer, pd.Series(nanoseconds != 0, index=values.index))
+            return result
+        objects = values.astype(object)
+        _require(table, name, objects, (datetime,), "a stamp")
+        naive = objects.map(lambda value: value.utcoffset() is None).astype(bool)
+        _refuse(table, name, "a stamp without a time zone", naive)
+        _refuse(table, name, finer, objects.map(lambda value: getattr(value, "nanosecond", 0) != 0).astype(bool))
+        micros = np.array([_microseconds(value) for value in objects], dtype="int64")
+    except (OverflowError, NotImplementedError, pd.errors.OutOfBoundsDatetime):  # pandas raises each for a far year
         raise SchemaError(f"table {table}, column {name}: a stamp out of range") from None
-    _refuse(table, name, "a stamp finer than a microsecond", result != exact)
-    return result
+    return pd.Series(pd.DatetimeIndex(micros.view("datetime64[us]")).tz_localize("UTC"), index=values.index)
 
 
 _CONVERTERS: Mapping[pa.DataType, Callable[[str, str, pd.Series], pd.Series]] = {
