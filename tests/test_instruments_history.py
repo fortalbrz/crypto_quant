@@ -98,11 +98,6 @@ def truth(said: list[Snapshot], t: datetime) -> tuple[int, bool] | None:
     for x in said:  # an end told afterwards
         if x.e is not None and x.e <= t < x.s:
             return None
-    for old, new in itertools.pairwise(said):  # a listing delayed, told after the old date
-        ended = old.e is not None and old.e <= new.s
-        never_traded = old.f > old.s  # so the old date was never a listing
-        if never_traded and not ended and new.basis == "venue" and old.f <= t < new.s < new.f:
-            return None
     before = [x for x in said if x.s <= t]
     if before:
         x, assumed = before[-1], False
@@ -143,7 +138,9 @@ def explanation(said: list[Snapshot], t: datetime, got: tuple[int, bool] | None)
         return "a listing moved earlier is told after it: assumed to be listed, against what was seen at t"
     for old, new in itertools.pairwise(said):
         ended = old.e is not None and old.e <= new.s
-        if not ended and new.basis == "venue" and old.f <= old.s and new.f > new.s and old.f <= t < new.s:
+        if got is None and not ended and new.basis == "venue" and new.f > new.s and old.f <= t < new.s:
+            if old.f > old.s:  # the old date had not come when it was last seen
+                return "a listing delayed, told after the old date: not listed, although t was seen with the old date"
             return "a listed instrument gets a listing date ahead: its past is emptied as if it had been delayed"
     traded = any(x.f <= x.s for x in before)
     if traded and before[-1].f > t and got is not None and not got[1]:
@@ -210,6 +207,11 @@ def venue(day: int, listing: int, qty: int = 1, end: int | None = None) -> Snaps
 @pytest.mark.xfail(strict=True, reason="rule b: a listing moved earlier is assumed for a day seen as not listed")
 def test_reported_a_listing_moved_earlier_and_told_after_it():
     expect([venue(0, 9), venue(7, 5)], 6, None)
+
+
+@pytest.mark.xfail(strict=True, reason="writer rule 3 and rule e: a delay told after the old date empties a seen day")
+def test_reported_a_delayed_listing_told_after_the_old_date():
+    expect([venue(0, 5), venue(7, 9)], 6, (1, False))
 
 
 @pytest.mark.xfail(strict=True, reason="writer rule 3: a relisting with an unseen end empties the whole past")

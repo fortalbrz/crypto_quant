@@ -769,7 +769,8 @@ def test_a_delayed_listing_is_recorded(told):
     stored = recorded((0, spec), (told, later))
     assert changes(stored, rows_of(later, now=day(told + 1))).empty
     specs = Specs(stored)
-    for number in (6, 8):
+    # Told on day 7, what day 6 is, is a reported case of tests/test_instruments_history.py.
+    for number in (6, 8) if told < 6 else (8,):
         with pytest.raises(DataNotFoundError):
             specs.at(spec.instrument_id, day(number))
     assert step_at(specs, 9, spec) == (D("0.01"), False)

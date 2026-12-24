@@ -268,7 +268,7 @@ Specs(rows)     any order, with versions and copies; an instrument is read on fi
     spec carries the interval of its values; neighbouring versions with equal values are one interval.
   .only(instrument_id) -> InstrumentSpec     AmbiguousSpecError when there are several intervals
   Known limits (xfail tests in tests/test_instruments_history.py): a listing moved earlier and told afterwards is assumed
-  for the days in between; a listing date ahead for an instrument already trading empties its past, or is not recorded after
+  for the days in between; a delay told after the old date empties the days in between; a listing date ahead for an instrument already trading empties its past, or is not recorded after
   a change; rows of two stores joined can miss what neither wrote.
 AssetMap(reviewed_on, stables, wrapped, tradfi, reused)     load_asset_map() reads instruments.toml, once per process
   .asset_class(ticker) -> stable | wrapped | tradfi | crypto (in no list)     .listing(venue, symbol, t) -> int
