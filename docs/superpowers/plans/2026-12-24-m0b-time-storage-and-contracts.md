@@ -41,7 +41,6 @@ All constraints of M0a hold. In addition:
 - **`valid_to` is derived when reading**: it is the next `valid_from`. A closing row is written only when the venue itself says that the instrument ended.
 - **A symbol that comes back** opens a new row under the same id, with a warning. The suffix `#2` is given only by the map in `instruments.toml`, because a pause and a new coin look the same in the data.
 - **A date before the first observation** returns the first known specification with `assumed = True`.
-- **Table `coverage` is new** (not in 6.3): what was asked for and what came back. `data gaps`, `--resume` and the slots of the recorder all read it.
 - **`Sourced` instead of `DataFrame.attrs`**: pandas keeps `attrs` when a private column is assigned to an open frame, which would leak.
 - Schemas of `asset_daily`, `book_snapshots`, `liquidations`, `ptax` and `tax_events` come with the milestone that first writes them. `as_of`, calendars, quality flags and the enforcement of licences in services are M1.
 
@@ -99,7 +98,7 @@ class Download:  url: str; retrieved_at: datetime; bytes: int; sha256: str; term
 class Batch:  frame: pd.DataFrame; gaps: tuple[Gap, ...] = (); downloads: tuple[Download, ...] = ()
 ```
 
-- `TABLES` of M0b: `instruments`, `bars`, `funding`, `open_interest`, `option_quotes`, `trades`, `series`, `venue_status`, `downloads` with the keys and columns of design 6.3, and `coverage` with key `item, venue, scope, start, end, retrieved_at` and the columns `state` (`done`, `gap`), `reason`, `detail`, `rows`, `bytes`. `instruments` has one more column, `valid_from_basis` (`venue`, `first_seen`). `downloads` and `coverage` have no common columns.
+- `TABLES` of M0b: `instruments`, `bars`, `funding`, `open_interest`, `option_quotes`, `trades`, `series`, `venue_status`, `downloads` with the keys and columns of design 6.3, and `coverage` with key `item, venue, scope, start, end, retrieved_at` and the columns `state` (`done`, `gap`), `reason`, `detail`, `rows`, `bytes`. `downloads` and `coverage` have no common columns.
 
 - [ ] **Step 1: Write the failing tests**
 
