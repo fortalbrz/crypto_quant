@@ -58,7 +58,7 @@ nautilus_trader; engine_nt/executor.py is the only class that sends orders to it
 
 <milestones>
 M0   foundations: M0a skeleton, configuration, init, doctor; M0b time, instruments, store, licences, synthetic market, contract suites;
-     M0c Binance and Deribit providers, recorder, timers, charts. One pull request for the three.
+     M0c Binance and Deribit providers, recorder, timers, charts. M0a is done; M0b is next.
 M1   free providers except Bitstamp and Chainlink (M5b) and the order-book and trade archives (M6); as_of,
      calendars, quality, universe, licence enforcement
 M2   ledger, funding, margin, panel engine, event backtests on NautilusTrader, planner, runner, validation, study protocol

@@ -32,7 +32,7 @@ All under `src/crypto_quant/`.
 | Execution | `strategy`, `planner`, `runner`, `brokers/`, `ops/` | planned (M2 to M5) |
 | Wiring and output | `services`, `pipeline`, `charts`, `api`, `testing/` | planned |
 
-## How a value flows
+## How a value flows (planned)
 
 1. A **provider** fetches rows and returns them with their gaps. It only fetches.
 2. The **store** appends them, each with the time at which it could first be known.
