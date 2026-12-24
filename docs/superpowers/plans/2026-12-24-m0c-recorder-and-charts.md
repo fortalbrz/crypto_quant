@@ -37,7 +37,6 @@ All constraints of M0a and M0b hold. In addition:
 
 ## Decisions that the design leaves open
 
-- **`[recorder] option_assets = ["BTC", "ETH"]`** is a new key: the design names the two coins, and a user may want one.
 - **`margin_tiers` is not a valid item yet**: it needs a signed request, so it comes with the exchange accounts (M5a).
 - **One snapshot has one time**: `period_end` is when the answer arrived. The rows of one Deribit answer carry several creation times, a few seconds apart, and the table has no column for them.
 - **No greeks and no `bid_iv` or `ask_iv`** in the recorded chain, because the one-call answer has none: NaN, `greeks_source = "none"`. They can be computed later from what is stored (M6).

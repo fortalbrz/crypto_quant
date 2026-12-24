@@ -1,7 +1,8 @@
 # crypto-quant: design
 
-Version 2, 2026-12-24. Status: **approved by the author on 2026-12-24**, with two changes accepted the same day: when
-cross margin is checked (8.3) and how often option trades are recorded (7.3 and 6.3).
+Version 2, 2026-12-24. Status: **approved by the author on 2026-12-24**, with five changes accepted the same day: when
+cross margin is checked (8.3), how often option trades are recorded (7.3 and 6.3), the table `coverage` and the column
+`valid_from_basis` (6.3), and the key `[recorder] option_assets` (13.1).
 
 This document is the contract for releases 0.1, 0.1.1 and 0.2 (milestones M0 to M5b). Milestones M5c to M8 are an outline: each
 gets its own short spec when its turn comes. Evidence lives in the [research notes](../../research/), mainly the
@@ -225,12 +226,12 @@ into two venues: strategies see `instrument_id` only.
 
 ### 6.3 Tables
 
-Common columns in every table: `venue, instrument_id, source, available_at, first_seen_at, retrieved_at, pit`. Prices and
+Common columns in every table except `downloads` and `coverage`: `venue, instrument_id, source, available_at, first_seen_at, retrieved_at, pit`. Prices and
 sizes are `float64`. Missing is NaN, never 0.
 
 | Table | Key | Other columns |
 |---|---|---|
-| `instruments` | instrument_id, valid_from | the fields of 6.2 |
+| `instruments` | instrument_id, valid_from | the fields of 6.2, valid_from_basis (`venue`: listing date given by the venue; `first_seen`: only when we first saw it) |
 | `bars` | instrument_id, price_type, interval, period_start | period_end, open, high, low, close, volume_base, volume_quote, trades, taker_buy_base, is_final |
 | `funding` | instrument_id, kind, period_end | ts_raw, rate, interval_h, ref_price, ref_kind |
 | `open_interest` | instrument_id, period_end | oi_base (one side), oi_quote, raw_value, raw_unit, sides_raw |
@@ -242,6 +243,7 @@ sizes are `float64`. Missing is NaN, never 0.
 | `trades` | instrument_id, venue_trade_id | ts_raw, period_end, price, price_unit, qty_base, raw_qty, raw_unit, side (of the taker), iv, mark, index_price, is_block, is_liquidation |
 | `liquidations` | instrument_id, period_end, venue_event_id | side, qty_base, price, completeness (full, sampled, unknown) |
 | `downloads` | url, retrieved_at | bytes, sha256, terms_version, rows |
+| `coverage` | item, venue, scope, start, end, retrieved_at | state (done, gap), reason, detail, rows, bytes: what was asked for and what came back; read by `data gaps`, `--resume` and the recorder |
 | `ptax` | period_end | buy, sell (BRL per USD), bulletin |
 | `tax_events` | event_id | operation, asset_out, qty_out, asset_in, qty_in (decimal text), price, fee, fee_asset, usd_value, usd_source, ptax_sell, ptax_date, rate_rule, brl_value, brl_fee, legal_entity, country, custodian, tax_regime, venue_ref, local_day |
 
@@ -1168,6 +1170,7 @@ accept_terms = ""
 
 [recorder]
 items = []                              # option_chain, option_trades, instruments, status, margin_tiers
+option_assets = ["BTC", "ETH"]          # coins whose options are recorded
 min_free_gb = 5
 heartbeat_url_env = ""
 
@@ -1575,6 +1578,7 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | Demo keys | the author creates them later; until then the venues refuse live |
 | Cross margin | checked once per instant, after all marks of that instant (8.3) |
 | Recording of option trades | every 12 hours (7.3) |
+| Additions from the plans of M0 | table `coverage`, column `valid_from_basis`, key `[recorder] option_assets` |
 
 ### 16.2 Open, with the default used until the author says otherwise
 
