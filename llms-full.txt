@@ -253,14 +253,23 @@ Tier(up_to, rate, amount)
 make_id(venue, kind, symbol, listing=1)     parse_id(instrument_id) -> (venue, kind, symbol, listing)
 canonical(Decimal) -> the one text of a number: "0.01000000" -> "0.01", "1E+2" -> "100", every zero "0"
 to_rows(specs, source=, basis="venue" | "first_seen", now=) -> rows of the table instruments, pit "seen"
-changes(stored, snapshot) -> only the rows that are new; the snapshot has one row per instrument
-  A field that differs (read_on of the fees does not count): a row from the time of the snapshot. An end: the row is repeated
-  with valid_to. A closed instrument that is open again: a new row and a warning. Absence closes nothing. A snapshot that is
-  not later than the stored row adds nothing, with a warning when it differs.
-Specs(rows)     any order, with versions and copies; the latest retrieved_at of each (instrument_id, valid_from)
-  .at(instrument_id, t) -> SpecAt(spec, assumed)   valid_from <= t < valid_to. assumed: first seen after t. Before the first
-    row: that row when valid_from is only when we saw it (basis "first_seen"), else DataNotFoundError. Also unknown or ended.
-  .only(instrument_id) -> InstrumentSpec     AmbiguousSpecError when there are several rows
+A stored row is a version: "seen at retrieved_at: from valid_from until valid_to, these values".
+changes(stored, snapshot) -> only the versions that are new; the snapshot has one row per instrument. Compared with the version
+  seen last; the first that applies: a new instrument; a closed one that is open again (new version from now, or from a later
+  listing date; warning); a listing date of the venue that moved, the old or new date ahead (the snapshot row; when later, also
+  the old version with an empty interval); changed values (read_on of the fees does not count), a new or withdrawn end. An end
+  repeats the version with valid_to. Absence closes nothing. A snapshot not later than the stored version adds nothing.
+  An unreadable stored fee schedule counts as different, with a warning.
+Specs(rows)     any order, with versions and copies; an instrument is read on first use, so a bad row stops only it (SchemaError)
+  .at(instrument_id, t) -> SpecAt(spec, assumed): the version seen last among those seen by t that had started by t. Without
+    one, the version seen first among those started: assumed (no version seen by t says it). Before every valid_from: the
+    earliest version, assumed; DataNotFoundError when its valid_from is a listing date of the venue. An end told after it
+    happened also empties the time from the end until it was told. Ended, not listed or unknown: DataNotFoundError. The
+    spec carries the interval of its values; neighbouring versions with equal values are one interval.
+  .only(instrument_id) -> InstrumentSpec     AmbiguousSpecError when there are several intervals
+  Known limits (xfail tests in tests/test_instruments_history.py): a listing moved earlier and told afterwards is assumed
+  for the days in between; a listing date ahead for an instrument already trading empties its past, or is not recorded after
+  a change; rows of two stores joined can miss what neither wrote.
 AssetMap(reviewed_on, stables, wrapped, tradfi, reused)     load_asset_map() reads instruments.toml, once per process
   .asset_class(ticker) -> stable | wrapped | tradfi | crypto (in no list)     .listing(venue, symbol, t) -> int
   reused: Reuse(venue, symbol, start, listing)

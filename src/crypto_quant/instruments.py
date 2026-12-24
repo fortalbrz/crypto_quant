@@ -1,9 +1,10 @@
 """Dated specifications of instruments, the classes of assets and the standard fees (design 6.2).
 
 A backtest must use the tick size, the contract size and the fees that were in force on each day, and must say when it
-only assumes them. The table ``instruments`` keeps one row per ``(instrument_id, valid_from)``; ``changes`` says which
-rows a new snapshot adds, and ``Specs`` reads the row in force at a time. A ``Decimal`` is stored as exact text and a
-nested value as JSON text with sorted keys; nothing passes through a float.
+only assumes them. A row of the table ``instruments`` is a version: "seen at ``retrieved_at``: from ``valid_from`` until
+``valid_to``, these values". ``changes`` says which versions a new snapshot adds, and ``Specs`` answers for a time ``t``
+from what had been seen at ``t``; an answer that rests on a version seen later is marked ``assumed``. A ``Decimal`` is
+stored as exact text and a nested value as JSON text with sorted keys; nothing passes through a float.
 
 An ``instrument_id`` is ``"{venue}:{kind}:{symbol}"``, with ``#2``, ``#3`` when a venue reuses a symbol.
 """
@@ -62,6 +63,15 @@ _LISTING = re.compile(r"[1-9][0-9]*")
 _BASES = ("venue", "first_seen")
 
 
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _whole(value: object) -> None:
+    if not _is_int(value):
+        raise SchemaError(f"not an int: {value!r}")
+
+
 def _finite(value: object) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise SchemaError(f"not a finite Decimal: {value!r}")
@@ -113,7 +123,8 @@ def make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str:
     Raises:
         SchemaError: A part that an id cannot hold.
     """
-    if not (_VENUE.fullmatch(venue) and kind in get_args(Kind) and _is_symbol(symbol) and listing >= 1):
+    named = _VENUE.fullmatch(venue) and kind in get_args(Kind) and _is_symbol(symbol)
+    if not (named and _is_int(listing) and listing >= 1):
         raise SchemaError(f"no instrument id can be made of {venue!r}, {kind!r}, {symbol!r}, listing {listing!r}")
     suffix = "" if listing == 1 else f"#{listing}"
     return f"{venue}:{kind}:{symbol}{suffix}"
@@ -131,13 +142,17 @@ def parse_id(instrument_id: str) -> tuple[str, Kind, str, int]:
     Raises:
         SchemaError: Not such an id; ``#1`` is never written.
     """
-    parts = instrument_id.split(":")
+    parts = instrument_id.split(":") if isinstance(instrument_id, str) else []
     if len(parts) == 3:
         venue, kind, rest = parts
         symbol, mark, number = rest.partition("#")
-        listed = _LISTING.fullmatch(number) and int(number) > 1
-        if _VENUE.fullmatch(venue) and kind in get_args(Kind) and _is_symbol(symbol) and (listed or not mark):
-            return venue, cast("Kind", kind), symbol, int(number) if mark else 1
+        try:
+            listing = int(number) if _LISTING.fullmatch(number) else 1
+        except ValueError:  # more digits than Python turns into a number
+            listing = 0
+        written = listing > 1 if mark else True
+        if _VENUE.fullmatch(venue) and kind in get_args(Kind) and _is_symbol(symbol) and written:
+            return venue, cast("Kind", kind), symbol, listing
     raise SchemaError(f"not an instrument id: {instrument_id!r}")
 
 
@@ -159,6 +174,11 @@ class SignificantFigures:
     n: int
     max_decimals: int
 
+    def __post_init__(self) -> None:
+        """Refuse what is not an ``int``."""
+        _whole(self.n)
+        _whole(self.max_decimals)
+
 
 PriceRule = Tick | SignificantFigures
 
@@ -174,7 +194,8 @@ class FundingSchedule:
     payment_price: Literal["mark", "oracle"]
 
     def __post_init__(self) -> None:
-        """Refuse a rate that is not a finite ``Decimal``."""
+        """Refuse an interval that is not an ``int`` and a rate that is not a finite ``Decimal``."""
+        _whole(self.interval_h)
         for value in (self.cap, self.floor, self.interest):
             if value is not None:
                 _finite(value)
@@ -189,7 +210,9 @@ class FeeSchedule:
     read_on: date
 
     def __post_init__(self) -> None:
-        """Refuse a fee that is not a finite ``Decimal``."""
+        """Refuse a fee that is not a finite ``Decimal`` and a ``read_on`` that is not a day."""
+        if isinstance(self.read_on, datetime) or not isinstance(self.read_on, date):
+            raise SchemaError(f"not a day: {self.read_on!r}")
         _finite(self.maker)
         _finite(self.taker)
 
@@ -253,6 +276,11 @@ class InstrumentSpec:
             _finite(value)
         if self.strike is not None:
             _finite(self.strike)
+        if not isinstance(self.price_rule, PriceRule):
+            raise SchemaError(f"not a price rule: {self.price_rule!r}")
+        tiers = self.maintenance_tiers
+        if not (isinstance(tiers, tuple) and all(isinstance(tier, Tier) for tier in tiers)):
+            raise SchemaError(f"not a tuple of Tier: {tiers!r}")
         object.__setattr__(self, "valid_from", utc(self.valid_from))
         for name in ("expiry", "valid_to"):
             if getattr(self, name) is not None:
@@ -326,14 +354,12 @@ def _differs(old: pd.Series, new: pd.Series) -> pd.Series:
     return old.ne(new).fillna(True).astype(bool) & ~(old.isna() & new.isna())
 
 
-def _without_day(fees: object) -> object:
-    """A fee schedule without ``read_on``, which says when somebody looked and not what the venue charges."""
-    if not isinstance(fees, str):
-        return fees
+def _without_day(fees: object) -> str | None:
+    """A stored fee schedule without ``read_on``, which says when somebody looked; None when it cannot be read."""
     try:
-        values = dict(json.loads(fees))
-    except (TypeError, ValueError) as error:
-        raise SchemaError(f"a stored fee schedule cannot be read: {fees!r}") from error
+        values = dict(json.loads(cast("str", fees)))
+    except (TypeError, ValueError):
+        return None
     values.pop("read_on", None)
     return _json(values)
 
@@ -346,21 +372,32 @@ def _values_differ(old: pd.DataFrame, new: pd.DataFrame) -> pd.Series:
         if name in {"instrument_id", "valid_from", "valid_to"}:
             continue
         if name == "fee_schedule":
-            differs |= _differs(old[name].map(_without_day), new[name].map(_without_day))
+            stored = old[name].map(_without_day)
+            for instrument_id in stored.index[stored.isna()]:
+                logger.warning("%s: the stored fee schedule cannot be read; it counts as different", instrument_id)
+            differs |= stored.isna() | _differs(stored, new[name].map(_without_day))
         else:
             differs |= _differs(old[name], new[name])
     return differs
 
 
 def changes(stored: pd.DataFrame, snapshot: pd.DataFrame) -> pd.DataFrame:
-    """The rows that a snapshot adds to the stored ones.
+    """The versions that a snapshot adds to the stored ones.
 
-    Each instrument of the snapshot is compared with its latest stored row. A new instrument is taken as it is. A field
-    other than ``valid_from`` and ``valid_to`` that differs, or a closed row that the snapshot shows open, starts a row
-    at the time of the snapshot. An end that the snapshot gives closes the stored row: the row is repeated with that
-    ``valid_to``; so are the stored values when the instrument ended before its new values were seen. An instrument that
-    is not in the snapshot is left alone. A snapshot row that is not later than the stored one adds nothing, with a
-    warning when it differs.
+    Each instrument of the snapshot is compared with the stored version seen last (then the latest ``valid_from``), and
+    the first of these that applies decides; "now" is ``retrieved_at`` of the snapshot row.
+
+    1. A new instrument is taken as it is.
+    2. The stored version has ended and the snapshot has not: a new version from now, or from the listing date of the
+       venue when that is later, with a warning.
+    3. The listing date of the venue moved, the old or the new one being after now: the snapshot row as it is; when the
+       date is later than before, also the stored version with ``valid_to`` = its ``valid_from``, an empty interval.
+    4. A field that differs (not ``read_on`` of the fees), or a planned end that was withdrawn, starts a version now
+       (not before an announced ``valid_from``). An end that is new closes the stored version: it is repeated with that
+       ``valid_to``, also when the instrument ended before its new values were seen.
+
+    An instrument that is not in the snapshot is left alone. A snapshot that is not later than the stored version adds
+    nothing, with a warning when it differs.
 
     Args:
         stored: The rows of the table, in any order, with any versions and copies.
@@ -377,35 +414,54 @@ def changes(stored: pd.DataFrame, snapshot: pd.DataFrame) -> pd.DataFrame:
     if snapshot["instrument_id"].duplicated().any():
         raise SchemaError("a snapshot has one row for each instrument")
     new = snapshot.set_index("instrument_id", drop=False)
-    latest = stored.drop_duplicates("instrument_id", keep="last").set_index("instrument_id", drop=False)
+    order = ["instrument_id", "retrieved_at", "valid_from"]
+    latest = stored.sort_values(order, ignore_index=True).drop_duplicates("instrument_id", keep="last")
+    latest = latest.set_index("instrument_id", drop=False)
     known = new.index.isin(latest.index)
     first = new[~known]
     new = new[known]
     old = latest.loc[new.index]
 
-    later = new["retrieved_at"] > stored.groupby("instrument_id")["retrieved_at"].max().loc[new.index]
-    # Not before the stored row: a change seen before the listing belongs to the announced row.
-    start = new["retrieved_at"].where(new["retrieved_at"] > old["valid_from"], old["valid_from"])
+    now = new["retrieved_at"]
+    later = now > old["retrieved_at"]
     changed = _values_differ(old, new)
-    moved = _differs(old["valid_to"], new["valid_to"])
-    ended = new["valid_to"].notna() & (new["valid_to"] <= start)
-    came_back = old["valid_to"].notna() & new["valid_to"].isna()
-    opened = later & ~ended & (changed | came_back)
-    closed = later & moved & new["valid_to"].notna() & (ended | ~changed)
-
-    for instrument_id in new.index[~later & (changed | moved)]:
+    moved_end = _differs(old["valid_to"], new["valid_to"])
+    for instrument_id in new.index[~later & (changed | moved_end)]:
         logger.warning("%s: a snapshot that is not later than the stored row differs; it is ignored", instrument_id)
-    for instrument_id in new.index[opened & came_back]:
+
+    old_ended = old["valid_to"].notna() & (old["valid_to"] <= now)
+    back = later & old_ended & (new["valid_to"].isna() | (new["valid_to"] > now))
+    for instrument_id in new.index[back]:
         logger.warning("%s: an instrument that had an end came back", instrument_id)
 
-    rows = new[opened].assign(valid_from=start[opened])
-    # A later start is only when we saw the change; an announced row keeps what its start is.
-    rows["valid_from_basis"] = old["valid_from_basis"][opened].where(
+    listed = new["valid_from_basis"] == "venue"
+    dates_differ = listed & (old["valid_from_basis"] == "venue") & (new["valid_from"] != old["valid_from"])
+    moved_listing = later & ~back & dates_differ & ((new["valid_from"] > now) | (old["valid_from"] > now))
+    delayed = moved_listing & (new["valid_from"] > old["valid_from"])
+
+    rest = later & ~back & ~moved_listing
+    # Not before the stored version: a change seen before the listing belongs to the announced one.
+    start = now.where(now > old["valid_from"], old["valid_from"])
+    ended = new["valid_to"].notna() & (new["valid_to"] <= start)
+    withdrawn = old["valid_to"].notna() & new["valid_to"].isna()
+    opened = rest & ~ended & (changed | withdrawn)
+    closed = rest & moved_end & new["valid_to"].notna() & (ended | ~changed)
+
+    again = now.where(~(listed & (new["valid_from"] > now)), new["valid_from"])
+    returned = new[back].assign(valid_from=again[back])
+    # A start that is not the date of the venue is only when we saw it.
+    returned["valid_from_basis"] = new["valid_from_basis"][back].where(
+        again[back] == new["valid_from"][back], "first_seen"
+    )
+    changed_rows = new[opened].assign(valid_from=start[opened])
+    changed_rows["valid_from_basis"] = old["valid_from_basis"][opened].where(
         start[opened] <= old["valid_from"][opened], "first_seen"
     )
-    seen = ["source", "available_at", "first_seen_at", "retrieved_at", "pit", "valid_to"]
-    closing = old[closed].assign(**{name: new[name][closed] for name in seen})
-    parts = [part for part in (first, rows, closing) if not part.empty]
+    stamps = ["source", "available_at", "first_seen_at", "retrieved_at", "pit"]
+    retired = old[delayed].assign(valid_to=old["valid_from"][delayed], **{name: new[name][delayed] for name in stamps})
+    closing = old[closed].assign(**{name: new[name][closed] for name in [*stamps, "valid_to"]})
+    parts = [first, returned, new[moved_listing], retired, changed_rows, closing]
+    parts = [part for part in parts if not part.empty]
     if not parts:
         return empty_frame("instruments")
     return conform("instruments", pd.concat(parts, ignore_index=True))
@@ -423,8 +479,8 @@ def _spec(row: Mapping[Any, Any]) -> InstrumentSpec:
     """A row of the table as a specification."""
     try:
         return _read(row)
-    except (AttributeError, KeyError, TypeError, ValueError) as error:
-        raise SchemaError(f"{row['instrument_id']}: a stored specification cannot be read") from error
+    except (AttributeError, KeyError, SchemaError, TypeError, ValueError) as error:
+        raise SchemaError(f"{row['instrument_id']}: a stored specification cannot be read: {error}") from error
 
 
 def _read(row: Mapping[Any, Any]) -> InstrumentSpec:
@@ -434,6 +490,8 @@ def _read(row: Mapping[Any, Any]) -> InstrumentSpec:
     values["strike"] = None if values["strike"] is None else _decimal(values["strike"])
     for name in ("expiry", "valid_from", "valid_to"):
         values[name] = _moment(row[name])
+    if values["inverse"] is None:
+        raise SchemaError("inverse is missing")
     values["inverse"] = bool(values["inverse"])
     rule = json.loads(row["price_rule"])
     values["price_rule"] = Tick(_decimal(rule["size"])) if "size" in rule else SignificantFigures(**rule)
@@ -459,50 +517,165 @@ def _read(row: Mapping[Any, Any]) -> InstrumentSpec:
 
 @dataclass(frozen=True)
 class SpecAt:
-    """The specification in force at a time; ``assumed`` when it was first seen after that time."""
+    """The specification in force at a time; ``assumed`` when no version seen by then says it."""
 
     spec: InstrumentSpec
     assumed: bool
 
 
 @dataclass(frozen=True)
-class _History:
-    """The rows of one instrument, one per ``valid_from``, in that order."""
+class _Version:
+    """A stored row: seen at ``seen``, from ``spec.valid_from`` until ``spec.valid_to``, these values."""
 
-    starts: tuple[datetime, ...]
-    specs: tuple[InstrumentSpec, ...]
-    first_seen: tuple[datetime, ...]
-    listed: bool  # True: the first start is the listing date, so nothing existed before it
+    seen: datetime
+    spec: InstrumentSpec
+    listed: bool  # True: valid_from is the listing date, so nothing existed before it
+
+
+@dataclass(frozen=True)
+class _Answer:
+    """What holds between two points of time; ``spec`` None: not in force."""
+
+    spec: InstrumentSpec | None
+    assumed: bool = False
+    gone: str = "had ended"  # why there is no spec
+    own: bool = False  # True: from before every valid_from, so it keeps the interval of its version
+
+
+@dataclass(frozen=True)
+class _Timeline:
+    """The answers for one instrument: ``answers[i]`` holds from ``points[i - 1]`` until ``points[i]``."""
+
+    points: tuple[datetime, ...]
+    answers: tuple[_Answer, ...]
+    intervals: tuple[InstrumentSpec, ...]
+
+
+def _version(row: Mapping[Any, Any]) -> _Version:
+    spec = _spec(row)
+    if row["valid_from_basis"] not in _BASES:
+        raise SchemaError(f"{spec.instrument_id}: the basis of valid_from is {row['valid_from_basis']!r}")
+    return _Version(cast("datetime", _moment(row["retrieved_at"])), spec, row["valid_from_basis"] == "venue")
+
+
+def _started(version: _Version) -> datetime:
+    return version.spec.valid_from
+
+
+def _known_from(version: _Version) -> datetime:
+    return max(version.seen, version.spec.valid_from)
+
+
+def _ended(spec: InstrumentSpec, point: datetime) -> _Answer | None:
+    """No answer when the chosen version had ended by ``point``; an empty interval is a listing that did not happen."""
+    if spec.valid_to is None or point < spec.valid_to:
+        return None
+    return _Answer(None, gone="was not listed yet" if spec.valid_to == spec.valid_from else "had ended")
+
+
+def _answers(versions: list[_Version], points: list[datetime]) -> list[_Answer]:
+    """The chosen version for the time before the points and for the time from each point on."""
+    # Before every valid_from: the version with the earliest one, unless that is a listing date of the venue.
+    earliest = min(versions, key=lambda v: (v.spec.valid_from, v.seen))
+    unlisted = _Answer(None, gone="was not listed yet")
+    early = unlisted if earliest.listed else _Answer(earliest.spec, assumed=True, own=True)
+    # An end that was already past when it was seen says that nothing was in force from it until then.
+    ends = sorted((v.spec.valid_to, v.seen) for v in versions if v.spec.valid_to and v.spec.valid_to <= v.seen)
+    known_order = sorted(versions, key=_known_from)
+    start_order = sorted(versions, key=_started)
+    seen_last = seen_first = None  # among those that had started: by the point, or ever
+    known = started = ended = 0
+    nothing_until = None
+    answers = [early]
+    for point in points:
+        while known < len(known_order) and _known_from(known_order[known]) <= point:
+            version = known_order[known]
+            known += 1
+            if seen_last is None or (version.seen, _started(version)) > (seen_last.seen, _started(seen_last)):
+                seen_last = version
+        while started < len(start_order) and _started(start_order[started]) <= point:
+            version = start_order[started]
+            started += 1
+            if seen_first is None or version.seen <= seen_first.seen:  # at equal times the latest valid_from
+                seen_first = version
+        while ended < len(ends) and ends[ended][0] <= point:
+            until = ends[ended][1]
+            ended += 1
+            nothing_until = until if nothing_until is None else max(nothing_until, until)
+        chosen = seen_last or seen_first
+        if nothing_until is not None and point < nothing_until:
+            answers.append(_Answer(None))
+        elif chosen is None:
+            answers.append(early if early.spec is None else _ended(early.spec, point) or early)
+        else:
+            answers.append(_ended(chosen.spec, point) or _Answer(chosen.spec, assumed=seen_last is None))
+    return answers
+
+
+def _same(one: InstrumentSpec, other: InstrumentSpec) -> bool:
+    """Whether two versions hold the same values; their intervals and ``read_on`` of the fees do not count."""
+    fees = replace(other.fee_schedule, read_on=one.fee_schedule.read_on)
+    return one == replace(other, fee_schedule=fees, valid_from=one.valid_from, valid_to=one.valid_to)
+
+
+def _timeline(versions: list[_Version]) -> _Timeline:
+    """Join the neighbouring answers with equal values into intervals."""
+    points = sorted({p for v in versions for p in (v.seen, v.spec.valid_from, v.spec.valid_to) if p is not None})
+    answers = _answers(versions, points)
+    intervals: list[InstrumentSpec] = []
+    position = 1
+    while position < len(answers):
+        first = answers[position]
+        if first.spec is None or first.own:
+            position += 1
+            continue
+        end = position + 1
+        while end < len(answers) and (spec := answers[end].spec) and not answers[end].own and _same(first.spec, spec):
+            end += 1
+        until = points[end - 1] if end <= len(points) else None
+        for inside in range(position, end):
+            spec = cast("InstrumentSpec", answers[inside].spec)
+            answers[inside] = replace(
+                answers[inside], spec=replace(spec, valid_from=points[position - 1], valid_to=until)
+            )
+        intervals.append(cast("InstrumentSpec", answers[end - 1].spec))
+        position = end
+    if not intervals and answers[0].spec is not None:
+        intervals.append(answers[0].spec)
+    return _Timeline(tuple(points), tuple(answers), tuple(intervals))
 
 
 class Specs:
-    """The specifications of the table ``instruments``, read by time."""
+    """The specifications of the table ``instruments``, read by time.
+
+    At ``t`` the answer is the version seen last among those seen by ``t`` that had started by then. Without one, the
+    version seen first among those that had started, marked ``assumed``; before every ``valid_from``, the version with
+    the earliest one, marked ``assumed``, unless that is a listing date of the venue: then not listed yet. An end that
+    was told afterwards also empties the time from that end until it was told; nothing else that was seen after ``t``
+    changes an answer that was given from what had been seen.
+    """
 
     def __init__(self, rows: pd.DataFrame) -> None:
-        """Index the rows: the latest version of each ``(instrument_id, valid_from)``.
-
-        An open ``valid_to`` ends where the next row starts, and no interval reaches into the next one.
+        """Take the rows; an instrument is read on its first use, so that a bad row stops only its instrument.
 
         Rows that do not fit the table are a ``SchemaError``.
 
         Args:
             rows: Rows of the table, in any order, with any versions and copies. They are not modified.
         """
-        table = _stored(rows)
-        key = ["instrument_id", "valid_from"]
-        first_seen = table.groupby(key)["first_seen_at"].min()  # in the order of the key, as the latest rows are
-        latest = table.drop_duplicates(key, keep="last")
-        found: dict[str, list[tuple[InstrumentSpec, datetime, str]]] = {}
-        for row, seen in zip(latest.to_dict("records"), first_seen, strict=True):
-            item = (_spec(row), cast("datetime", _moment(seen)), row["valid_from_basis"])
-            found.setdefault(row["instrument_id"], []).append(item)
-        self._histories = {instrument_id: _history(items) for instrument_id, items in found.items()}
+        self._rows: dict[str, list[Mapping[Any, Any]]] = {}
+        for row in _stored(rows).to_dict("records"):
+            self._rows.setdefault(row["instrument_id"], []).append(row)
+        self._timelines: dict[str, _Timeline] = {}
 
-    def _history_of(self, instrument_id: str) -> _History:
-        history = self._histories.get(instrument_id)
-        if history is None:
-            raise DataNotFoundError(f"there is no specification of {instrument_id}")
-        return history
+    def _timeline_of(self, instrument_id: str) -> _Timeline:
+        timeline = self._timelines.get(instrument_id)
+        if timeline is None:
+            rows = self._rows.get(instrument_id)
+            if rows is None:
+                raise DataNotFoundError(f"there is no specification of {instrument_id}")
+            timeline = self._timelines[instrument_id] = _timeline([_version(row) for row in rows])
+        return timeline
 
     def at(self, instrument_id: str, t: datetime) -> SpecAt:
         """The specification in force at ``t``.
@@ -512,56 +685,38 @@ class Specs:
             t: A time with a zone.
 
         Returns:
-            The specification with ``valid_from <= t < valid_to``. Before the first row of an instrument whose listing
-            date is unknown, the first row. ``assumed`` is True when the row was first seen after ``t``. A ``t``
-            without a time zone is a ``SchemaError``.
+            The specification, with the interval in which its values are the answer, and ``assumed``, True when no
+            version seen by ``t`` says it. A ``t`` without a time zone, or an instrument with a row that cannot be
+            read, is a ``SchemaError``.
 
         Raises:
             DataNotFoundError: An unknown instrument, one not listed yet at ``t``, or one that had ended.
         """
         moment = utc(t)
-        history = self._history_of(instrument_id)
-        position = bisect_right(history.starts, moment) - 1
-        if position < 0:
-            if history.listed:
-                raise DataNotFoundError(f"{instrument_id} was not listed yet at {moment.isoformat()}")
-            position = 0
-        spec = history.specs[position]
-        if spec.valid_to is not None and moment >= spec.valid_to:
-            raise DataNotFoundError(f"{instrument_id} had ended at {moment.isoformat()}")
-        return SpecAt(spec, moment < history.first_seen[position])
+        timeline = self._timeline_of(instrument_id)
+        found = timeline.answers[bisect_right(timeline.points, moment)]
+        if found.spec is None:
+            raise DataNotFoundError(f"{instrument_id} {found.gone} at {moment.isoformat()}")
+        return SpecAt(found.spec, found.assumed)
 
     def only(self, instrument_id: str) -> InstrumentSpec:
-        """The specification of an instrument that has only one.
+        """The specification of an instrument that had the same values in one interval.
 
         Args:
             instrument_id: The instrument.
 
         Returns:
-            Its specification. An unknown instrument is a ``DataNotFoundError``.
+            Its specification. An unknown instrument, or one that was never in force, is a ``DataNotFoundError``.
 
         Raises:
-            AmbiguousSpecError: More than one row, so that a date is needed: use ``at``.
+            AmbiguousSpecError: More than one interval, so that a date is needed: use ``at``.
         """
-        specs = self._history_of(instrument_id).specs
-        if len(specs) > 1:
-            raise AmbiguousSpecError(f"{instrument_id} has {len(specs)} specifications; ask for one at a time")
-        return specs[0]
-
-
-def _history(items: list[tuple[InstrumentSpec, datetime, str]]) -> _History:
-    """The history of one instrument from its ``(spec, first seen, basis)`` in the order of ``valid_from``."""
-    specs = [spec for spec, _, _ in items]
-    for position, following in enumerate(specs[1:]):
-        end = specs[position].valid_to
-        until = following.valid_from if end is None else min(end, following.valid_from)
-        specs[position] = replace(specs[position], valid_to=until)
-    return _History(
-        tuple(spec.valid_from for spec in specs),
-        tuple(specs),
-        tuple(seen for _, seen, _ in items),
-        items[0][2] == "venue",
-    )
+        intervals = self._timeline_of(instrument_id).intervals
+        if not intervals:
+            raise DataNotFoundError(f"{instrument_id} was never in force")
+        if len(intervals) > 1:
+            raise AmbiguousSpecError(f"{instrument_id} has {len(intervals)} specifications; ask for one at a time")
+        return intervals[0]
 
 
 @dataclass(frozen=True)

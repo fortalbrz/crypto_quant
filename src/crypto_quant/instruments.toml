@@ -1,7 +1,7 @@
 # What crypto_quant knows about assets, reused symbols and fees. Tickers in capitals, as a venue writes them.
 reviewed_on = 2026-12-24
 
-stables = ["BUSD", "DAI", "EURC", "FDUSD", "GUSD", "PYUSD", "RLUSD", "TUSD", "USDC", "USDE", "USDP", "USDS", "USDT"]
+stables = ["BUSD", "DAI", "EURC", "FDUSD", "GUSD", "PYUSD", "RLUSD", "TUSD", "USD1", "USDC", "USDE", "USDP", "USDS", "USDT"]
 tradfi = ["PAXG", "XAUT"]  # tokens of gold; M1 completes the list from the archive. A coin of no list counts as crypto.
 
 # wrapped asset = the asset it wraps

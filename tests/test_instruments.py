@@ -299,33 +299,23 @@ def test_round_trip_through_parquet_is_exact(tmp_path, build):
         assert type(back.expiry) is datetime
 
 
-def test_a_float_in_stored_text_is_not_converted(spec):
-    rows = rows_of(spec).assign(price_rule='{"size":0.001}')
-    with pytest.raises(SchemaError):
-        Specs(rows)
-    with pytest.raises(SchemaError):
-        Specs(rows_of(spec).assign(qty_step="a lot"))
-
-
 @pytest.mark.parametrize(
     "broken",
     [
+        {"price_rule": '{"size":0.001}'},
         {"price_rule": "{"},
         {"price_rule": "{}"},
+        {"qty_step": "a lot"},
         {"fee_schedule": "[]"},
         {"maintenance_tiers": "[1]"},
         {"funding_schedule": '{"interval_h":8}'},
     ],
 )
 def test_stored_text_that_cannot_be_read_is_a_schema_error(spec, broken):
+    """A float in a stored text is not converted either."""
     rows = rows_of(spec).assign(**broken)
     with pytest.raises(SchemaError, match=spec.instrument_id):
-        Specs(rows)
-
-
-def test_a_stored_fee_schedule_that_cannot_be_read_stops_the_comparison(spec):
-    with pytest.raises(SchemaError, match="fee schedule"):
-        changes(rows_of(spec).assign(fee_schedule="{"), rows_of(spec, now=T1))
+        Specs(rows).at(spec.instrument_id, T0)
 
 
 # changes
@@ -445,8 +435,8 @@ def test_a_planned_end_closes_the_row_and_may_be_withdrawn(spec):
     withdrawn = changes(stored, rows_of(spec, now=T2))
     assert withdrawn.valid_from.tolist() == [T2]
     specs = Specs(appended(stored, withdrawn))
-    assert specs.at(spec.instrument_id, T2 - SECOND).spec.valid_to == T2  # intervals never overlap
-    assert specs.at(spec.instrument_id, T3).spec.valid_to is None
+    assert specs.only(spec.instrument_id).valid_to is None  # the same values before and after: one interval
+    assert specs.at(spec.instrument_id, T3).spec.valid_from == T0
 
 
 def test_a_change_with_a_planned_end_is_one_new_row(spec):
@@ -656,3 +646,170 @@ def test_the_public_names():
 def test_conform_accepts_the_rows_of_an_option():
     rows = rows_of(make_option())
     pd.testing.assert_frame_equal(conform("instruments", rows), rows)
+
+
+# answers from what was seen at each time, one instrument at a time
+
+
+def day(number: int) -> datetime:
+    return T0 + number * DAY
+
+
+def recorded(*snapshots: tuple[int, InstrumentSpec], basis: str = "venue") -> pd.DataFrame:
+    """A store that was fed the snapshots ``(day, specification)``."""
+    stored = empty_frame("instruments")
+    for number, spec in snapshots:
+        stored = appended(stored, changes(stored, rows_of(spec, basis=basis, now=day(number))))
+    return stored
+
+
+def step_at(specs: Specs, number: float, spec: InstrumentSpec) -> tuple[Decimal, bool]:
+    found = specs.at(spec.instrument_id, day(number))  # pyrefly: ignore[bad-argument-type]
+    return found.spec.qty_step, found.assumed
+
+
+def test_a_later_version_of_a_key_does_not_reach_into_the_past():
+    spec = make_spec(valid_from=day(-100))
+    one = replace(spec, qty_step=D(1))
+    early = recorded((0, spec), (10, one))
+    late = recorded((20, one))
+    specs = Specs(appended(late, early))
+    assert step_at(specs, 5, spec) == (D("0.01"), False)
+    assert step_at(specs, 12, spec) == (D(1), False)
+    assert step_at(specs, -50, spec) == (D("0.01"), True)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"fee_schedule": "{"},
+        {"price_rule": "[]"},
+        {"qty_step": "a lot"},
+        {"instrument_id": "binance:spot"},
+        {"inverse": None},
+        {"valid_from_basis": None},
+        {"valid_from_basis": "guess"},
+    ],
+    ids=str,
+)
+def test_one_bad_row_stops_only_its_instrument(spec, other, broken, caplog):
+    stored = appended(rows_of(spec).assign(**broken), rows_of(other))
+    bad = broken.get("instrument_id", spec.instrument_id)
+    specs = Specs(stored)
+    assert specs.only(other.instrument_id) == other
+    assert specs.at(other.instrument_id, T0).spec == other
+    for _ in range(2):
+        with pytest.raises(SchemaError, match=bad):
+            specs.at(bad, T0)
+        with pytest.raises(SchemaError, match=bad):
+            specs.only(bad)
+    snapshot = rows_of(spec, replace(other, qty_step=D(1)), now=T1)
+    new = changes(stored, snapshot)
+    assert other.instrument_id in new.instrument_id.tolist()
+    assert changes(appended(stored, new), snapshot.assign(retrieved_at=T2)).empty
+
+
+def test_a_stored_fee_schedule_that_cannot_be_read_counts_as_different(spec, caplog):
+    stored = rows_of(spec).assign(fee_schedule="{")
+    new = changes(stored, rows_of(spec, now=T1))
+    assert new.fee_schedule.tolist() == rows_of(spec).fee_schedule.tolist()
+    assert spec.instrument_id in caplog.text
+    assert changes(appended(stored, new), rows_of(spec, now=T2)).empty
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: FeeSchedule(D(0), D(0), datetime(2026, 1, 1, tzinfo=UTC)),
+        lambda: SignificantFigures(5.0, 6),  # pyrefly: ignore[bad-argument-type]
+        lambda: SignificantFigures(5, True),
+        lambda: SignificantFigures(D(5), 6),  # pyrefly: ignore[bad-argument-type]
+        lambda: FundingSchedule(8.0, None, None, None, "mark"),  # pyrefly: ignore[bad-argument-type]
+        lambda: make_spec(maintenance_tiers=[Tier(None, D(0), D(0))]),
+        lambda: make_spec(maintenance_tiers=(None,)),
+        lambda: make_spec(price_rule=None),
+        lambda: make_id("binance", "spot", "AAA", True),
+        lambda: make_id("binance", "spot", "AAA", 2.0),  # pyrefly: ignore[bad-argument-type]
+        lambda: parse_id(None),  # pyrefly: ignore[bad-argument-type]
+        lambda: parse_id(7),  # pyrefly: ignore[bad-argument-type]
+        lambda: parse_id("binance:spot:AAA#" + "9" * 5000),
+    ],
+)
+def test_what_could_not_be_read_back_is_refused_when_made(build):
+    with pytest.raises(SchemaError):
+        build()
+
+
+def test_an_instrument_that_comes_back_with_a_planned_end_keeps_its_closed_period(caplog):
+    spec = make_spec(valid_from=L)
+    back = replace(spec, valid_to=day(60))
+    specs = Specs(recorded((0, spec), (10, replace(spec, valid_to=day(10))), (20, back)))
+    assert "came back" in caplog.text
+    for number in (12, 19):
+        with pytest.raises(DataNotFoundError, match="ended"):
+            specs.at(spec.instrument_id, day(number))
+    assert step_at(specs, 9, spec) == (D("0.01"), False)
+    assert specs.at(spec.instrument_id, day(20)).spec.valid_to == day(60)
+    with pytest.raises(DataNotFoundError, match="ended"):
+        specs.at(spec.instrument_id, day(60))
+
+
+def test_a_listing_moved_earlier_is_recorded():
+    spec = make_spec(valid_from=day(9))
+    specs = Specs(recorded((0, spec), (3, replace(spec, valid_from=day(5)))))
+    assert step_at(specs, 7, spec) == (D("0.01"), False)
+    with pytest.raises(DataNotFoundError, match="listed"):
+        specs.at(spec.instrument_id, day(4))
+
+
+@pytest.mark.parametrize("told", [4, 7])
+def test_a_delayed_listing_is_recorded(told):
+    spec = make_spec(valid_from=day(5))
+    later = replace(spec, valid_from=day(9))
+    stored = recorded((0, spec), (told, later))
+    assert changes(stored, rows_of(later, now=day(told + 1))).empty
+    specs = Specs(stored)
+    for number in (6, 8):
+        with pytest.raises(DataNotFoundError):
+            specs.at(spec.instrument_id, day(number))
+    assert step_at(specs, 9, spec) == (D("0.01"), False)
+    assert specs.only(spec.instrument_id).valid_from == day(9)
+
+
+def test_a_relisting_announced_ahead_starts_on_its_date():
+    spec = make_spec(valid_from=L)
+    again = replace(spec, valid_from=day(20))
+    specs = Specs(recorded((0, spec), (5, replace(spec, valid_to=day(5))), (10, again)))
+    for number in (12, 19):
+        with pytest.raises(DataNotFoundError, match="ended"):
+            specs.at(spec.instrument_id, day(number))
+    assert step_at(specs, 20, spec) == (D("0.01"), False)
+
+
+def test_an_end_told_afterwards_empties_the_time_until_it_was_told():
+    spec = make_spec(valid_from=L)
+    stored = recorded((0, spec), (5, replace(spec, qty_step=D(1))), (10, replace(spec, valid_to=day(3))), (20, spec))
+    specs = Specs(stored)
+    assert step_at(specs, 2, spec) == (D("0.01"), False)
+    for number in (3, 7, 15):  # day 7 too, although a snapshot of day 5 showed the instrument
+        with pytest.raises(DataNotFoundError, match="ended"):
+            specs.at(spec.instrument_id, day(number))
+    assert step_at(specs, 20, spec) == (D("0.01"), False)
+
+
+def test_the_interval_of_equal_values_is_one():
+    spec = make_spec(valid_from=L)
+    later = replace(spec, fee_schedule=replace(spec.fee_schedule, read_on=date(2026, 3, 1)))
+    stored = appended(rows_of(spec), rows_of(later, now=T1))
+    assert Specs(stored).only(spec.instrument_id).valid_from == L
+    assert Specs(stored).only(spec.instrument_id).valid_to is None
+
+
+def test_specs_of_5000_instruments_are_fast():
+    specs = [make_spec(f"A{number:04d}USDT") for number in range(5000)]
+    rows = rows_of(*specs)
+    start = time.perf_counter()
+    read = Specs(rows)
+    for spec in specs:
+        read.at(spec.instrument_id, T0)
+    assert time.perf_counter() - start < 5
