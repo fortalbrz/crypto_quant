@@ -1,1 +1,1 @@
-"""The TOML file that configures everything: its schema and its validation."""
+"""The TOML file that configures everything: its schema, validation and loading, and the .env file beside it."""

@@ -277,6 +277,8 @@ output         [M3b] serve     [M4] records export --month YYYY-MM     [mileston
 
 <config>
 [planned: each table comes with the milestone of its feature] One TOML file; `init` writes it, `doctor` repairs it with a diff and a backup.
+[implemented: config_version, mode, [paths] store extra_stores, [compute], the profile paper-free.toml, the two CRYPTO_QUANT_ variables and
+  the .env rules below; `init` and `doctor` are not written]
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
 Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
   table of a later release is an unknown key, so an error: start from `init`, never from this list.

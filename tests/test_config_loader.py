@@ -288,7 +288,7 @@ def test_modes_without_an_execution_layer_are_refused(tmp_path, mode):
 
 def test_importing_the_package_reads_no_file(tmp_path):
     (tmp_path / "config.toml").write_text("not toml [")
-    (tmp_path / ".env").write_bytes(b"\xff\xfeA\x00=\x001\x00")
+    (tmp_path / ".env").write_text("A=1\n")
     code = "import os, crypto_quant; assert 'A' not in os.environ"
     cmd = [sys.executable, "-c", code]  # fixed script, current interpreter
     assert subprocess.run(cmd, cwd=tmp_path, check=False).returncode == 0  # ruff: ignore[subprocess-without-shell-equals-true]
@@ -305,3 +305,17 @@ def test_the_line_of_an_error_is_counted_as_the_parser_counts_it(tmp_path):
     source = tmp_path / "config.toml"
     source.write_bytes('# a\u2028b\u2028c\na = 1\nb = """open\n'.encode())
     assert refused(source)[1].line == 3
+
+
+def test_a_home_folder_that_cannot_be_found_is_a_configuration_error(tmp_path, monkeypatch):
+    settings = load_settings(write(tmp_path / "config.toml", profile_text().replace("data/store", "~nobody/store")))
+
+    def no_home(self):
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "expanduser", no_home)
+    with pytest.raises(ConfigError, match="home folder"):
+        settings.path("paths.store")
+    with pytest.raises(ConfigError, match="home folder") as caught:
+        locate("~nobody/config.toml", {}, tmp_path)
+    assert caught.value.__context__ is None

@@ -75,7 +75,7 @@ class Settings:
         value = self.table(table).get(key)
         if not isinstance(value, str):
             raise ConfigError(f"{self.source} has no path {name}.")
-        return self.source.parent / Path(value).expanduser()
+        return self.source.parent / _expand(value)
 
 
 def locate(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Path:
@@ -95,7 +95,7 @@ def locate(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Pa
         ConfigMissingError: There is no file there.
     """
     named = path if path is not None else environ.get(CONFIG_ENV) or None
-    source = cwd / Path("config.toml" if named is None else named).expanduser()
+    source = cwd / _expand("config.toml" if named is None else named)
     if source.is_file():
         return source
     if path is None and named is not None:
@@ -189,6 +189,18 @@ def profile_text(name: str = "paper-free") -> str:
     if name not in shipped:
         raise ConfigError(f"there is no profile {name!r}; the package ships: {', '.join(shipped)}.")
     return (folder / f"{name}.toml").read_text(encoding="utf-8")
+
+
+def _expand(value: str | Path) -> Path:
+    """Replace a leading ``~`` with the home folder."""
+    expanded = None
+    try:
+        expanded = Path(value).expanduser()
+    except RuntimeError:  # no home folder is known for the user
+        pass
+    if expanded is None:
+        raise ConfigError(f"cannot find the home folder for {value}. Write the full path instead of ~.")
+    return expanded
 
 
 def _parse(text: str) -> dict[str, Any] | Issue:
