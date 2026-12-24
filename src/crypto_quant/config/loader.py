@@ -149,7 +149,7 @@ def read_document(source: Path) -> tuple[str, dict[str, Any]]:
     if text is None:
         issue = Issue("syntax", "", None, "The file is not a UTF-8 text. Save it as UTF-8.")
         raise ConfigInvalidError(source, (issue,))
-    data = _parse(text)
+    data = parse_text(text)
     if isinstance(data, Issue):
         raise ConfigInvalidError(source, (data,))
     return text, data
@@ -215,8 +215,15 @@ def _expand(value: str | Path, what: str) -> Path:
     return expanded
 
 
-def _parse(text: str) -> dict[str, Any] | Issue:
-    """Parse a TOML text, or say what is wrong without quoting it."""
+def parse_text(text: str) -> dict[str, Any] | Issue:
+    """Parse a TOML text, or say what is wrong without quoting it.
+
+    Args:
+        text: The text of a file.
+
+    Returns:
+        Its data, or one issue of code ``syntax``.
+    """
     try:
         return tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
