@@ -3,7 +3,7 @@
 UV ?= uv
 RUN := $(UV) run
 
-.PHONY: help sync fmt lint typecheck test check ci cov live gpu gpu-remote build dist-check clean publish
+.PHONY: help sync fmt lint typecheck test check ci cov live gpu gpu-remote docs build dist-check clean publish
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -37,6 +37,9 @@ gpu: ## GPU tests on this machine (needs an NVIDIA GPU; opt-in)
 
 gpu-remote: ## GPU tests of the built wheel on a remote server (tools/gpu_remote.py)
 	$(RUN) python tools/gpu_remote.py
+
+docs: ## Write the configuration reference (docs/configuration.md)
+	$(RUN) python -m crypto_quant.config.reference docs/configuration.md
 
 # ---- packaging ----
 build: ## Build sdist and wheel

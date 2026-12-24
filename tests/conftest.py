@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+import typer.rich_utils
+from typer.testing import CliRunner, Result
+
+from crypto_quant.cli._app import app
+from crypto_quant.config.loader import profile_text
 
 
 @pytest.fixture(autouse=True)
@@ -20,3 +27,32 @@ def _no_forced_colour(monkeypatch):
     """Tests see plain output even where colour is forced (GitHub Actions, Jupyter, a developer's FORCE_COLOR)."""
     for name in ("FORCE_COLOR", "PY_COLORS", "GITHUB_ACTIONS"):
         monkeypatch.delenv(name, raising=False)
+    # Typer reads these variables only once, at import.
+    monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
+
+
+@pytest.fixture
+def empty_folder(tmp_path, monkeypatch):
+    """A temporary folder without a configuration file, set as the working folder."""
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+@pytest.fixture
+def project(empty_folder):
+    """A temporary folder with the shipped profile as ``config.toml``, set as the working folder."""
+    (empty_folder / "config.toml").write_text(profile_text(), encoding="utf-8")
+    return empty_folder
+
+
+def run(*args: str) -> Result:
+    """Run ``crypto-quant`` in this process; ``stdout`` and ``stderr`` of the result are apart."""
+    return CliRunner().invoke(app, list(args))
+
+
+def edit(folder: Path, old: str, new: str) -> None:
+    """Replace a text of the ``config.toml`` of a folder; the text must be there."""
+    path = folder / "config.toml"
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
