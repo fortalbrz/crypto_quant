@@ -1,0 +1,94 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "PyCryptoQuant"
+dynamic = ["version"]
+description = "Crypto quant toolkit: market data, signals, backtests, risk and guarded execution."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.13"
+authors = [{ name = "Jorge Albuquerque" }]
+keywords = [
+    "cryptocurrency", "crypto", "quantitative-finance", "perpetual-futures", "funding-rate", "basis", "options",
+    "backtesting", "implied-volatility", "value-at-risk", "risk", "fastapi",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Typing :: Typed",
+]
+# Only what the code imports today; a dependency is added in the change that first uses it (`uv add`).
+# Heavy or optional libraries are extras imported lazily where used.
+dependencies = []
+
+[project.optional-dependencies]
+all = ["PyCryptoQuant[stats,api,viz]"]
+# NVIDIA GPU (CUDA 13, driver >= 580). Not in `all`; skipped on macOS (no CuPy wheels). `[ctk]` bundles the CUDA runtime libraries.
+gpu = ["cupy-cuda13x[ctk]>=14.2; sys_platform != 'darwin'"]
+stats = [
+    "arch>=9",
+    "statsmodels>=0.15",
+]
+api = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+]
+viz = ["plotly>=7.2.0"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "ruff>=0.5.0",
+    "pyrefly>=0.1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/fortalbrz/crypto_quant"
+Documentation = "https://github.com/fortalbrz/crypto_quant#readme"
+Issues = "https://github.com/fortalbrz/crypto_quant/issues"
+Changelog = "https://github.com/fortalbrz/crypto_quant/blob/main/CHANGELOG.md"
+
+[project.scripts]
+crypto-quant = "crypto_quant.cli:main"
+
+[tool.hatch.version]
+path = "src/crypto_quant/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/crypto_quant"]
+
+# The sdist carries the code, tests and docs needed to build and test; never the seed data or notebooks.
+[tool.hatch.build.targets.sdist]
+only-include = ["src", "tests", "README.md", "LICENSE", "CHANGELOG.md", "pyproject.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+markers = [
+    "live: talks to a real external service (opt in with: pytest -m live)",
+    "demo: needs demo or testnet keys of a venue (opt in with: pytest -m demo)",
+    "paid: costs money, such as a billed data request (opt in with: pytest -m paid)",
+    "ibkr_paper: needs a running IBKR paper gateway (opt in with: pytest -m ibkr_paper)",
+    "fork: needs a local fork of a chain (opt in with: pytest -m fork)",
+    "gpu: needs an NVIDIA GPU (opt in with: pytest -m gpu)",
+]
+addopts = "-m 'not live and not demo and not paid and not ibkr_paper and not fork and not gpu' -v --cov=crypto_quant --cov-report=term-missing --cov-fail-under=90"
+strict_markers = true
+
+[tool.coverage.run]
+branch = true
+source = ["crypto_quant"]
+
+[tool.pyrefly]
+project-includes = ["src/**/*.py", "tests/**/*.py"]
+search-path = ["src", "."]
+# CuPy is the optional `gpu` extra: absent in CI and on most machines (its import is guarded at runtime).
+ignore-missing-imports = ["cupy", "cupy.*", "cupyx", "cupyx.*"]
