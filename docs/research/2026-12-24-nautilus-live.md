@@ -642,3 +642,19 @@ corrected.
 | IBKR part (protocol version, weekly login, products for Brazil), CME contract size |
 | Deribit and Hyperliquid pages about Brazil; the OKX terms on the legal entity of a new account |
 | shared limit store, `fsync` times, panel to live parity |
+
+## Addendum: the shared limit store in SQLite (tested 2026-12-24)
+
+A throw-away script tested the proposal of section 2.9 on Windows (Python 3.12, SQLite 3.49.1, WAL, `synchronous=full`, each
+reservation in one `BEGIN IMMEDIATE` transaction):
+
+| Test | Result |
+|---|---|
+| two processes ask for 60 each under a limit of 100, 50 races | exactly one accepted in every race |
+| six processes, up to 400 random reservations and releases each | the open sum never passed the limit (highest 9,997 of 10,000) |
+| one process killed inside an open transaction | its row is gone, the others go on, integrity check is clean |
+| time per reservation under that load | median 0.03 to 0.30 ms, 99 % below 0.6 ms, single waits up to 753 ms |
+
+The rare long waits come from SQLite's own back-off when many processes write without a pause, far above the rate of a real run.
+They are no danger for the limit, but the sender must set a busy timeout and treat its expiry as DENIED. Not tested: Linux, a power
+cut, and a network drive, where SQLite locks are unreliable; the store must be on a local disk.
