@@ -342,7 +342,7 @@ on which **they** read and accepted its terms (`accept_terms`); `init` and `doct
 | option trades, last two years | Deribit back-fill, once | none | terms | the window moves every day |
 | option chain, end of day, BTC, 2021-06 to 2024-09 | optionsDX files through `csv`, 0 USD | none | user's file | local; charts and ML off until the seller states a licence |
 | CME bitcoin and ether futures, ES, NQ, gold | Databento, **paid**, connector or `csv` | Yahoo (ES, NQ, gold) | key / terms | never spliced with crypto venues; rolls masked |
-| order books and trades, history | Bybit and OKX archives | Tardis, **paid** | on / key | |
+| order books and trades, history | Bybit and OKX archives, **from M6** | Tardis, **paid** (M3b) | not in v1 / key | the protocols and tables exist from M0 |
 | USD price of a coin for the swap guard, USDC/USD | live quotes of 12.2 | | exchanges on; Bitstamp and Chainlink: terms | read only for a swap or a live run; used at once, no quote history is stored |
 | USD price of USDT and USDC (`X_k` of 8.1) | Binance USDC/USDT bars, combined with USDC/USD | Bybit USDC/USDT | on | USDC/USD is `[data] usdc_usd = 1.0` in backtest, paper and demo, labelled `assumed` in every result; in live it is the Bitstamp quote of 12.2 |
 | rates, FX, positioning | NY Fed SOFR, Treasury, ECB, CFTC | none needed | on | COT is published twice a week since 2026-12-16 |
@@ -529,7 +529,10 @@ class Targets:
   the no-trade band, and reports the weight that a minimum size or a limit makes unreachable. `schedule` splits a parent into
   TWAP, POV or Almgren-Chriss children, the only way to reach a target above `max_order_notional`. `tca` reports implementation
   shortfall split into delay, trading, opportunity and fees.
-- **One run trades one account at one venue**, in one process. It is defined in `[runs.<name>]` and started with `trade run <name>`.
+- **One run trades one account at one venue**, in one process, and an account belongs to one run. The process takes an exclusive
+  operating-system lock per environment and account in `[paths] state` before it loads the journal, and holds it until it exits; a
+  second process, or another run on that account, is refused with exit code 5. A run is defined in `[runs.<name>]` and started with
+  `trade run <name>`.
   `Targets` are shares of `capital`, an amount the user sets for the run; it is required in demo and live and capped at the
   account's equity. Research, simulation and `counterparty` can span venues.
 - **The runner is passive**: `Runner.on_decision(ctx) -> list[OrderRequest]`. The executor calls it from the Nautilus clock in
@@ -540,14 +543,16 @@ class Targets:
 - **Decision slots.** A run decides at fixed slots (`[decision] time`, 00:00 UTC) on the last closed bar and sends
   `latency_minutes` later (15), the same in backtest, paper, demo and live. The slot is the decision time in the `client_id`;
   `decided_at` is the instant whose data were used. **A missed slot is not replayed**: after an outage the runner decides once on
-  current data if the slot is at most `max_late_hours` (6) old, else it waits for the next one. A slot already in the journal is
-  not decided again: its orders that are not yet due leave at their time, and those that were due and never journaled are
+  current data if the slot is at most `max_late_hours` (6) old, else it waits for the next one. An attended pass (10.1) does not
+  wait: with a slot that is too old or already decided it reconciles, repairs stops, sends no entry, prints when the next slot
+  opens and exits with code 0. A slot already in the journal is not decided again: its orders that are not yet due leave at their time, and those that were due and never journaled are
   dropped. Stops do not depend on slots. [default]
 - `monitor` runs two checks: `stop_limits` (the loss limits of 11.3, unrealised P&L, funding and fees included, day starting at
   00:00 UTC) and `live_vs_sim` (difference between realised and simulated P&L, in a separate process). In live a breach of
   `live_vs_sim` writes the `HALT` file with its cause, so every run of the machine cancels its entries, keeps positions and stops,
-  and alerts. Its threshold is `[guards] max_live_vs_sim`, in USD per UTC day. When the check has not finished for 24 hours, no
-  new entry leaves. [default]
+  and alerts. Its threshold is `[guards] max_live_vs_sim`, in USD per UTC day. The check covers runs at
+  exchanges, not wallet swaps, and starts with the first live fill of a run. From 24 hours after that fill, no new entry leaves
+  when the check has not finished for 24 hours. [default]
 - Event-driven strategies (`on_event`) come with quoting models in M6.
 
 ### 10.1 Unattended live trading [author]
@@ -573,10 +578,12 @@ two passes nothing watches the daily loss: positions rest on their venue stops, 
   again at each reconciliation, until it rests or the operator closes the position. [default]
 - **Clock gate** [default]: warning above 250 ms of offset from the venue, no new entry above 500 ms or without a measurement
   younger than 15 minutes.
-- **Stop on purpose**: `trade stop` writes a `STOP` file in `[paths] state`; the runner cancels entries, lists the positions that
-  stay on venue stops, journals HALTED with the cause `operator_stop` and exits. A process that finds the file exits with code 0
-  before it builds any client, so the supervisor cannot start trading again (the systemd unit uses `Restart=on-failure`). Only
-  `trade resume` removes the file and raises the state; then the user starts the service. While the run is stopped nobody checks
+- **Stop on purpose**: `trade stop <name>` writes a `STOP` file for that run in `[paths] state`; the runner cancels entries, lists
+  the positions that stay on venue stops and journals HALTED with the cause `operator_stop`. It exits only when every entry cancel
+  is final and every position has a confirmed stop (a holding marked `position_below_stop_minimum` excepted); until then it stays
+  alive under the HALTED rules and repeats `position_unprotected`. `trade stop` waits for that confirmation, and exits with code 1
+  and names the positions when no live process gives it. A process that finds the file at its start exits with code 0 before it builds any client, so the supervisor cannot start trading again (the systemd unit uses `Restart=on-failure`). Only
+  `trade resume <name>` removes the file and raises the state; then the user starts the service. While the run is stopped nobody checks
   the stops, and the outside heartbeat alarms unless it is paused; the command says both.
 - **Alerts** through Telegram, e-mail and ntfy [author], built from an allowlist of fields: severity, event code, venue,
   instrument, state, loss as a share of the limit, time, incident code. Never keys, account ids, addresses, balances, names or
@@ -658,7 +665,7 @@ class Broker(Protocol):
 - The first connection to an account writes `opening` events: all balances and positions, shown to the operator and accepted once
   with `trade reconcile --accept-opening`. In paper the opening is `[paper] capital`. Coins in the opening belong to the user: the
   run never sells them, places no stop on them and leaves them out of `capital`; opening cash in the settlement currency can be
-  used up to `capital`. An open derivative position in the opening refuses the start. [default]
+  used up to `capital`. Coins deposited later are the user's too. An open derivative position in the opening refuses the start. [default]
 - Replaying `opening`, `fills` and `account_events` must reproduce balances and positions. A change without a cause is booked as `adjustment`, `unexplained = True`, and halts trading. The package never guesses that it was funding. No live Nautilus
   adapter reports funding payments, so an `AccountReader` of ours fetches them, and deposits and withdrawals, with
   a read-only call.
@@ -685,7 +692,7 @@ submissions that the adapter offers, and a fake-venue test proves it; a venue th
 venue by `client_id` and must be set to keep it unresolved (`RETAIN_UNRESOLVED`), never to declare it rejected. (5) Found:
 adopt. Not found: stay unresolved. An id is never sent twice. **Exception, role `protect`:** when the position is still open and
 two readings of the open orders 2 seconds apart do not show the stop, a new stop with a **new** id is journaled and sent. It
-cannot open a position: it is reduce-only, or on spot it sells at most the coins held. Once it rests, the old intent ends as
+cannot open a position: it is reduce-only, or on spot it sells at most the run's own coins. Once it rests, the old intent ends as
 EXPIRED with reason `superseded`; if the old stop appears later, it is cancelled by id. (6) While an order is unresolved there is no new risk in that instrument,
 and its full quantity counts against the limits. (7) An order that Nautilus still shows as
 `INITIALIZED`, or a cancel without any local event, 5 seconds after the hand-over means that the order path is cut: HALTED, alert,
@@ -719,7 +726,8 @@ mistakes, not against hostile code in the same process; the docs say so.
    the venue `experimental` (section 17);
 7. exchanges only: the product is in `products` of `[execution.<venue>]` **and** in `products_allowed` of the account. The user
    types both, and every profile ships `["spot"]`. Where the venue reports permissions, the smaller set applies; where it gives no
-   answer, the typed value counts and the start says that the venue did not confirm it. For a swap: `[execution.kyberswap]` is
+   answer, the typed value counts and the start says that the venue did not confirm it. The two typed lists are checked here, before
+   any key is read; the venue's answer is read on connect, with the environment check and before the first order. For a swap: `[execution.kyberswap]` is
    enabled with its `accept_terms`, and the chain is in `chains`;
 8. for an unattended run also: `unattended = true`, at least one alert channel that passed `test alerts`, and a heartbeat.
 
@@ -741,8 +749,12 @@ The HTTP API has no order route at all.
   `max_leverage`.
 - **Limits stop new risk, never its reduction.** They apply to entries. An entry above one is DENIED with its reason
   (`order_above_limit` for the order limit); it is never cut or split silently. An order with role `exit` or `protect` is counted,
-  but no limit refuses it: it is bounded by the confirmed position less unresolved exits, and can never exceed it or change its
-  sign. All checks of an exit run **before** its stop is cancelled. The trading state still applies, and a wallet swap passes
+  but no limit refuses it. An `exit` is bounded by the confirmed position less unresolved exits. A `protect` order is bounded by the
+  confirmed position alone and, on spot, also by the run's own free coins, so an unresolved sale never blocks a stop. Neither can
+  exceed its bound or change the sign of the position. All checks of an exit run **before** its stop is cancelled, and its quantity
+  is computed again **after** the confirmed cancel, from the position less every fill of the stop; at zero no exit is sent. If that
+  cancel has no final answer after 20 seconds ("no such order" is not one): no exit is sent, HALTED, alert
+  `position_unprotected`. The trading state still applies, and a wallet swap passes
   every rule of 12.3 in both directions. The native limit of Nautilus is a second line and is set above the position limit,
   because it would also refuse stops and exits.
 - **Scope.** `max_gross_notional`, `max_daily_loss`, `max_drawdown` and `max_daily_cost` are totals over every run, every venue and
@@ -756,21 +768,25 @@ The HTTP API has no order route at all.
   A position whose run has not reported for `peer_max_age_s` (60), or that sits in the wallet, is valued from public quotes by
   the run that checks; if that fails, no new entry anywhere. When the sum reaches `max_daily_loss`, every run of that environment
   goes to HALTED by the rule of 10.1. `max_drawdown` works the same way on the fall of the summed P&L from its highest value since
-  the last `trade resume`, so that a slow loss also ends. [default]
+  the last `trade resume` that ended a halt caused by it, so that a slow loss also ends. [default]
 - **Margin settings**: perpetuals trade only with isolated margin and one-way position mode. The adapter reads the settings
   and refuses to trade when they differ or when leverage is above the limit; it never changes them.
 - **Price collar** (`[guards] price_collar`) against a fresh reference; a stale or missing reference denies an entry. An exit at
   an exchange, the close after a refused stop included, then goes as a plain market order: the one exception to the collar of 11.1.
-- **Trading state**: ACTIVE; REDUCING (only orders that shrink a position, and protective stops); HALTED (cancel entries, query,
-  and place a missing protective stop). HALTED and REDUCING are journaled with their cause and survive a restart; only
+- **Trading state**: ACTIVE; REDUCING (cancel entries by id; only orders that shrink a position, and protective stops); HALTED
+  (cancel entries, query, and restore the stop invariant: place a missing stop, replace one that is too small, cancel a surplus
+  one). HALTED and REDUCING are journaled with their cause and survive a restart; only
   `trade resume` by the operator raises a journaled state.
 - **Kill switch**: a `HALT` file and `crypto-quant trade halt`, checked before every send and polled every second. It is cleared
   by hand and halts all environments. The file lives in `[paths] state`, where each run registers at its start. `trade halt`
   prints that folder, waits up to 5 seconds and lists every run that confirmed HALTED; it exits with code 1 when a registered run
   did not confirm, or when none is registered. An error while checking means HALTED. It cancels entries and keeps positions.
 - **`trade halt --flatten`** is the way to ask for more: it runs only in a terminal, shows the positions and asks for a typed
-  confirmation. That confirmation puts the run in REDUCING, also from HALTED; each position is closed by the exit rule below, and
-  the run ends in HALTED with the `HALT` file written. It sends exits only. [default]
+  confirmation. That confirmation is journaled and puts each run it names in REDUCING, also from HALTED. Until the flatten ends, the
+  `HALT` file, the `STOP` file and a breached loss limit do not block its exits and stops; they still block every entry. This is
+  the only exception to the kill switch and to the rule that only `trade resume` raises a state. The live process of the run
+  executes it; when there is none, the command takes the account lock, reconciles first and executes it itself. Each position is
+  closed by the exit rule below, and the run ends in HALTED with the `HALT` file written. It sends exits and stops only. [default]
 - **An order at the venue that the journal does not know** halts trading and is reported, never cancelled. Use a sub-account
   where nobody trades by hand.
 - **Periodic checks** of open orders and positions are switched on (Nautilus leaves them off); the factory refuses a missing
@@ -798,34 +814,38 @@ confirmed.
   short. It changes only when an entry changes the quantity, and it does not trail. [default] The distance comes from
   `Targets.stops`, else from `[guards] stop_distance`. An entry whose distance is not above 0, or is above `max_stop_distance`, is
   DENIED `stop_distance_out_of_range`.
-- **After a stop fires** the instrument is `stopped_out`: no entry until the strategy has given 0 or the opposite sign once, or
-  the operator clears it with `trade resume`. The state is journaled and works the same in the event backtest, paper, demo and
+- **After a stop fires**, resting and scheduled entries of that instrument are cancelled by id in every state, and the instrument is
+  `stopped_out`: no entry until the strategy has given 0 or the opposite sign once, or the operator clears it with `trade resume
+  <name> --instrument <id>`, which changes nothing else: no trading state, no `STOP` file, no drawdown reference. The state is journaled and works the same in the event backtest, paper, demo and
   live. [default] The panel engine has no stops, so the reference for a live run is `simulate` with the same stops.
 - **Resize.** There is one stop per holding, because venues limit their number (five per symbol at Binance). Where the venue
-  allows it, the new stop is accepted before the old one is cancelled by id; where a resting stop locks the coins: cancel,
-  confirm, place. Fills that arrive meanwhile go into the next resize.
+  allows it **and the stop is reduce-only**, the new stop is accepted before the old one is cancelled by id. On spot, at every
+  venue, whether or not a stop locks the coins: cancel, confirm, place. Fills that arrive meanwhile go into the next resize.
 - **Exit on a perpetual**: the stop stays until the exit has filled, and is then cancelled.
 - **Exit on spot**: cancel the stop, wait for the confirmed cancel, sell. The order is the same at every venue. A Nautilus cash
   account denies the sale while the stop rests; OKX does not freeze the coins, so a stop left behind could sell coins of a later
   entry; for Binance it is not documented, and the demo cycle records it.
 - **A spot sale without an answer after 5 seconds**: query the order and the **free balance**. A sale that still rests is cancelled
-  by id first. Then the balance decides: coins that are free get a new stop at once, sized to that balance, even while the sale is
-  unresolved; coins that are gone mean that the sale filled, and the fill is fetched. The sale is never sent twice. A late fill is
+  by id first. Then the **run's own coins** decide: the free balance less the user's coins of that asset (opening and later
+  deposits), never below 0 and never above the run's holding before the sale. Own coins that are free get a new stop at once,
+  sized to them, even while the sale is unresolved; own coins that are gone mean that the sale filled, and the fill is fetched. The sale is never sent twice. A late fill is
   booked, and a stop left without coins is cancelled by id. The same rule holds at a restart.
 - **Spot holdings come from our ledger checked against the wallet**: after a restart Nautilus can report no position while the
   coins are there.
-- The stop is sized from the balance after fees, and its **own** price times quantity must reach the venue minimum; otherwise the
+- The stop is sized from the run's own coins after fees, and its **own** price times quantity must reach the venue minimum; otherwise the
   entry is refused (`position_below_stop_minimum`).
 - **Below that minimum after all.** When a partial fill or a rounded exit leaves a holding whose stop would be too small, the
   holding is marked `position_below_stop_minimum`: one alert, the value counts in the limits and shows in `trade status`, no order
   is sent for it, no forced close and no REDUCING. No new entry in that instrument unless it lifts the holding above the minimum;
   then the stop is placed at once. The next exit takes the rest along. This is the only exception at an exchange to the rule
   of 10.1.
-- **A stop that the venue refuses**: close the position and go to REDUCING.
+- **A stop that the venue refuses**: read the open orders first. If another stop of ours covers the position, it protects and
+  nothing is closed. If a sale of that holding is unresolved, no second sale is sent: HALTED, and `position_unprotected` repeats by
+  the rule of 10.1. Otherwise close the position and go to REDUCING.
 - **A sent stop without an answer after 5 seconds** is not a refusal: query it by `client_id` and read the open orders. Resting: it
   protects. Refused: as above. Absent in two readings while the position is open: send a new stop (11.2, step 5). No stop
   confirmed 20 seconds after the fill: cancel every stop id of the position, wait for the confirmed cancels, close and go to
-  REDUCING. If the venue does not answer the cancels either: HALTED and alert, nothing is sold.
+  REDUCING ("no such order" is not a confirmed cancel). If the venue does not answer the cancels either: HALTED and alert, nothing is sold.
 - Step 7 of 11.2 goes before these rules, and in HALTED the rule of 10.1 replaces every close.
 - **Wallet holdings.** The stop invariant, the restart repair and the rule for a refused stop apply only where
   `resting_stop = True`. `wallet swap` says before the click, on the page and in the terminal, that the bought coin will have no
@@ -1025,7 +1045,10 @@ page. At the end the page tries `wallet_revokePermissions` and the command remin
 the network. If the user runs it on the PC instead, that machine has its own limits, and the command says that
 they do not add up with the server's. [default]
 
-The lock against a second swap is local too. So before each release the desk compares the account nonce on both RPC endpoints with
+The lock against a second swap is local too. Neither chain endpoint shows a swap that was handed out elsewhere and
+still waits in MetaMask, so **every** `wallet swap` session asks the operator to confirm in the terminal that no swap of this
+address is open on another machine or was confirmed there in the last 180 s; the answer is journaled. In addition, before each
+release the desk compares the account nonce on both RPC endpoints with
 the last one in its journal. A nonce that the journal does not explain, a pending transaction, or a journal that has never seen this
 address is DENIED `foreign_transaction` until the operator confirms in the terminal that no swap is open anywhere else; the
 confirmation is journaled. One address should trade from one machine, and the wallet guide says so. The tunnel is not tested yet; it is a gate of M5b.
@@ -1121,7 +1144,7 @@ denied_assets = []
 strategy = "trend"
 venue = "binance"
 account = "binance"
-instruments = ["BTC", "ETH"]
+instruments = ["binance:spot:BTCUSDT", "binance:spot:ETHUSDT"]   # full instrument_id (6.2)
 capital = "unset"                       # needed in demo and live; paper uses [paper] capital
 
 [execution.binance]
@@ -1230,7 +1253,7 @@ warning is shown. [author] The rest of this part is my call. [default]
 | data | `data fetch`, `data status`, `data gaps`, `data licences`, `record`, `providers list`, `providers test` |
 | research | `backtest`, `simulate`, `sweep`, `validate`, `carry` (with `--forecast`), `trend`, `vol` (with `--target`), `index`, `factors`, `portfolio`, `risk` |
 | strategies | `strategy new`, `strategy list`, `strategy check` |
-| execution | `paper`, `trade plan`, `trade run <name>`, `trade stop`, `trade status`, `trade reconcile`, `trade halt` (with `--flatten`), `trade resume` |
+| execution | `paper`, `trade plan`, `trade run <name>`, `trade stop <name>`, `trade status`, `trade reconcile`, `trade halt` (with `--flatten`), `trade resume <name>` (with `--instrument`) |
 | wallet | `wallet quote`, `wallet swap`, `wallet allowance`, `wallet revoke` |
 | output | `report`, `notebook run`, `records export`, `serve` |
 | tests for users | `test self`, `test providers`, `test strategy <name>`, `test pipeline <name>`, `test alerts`, `test execution <venue>` |
@@ -1341,6 +1364,16 @@ README says that it has no relation to the company CryptoQuant, nor to NautilusT
 | stop accepted after 7 s; stop refused | position kept, no sale; position closed, REDUCING |
 | restart in HALTED, price below the original trigger; the venue refuses the stop | one stop from the current price; no sale, repeated alert |
 | spot: stop cancelled, the sale never reaches the venue | a stop rests again, no second sale |
+| the same with 1 BTC of the user in the opening; the sale fills but its answer is lost | the stop never exceeds the run's own coins; none is placed, the fill is booked |
+| exit of 3 prepared, the stop fills 2 before its cancel is confirmed | the exit sells 1 |
+| exit: the cancel of the stop gets no final answer for 20 s | no exit, HALTED, alert |
+| entry of 3 rests with 1 filled; the stop fires | the rest of the entry is cancelled, no new position |
+| second process of a run; another run on the same account | refused with exit code 5 |
+| `trade stop` while a spot stop is renewed | the process exits only after the new stop is confirmed |
+| `trade halt`, then `trade halt --flatten`; the same after a loss breach; the same with no live process | positions closed, no entry, state HALTED |
+| `trade resume <name> --instrument` | the instrument is free; state and drawdown reference unchanged |
+| attended pass 10 h after the slot | no entry, next slot printed, exit code 0 |
+| first day of a live run, `live_vs_sim` never finished; a wallet swap | the entry is sent; the check does not apply |
 | perpetual: the exit fills while the stop rests | the stop is cancelled by id; the next entry waits for the confirmed cancel |
 | entry of 3 in fills of 1 and 2; eight partial fills on spot | protection of 1, then 3; one stop for the total |
 | entry 25 USD, fill 4.99 USD, minimum 5 USD | no stop order, no sale, state ACTIVE, one alert |
