@@ -51,7 +51,10 @@ are copied and adapted, never imported.
   others. Nothing in the docs or charts suggests a profit that the validation does not support.
 - **Licences of code.** GPL and AGPL code is never copied or imported. LGPL may be imported, not copied.
 - **Docs in sync.** A change of a public name, command, configuration key or environment variable changes `llms-full.txt` in the same
-  commit, and `llms.txt`, `README.md` and the changelog when it matters there.
+  commit, and `llms.txt`, `README.md` and the changelog when it matters there. It also changes the guides, for people:
+  [`docs/cli.md`](docs/cli.md) for a command, [`docs/sdk.md`](docs/sdk.md) for a public name,
+  [`docs/quickstart.md`](docs/quickstart.md) for the first steps and the accounts. What arrives moves there from "Planned" to "Works
+  today", with an example that was run.
 
 ## Quality gates (from M0a on)
 

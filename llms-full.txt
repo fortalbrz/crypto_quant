@@ -533,8 +533,17 @@ Tests [implemented]: offline by default; markers live, demo, paid, ibkr_paper, f
   module. Every name before "(" that starts a line there (indented or not) or follows three blanks is exported by a module of the block
   (a dotted one: an attribute of it); parameters, methods written with a leading dot, prose and names placed elsewhere are not checked.
   <cli> marks as implemented exactly the commands of the app; the list of implemented keys in <config> is that of the schema; the two
-  CRYPTO_QUANT_ variables are named. llms.txt keeps its format; the commands of README.md exist and it keeps its disclaimers; relative
-  links of the documents point to something.
+  CRYPTO_QUANT_ variables are named. llms.txt keeps its format; README.md keeps its disclaimers; relative links of the documents point to
+  something. README.md and the guides docs/quickstart.md, docs/sdk.md, docs/cli.md: each command of a bash or powershell block exists with
+  its options, and "pip install" is in none of them. In the guides: every command has a "### " section in "Works today" of cli.md and every
+  public name is in the section of its module in "Works today" of sdk.md; the python blocks of quickstart.md and sdk.md run in order, one
+  process per file, in an empty folder without network, and what they print is what the comments or the block below say; a block of planned
+  code starts with "# planned: Mx - does not run yet" (python) or "planned: Mx - not available yet" (text), Mx being a milestone of the
+  plan; each command of a planned text block is in <cli> and does not exist yet with those options; cli.md shows every planned command of
+  <cli>; a block has no language, or is bash, powershell, text, python, json or toml. test_docs_examples.py: the list EXAMPLES runs the
+  calls of cli.md and quickstart.md, and each line that they print, but those of git and the disk, stands under the heading of the call; the exit codes
+  and the options that cli.md lists are those of the app; quickstart.md shows the shipped profile; the signatures in "Works today" of sdk.md
+  have the parameters and defaults of the code.
   [planned: with each milestone] the known answers of design 14.
 Concurrency [planned]: pure functions, no module-level mutable state, a random generator per worker; results do not depend on n_jobs.
 </conventions>

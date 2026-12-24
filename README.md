@@ -26,7 +26,8 @@ uv run crypto-quant init      # asks a few questions, shows the file and writes 
 uv run crypto-quant doctor    # repairs the file if it can, and checks the machine
 ```
 
-The messages of the commands say `crypto-quant ...`: in the checkout, put `uv run` in front.
+The messages of the commands say `crypto-quant ...`: in the checkout, put `uv run` in front. The
+[quickstart](docs/quickstart.md) explains each step, from git and uv to the first Python script.
 
 For an NVIDIA GPU, add the extra with `uv sync --inexact --extra gpu`; a later plain `uv sync` removes it again.
 
@@ -51,6 +52,14 @@ uv run crypto-quant doctor --check    # change nothing; exit code 1 or 3 for a p
 Only the mode `paper` is accepted, and this version cannot send any order.
 
 ## Read more
+
+Guides, each with what works today and, apart from it, what is planned:
+
+- [Quickstart](docs/quickstart.md): installation, first configuration, basic commands, and the accounts at the providers
+- [Python SDK](docs/sdk.md): every service of the package; those that exist have code examples that a test runs
+- [Command line](docs/cli.md): every command, its options and exit codes, with examples for bash
+
+The project:
 
 - [Design](docs/superpowers/specs/2026-12-24-crypto-quant-design.md): the contract for what is planned
 - [Roadmap](docs/roadmap.md): the milestones, what is done and what is next
