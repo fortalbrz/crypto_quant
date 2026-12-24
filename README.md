@@ -3,7 +3,7 @@
 A Python SDK and a set of studies for crypto trading: free data, honest accounting, backtests, and one guarded path from paper
 trading to exchanges and your own wallet.
 
-> **In development.** The repository holds the research, the design and the plans. There is no package to install yet.
+> **In development.** The repository holds the research, the design, the plans and a package skeleton. There is nothing to use yet.
 
 **What it will do**
 
