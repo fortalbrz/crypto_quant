@@ -6,7 +6,9 @@ import io
 
 import numpy as np
 import pandas as pd
+import pytest
 from rich.console import Console
+from rich.style import Style
 
 from crypto_quant import _ui
 
@@ -34,7 +36,7 @@ def test_table_cells() -> None:
     assert "1255" in text  # default float format {:.4g}
     assert text.count("nan") == 3  # missing price, missing symbol, NaT
     assert "2027-01-14" in text
-    justify = {c.header: c.justify for c in table.columns}
+    justify = {c.header.plain: c.justify for c in table.columns}
     assert justify["price"] == justify["n"] == "right"
     assert justify["symbol"] == "left"
     assert "1254.75" in _render(_ui.table(frame, floatfmt="{:.2f}"))
@@ -50,6 +52,32 @@ def test_markup_is_not_interpreted(capsys) -> None:
     captured = capsys.readouterr()
     assert captured.out.count("install [api] then [red]go[/red]") == 4
     assert "error: needs the [api] extra" in captured.err
+
+
+@pytest.mark.parametrize("name", ["price [usd]", "[api] key", "[red]file[/red] [btc].csv", "run [/tmp]", "a:smiley:b"])
+def test_headers_and_titles_are_plain_text(name) -> None:
+    wide = "x" * 60  # rich wraps a title to the width of its table
+    text = _render(_ui.table(pd.DataFrame({name: [wide]}), title=f"trades of {name}"))
+    assert f"trades of {name}" in text
+    assert text.count(name) == 2  # the title and the header
+    text = _render(_ui.kv_table({name: wide}, title=f"stats of {name}"))
+    assert f"stats of {name}" in text
+    assert text.count(name) == 2  # the title and the key
+
+
+def test_shown_string_is_plain_text(capsys) -> None:
+    _ui.show("run [/tmp] a:smiley:b [red]x[/red]")
+    assert capsys.readouterr().out == "run [/tmp] a:smiley:b [red]x[/red]\n"
+
+
+@pytest.mark.parametrize(("boxed", "title", "header"), [(True, "bold", "bold cyan"), (False, "none", "none")])
+def test_headers_and_titles_keep_their_styles(monkeypatch, boxed, title, header) -> None:
+    monkeypatch.setattr(_ui, "_tty", lambda con: boxed)
+    con = Console(file=io.StringIO(), width=80, force_terminal=True, color_system="standard")
+    segments = list(con.render(_ui.table(pd.DataFrame({"head": ["x"]}), title="top")))
+    styles = {s.text.strip(): s.style for s in segments}
+    assert (styles["top"] or Style()) == Style.parse(title)
+    assert (styles["head"] or Style()) == Style.parse(header)
 
 
 def test_wide_table_not_truncated(capsys) -> None:
