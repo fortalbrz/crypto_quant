@@ -96,15 +96,14 @@ def table(frame: pd.DataFrame, title: str | None = None, floatfmt: str = "{:.4g}
     """
     boxed = _tty(console())
     out = Table(
-        title=title,
+        title=None if title is None else Text(title, style="bold" if boxed else ""),  # a str would be read as markup
         box=box.SIMPLE_HEAD if boxed else box.MARKDOWN,
         header_style="bold cyan" if boxed else "",
-        title_style="bold" if boxed else "",
         show_edge=not boxed,
     )
     for name in frame.columns:
         numeric = pd.api.types.is_numeric_dtype(frame[name]) and not pd.api.types.is_bool_dtype(frame[name])
-        out.add_column(f"{name}", justify="right" if numeric else "left", overflow="fold")
+        out.add_column(Text(f"{name}"), justify="right" if numeric else "left", overflow="fold")
     for row in frame.itertuples(index=False, name=None):
         out.add_row(*(Text(_cell(v, floatfmt)) for v in row))
     return out
@@ -131,8 +130,10 @@ def show(renderable: RenderableType) -> None:
     """Print a renderable (a table) on stdout.
 
     Args:
-        renderable: What to print.
+        renderable: What to print; a string is printed as is.
     """
+    if isinstance(renderable, str):
+        renderable = Text(renderable)
     con = console()
     if not _tty(con):  # never fold a table that is wider than the page: widen the page instead
         wide = Measurement.get(con, con.options.update_width(100_000), renderable).maximum
