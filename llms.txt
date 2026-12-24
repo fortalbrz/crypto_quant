@@ -5,11 +5,14 @@
 > and the user's own MetaMask wallet (KyberSwap). Everything is configured in one TOML file; the default is paper trading with free data.
 >
 > **Status (2026-12-24): design and plans only. There is no package yet: `import crypto_quant`, the command `crypto-quant` and
-> `pip install PyCryptoQuant` do not work.** The one program in the repository is `tools/gpu_remote.py`. Describe everything else as planned.
+> `pip install PyCryptoQuant` do not work.** The one program in the repository, `tools/gpu_remote.py`, cannot run before M0a adds `pyproject.toml` and `uv.lock`. Describe everything else as planned.
 
 Names: distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository
 <https://github.com/fortalbrz/crypto_quant>. Python >= 3.13, MIT. No relation to the company CryptoQuant, nor to Nautech Systems
 Pty Ltd (NautilusTrader).
+
+The plans are written, not built yet; work starts with M0a. The research notes are of 2026-12-24; where the body of a note and its
+own Verification section differ, the Verification section wins.
 
 ## Start here
 
@@ -20,15 +23,11 @@ Pty Ltd (NautilusTrader).
 
 ## Plans
 
-Written, not built yet. Work starts with M0a.
-
 - [M0a](docs/superpowers/plans/2026-12-24-m0a-skeleton-and-configuration.md): skeleton, tooling, configuration, `init`, `doctor`
 - [M0b](docs/superpowers/plans/2026-12-24-m0b-time-storage-and-contracts.md): time and instrument model, store, licences, synthetic market, contract suites
 - [M0c](docs/superpowers/plans/2026-12-24-m0c-recorder-and-charts.md): Binance and Deribit providers, recorder, timers, charts
 
 ## Research
-
-Notes of 2026-12-24. Where the body of a note and its own Verification section differ, the Verification section wins.
 
 - [Synthesis](docs/research/2026-12-24-synthesis.md): coverage, contradictions between notes, module map, decisions; read this first
 - [Market data](docs/research/2026-12-24-market-data.md): what free providers really return: depth, limits, time stamps, units, terms
@@ -53,9 +52,10 @@ Notes of 2026-12-24. Where the body of a note and its own Verification section d
 
 ## Code
 
-- [tools/gpu_remote.py](tools/gpu_remote.py): run tests or a benchmark of the newest build on a remote NVIDIA GPU over SSH
+- [tools/gpu_remote.py](tools/gpu_remote.py): run tests or a benchmark of the newest build on a remote NVIDIA GPU over SSH; written, but no run is possible before M0a adds `pyproject.toml` and `uv.lock`
 
 ## Optional
 
-- [Requirements digest](docs/research/2026-12-24-requirements-from-gemini.md) and [scope beyond it](docs/research/2026-12-24-scope-beyond-gemini.md): where the scope came from
+- [Requirements digest](docs/research/2026-12-24-requirements-from-gemini.md): the first list of wishes
+- [Scope beyond the digest](docs/research/2026-12-24-scope-beyond-gemini.md): what the research added to that list
 - [run-autonomous skill](.claude/skills/run-autonomous/SKILL.md): how an agent works on this repository while the author is away

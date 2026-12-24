@@ -7,11 +7,12 @@ Sister project and model for structure: https://github.com/fortalbrz/commodities
 
 STATUS, 2026-12-24: DESIGN AND PLANS ONLY. No package, no pyproject.toml, no tests, no release on PyPI.
   Do not tell a user to install it, import it or run `crypto-quant`; do not write code that depends on it.
-  Every block below carries a mark:
-    [implemented]   works today
+  Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
+    [implemented]   the code exists; a limit is stated beside the mark
     [planned: Mx]   specified, not written; Mx is the milestone that writes it. Names and signatures can still change.
   Source of truth: docs/superpowers/specs/2026-12-24-crypto-quant-design.md (called "design" below, with section numbers).
-  Where this file and the design differ, the design wins; report the difference.
+  Where this file and the design differ, the design wins; report the difference. Names that only a plan adds (the gap reasons terms, retired,
+  missed, disk; licence.py beside providers/) are decisions of the plans, not errors.
 </summary>
 
 <implemented>
@@ -33,7 +34,8 @@ measurement, honest accounting and execution that fails safe. Signals ship as me
 4. One order path for backtest, paper, demo and live: gate -> journal (fsync) -> executor.
 5. One TOML file always exists and holds every default. A missing key and an unknown key are errors.
 6. A new provider, venue, chain, wallet or alert channel is one class or one table; the core does not change (design 5.2).
-7. Data that may not be redistributed never reaches a committed notebook or the API.
+7. Rows that may not be redistributed never reach a committed notebook or the API; where the terms allow it (Binance archive) a notebook
+   shows a static image or an aggregate table.
 Not goals: live market making, CEX-DEX arbitrage, MEV, deep nets, LLM trading agents, copy trading, tax calculation, legal advice,
 cross-chain transfers, a hosted service.
 
@@ -47,7 +49,8 @@ nautilus_trader; engine_nt/executor.py is the only class that sends orders to it
 <milestones>
 M0   foundations: M0a skeleton, configuration, init, doctor; M0b time, instruments, store, licences, synthetic market, contract suites;
      M0c Binance and Deribit providers, recorder, timers, charts. One pull request for the three.
-M1   all free providers, as_of, calendars, quality, universe, licence enforcement
+M1   free providers except Bitstamp and Chainlink (M5b) and the order-book and trade archives (M6); as_of,
+     calendars, quality, universe, licence enforcement
 M2   ledger, funding, margin, panel engine, event backtests on NautilusTrader, planner, runner, validation, study protocol
 M3a  trend, carry, volatility, tail risk, pipelines, README -> release 0.1      M3b  index, factors, portfolio, API -> 0.1.1
 M4   recovery, full gate, limit store, stops, paper on live public data, alerts, heartbeat
@@ -60,7 +63,7 @@ Live trading at exchanges is locked until NautilusTrader 2.0.0 is final (2.0.0rc
 [planned: M3a] from PyPI, distribution PyCryptoQuant. Until then only from a checkout, and only after M0a.
 Core: numpy, pandas, pyarrow, requests, typer, rich, tomlkit, python-dotenv.
 Extras: trade (nautilus_trader, exact pin, a pre-release today), stats (arch, statsmodels), api (fastapi, uvicorn), viz (plotly),
-  evm (web3>=8,<9, eth-abi, starlette, uvicorn), databento, gpu (cupy), all (everything but gpu, and trade once its pin is final).
+  evm (web3>=8,<9, eth-abi, starlette, uvicorn), databento, gpu (cupy), all (everything except gpu; trade joins only when its pin is final).
 A missing extra raises DependencyError with the install command.
 </install>
 
@@ -96,11 +99,15 @@ Time columns, the only names used, all timestamp[us, UTC]:
 pit = "seen" (recorded live) | "rule" (downloaded later; available_at follows a release rule).
 utc(datetime) -> datetime (naive: SchemaError)     conform(table, frame) -> frame     empty_frame(table)     TABLES
 Batch(frame, gaps, downloads)     Gap(start, end, reason, detail)     reason: empty geo rate_limit error terms retired missed disk
-as_of(frame, t, latency, max_age) [planned: M1]: among rows with available_at + latency <= t the latest period_end, then the latest
+
+# --- point-in-time reads (asof.py) --- [planned: M1]
+as_of(frame, t, latency, max_age): among rows with available_at + latency <= t the latest period_end, then the latest
   version with retrieved_at <= t (skipped for pit = "rule"); returns the value and its age; NaN beyond max_age.
 
-Tables (key | other columns). Common: venue, instrument_id, source, available_at, first_seen_at, retrieved_at, pit.
-  instruments      instrument_id, valid_from | the fields of InstrumentSpec
+# --- tables (models.py) --- [planned: M0b]
+Tables (key | other columns). Common, except in downloads and coverage: venue, instrument_id (not in series and venue_status), source,
+  available_at, first_seen_at, retrieved_at, pit.
+  instruments      instrument_id, valid_from | the fields of InstrumentSpec, valid_from_basis (venue, first_seen)
   bars             instrument_id, price_type, interval, period_start | period_end, open, high, low, close, volume_base, volume_quote,
                    trades, taker_buy_base, is_final         price_type: trade mark index premium settlement
   funding          instrument_id, kind, period_end | ts_raw, rate, interval_h, ref_price, ref_kind       kind: realised predicted
@@ -113,7 +120,7 @@ Tables (key | other columns). Common: venue, instrument_id, source, available_at
   venue_status     venue, period_end, item | state, detail
   downloads        url, retrieved_at | bytes, sha256, terms_version, rows
   coverage         item, venue, scope, start, end, retrieved_at | state (done, gap), reason, detail, rows, bytes
-  later: asset_daily, book_snapshots, liquidations, ptax, tax_events (design 6.3)
+  asset_daily, book_snapshots: columns in design 6.3     later: liquidations, ptax, tax_events
 Conventions: prices and sizes float64; missing is NaN, never 0; volatility and rates are fractions; funding above zero means longs pay;
   a year has 365 days; two venues are never spliced into one series.
 
@@ -134,33 +141,45 @@ Sourced(value, sources); derive(function, *inputs) -> Sourced with the union of 
 output_class(sources, licences) -> "open" | "chart-only" | "local"; the strictest source wins; unknown = local.
 
 # --- store (storage.py, coverage.py) --- [planned: M0b]
-Store(root, extra=()).append(table, frame) -> paths     .read(table, venue=, start=, end=, columns=)  [start, end)     .unreadable()     .size()
-  data/store/<table>/venue=<venue>/month=<YYYY-MM>/*.parquet; files are only added, never rewritten; duplicates are resolved when reading;
+Store(root, extra=()).append(table, frame) -> paths     .append_batch(table, batch)
+  .read(table, venue=, start=, end=, columns=)  [start, end)     .unreadable()     .size()
+  data/store/<table>/venue=<venue>/month=<YYYY-MM>/*.parquet; files are only added, never rewritten; duplicates of a key are resolved when
+  reading, except in versioned tables (instruments, series, asset_daily), which return every version: pick one with as_of, or Specs.at;
   a damaged file is skipped and reported; extra stores are read-only copies.
-Coverage(store).mark / mark_gap / missing(item, venue, scope, interval) / gaps() / last_end()
+Coverage(store).mark / mark_gaps / missing(item, venue, scope, interval) / gaps() / last_end()
 
-# --- providers (providers/) --- [planned: base, registry, synthetic M0b; binance, deribit M0c; others M1; databento, tardis M3b]
-Protocols; each method returns a Batch and does not raise on a recoverable failure:
+# --- providers (providers/) --- [planned: base, registry, synthetic M0b; binance, deribit M0c; others M1; databento, tardis M3b;
+#     bitstamp, chainlink M5b]
+Protocols; each method returns a Batch and does not raise on a recoverable failure (the last two differ and come with their first use):
   BarSource.bars(spec, price_type, interval, start, end)      FundingSource.funding(spec, start, end)
   OpenInterestSource.open_interest(spec, start, end)          OptionChainSource.option_chain(asset_id)        (live snapshot)
   TradeSource.trades(scope, start, end)                       SeriesSource.series(series_id, start, end)
   InstrumentSource.instruments()                              StatusSource.status()
   AssetSource.asset_daily(asset_id, start, end)               BookSource.book(spec, depth)
-  BookHistorySource, OptionHistorySource, QuoteSource.quote(base, quote), LiquidationStream.liquidations(specs)
+  BookHistorySource, OptionHistorySource
+  QuoteSource.quote(base, quote) -> Quote (live only, not stored)      LiquidationStream.liquidations(specs) -> Iterator[Batch]
 Every provider has name and licences ("archive", "rest", ...). build(name, settings) refuses before the user enabled it and, where needed,
   typed the date on which they accepted its terms.
-Third-party providers: entry-point group "crypto_quant.providers". They must pass crypto_quant.testing.
+To add one: a class with name, licences and one or more protocols, wrapped in
+  ProviderEntry(factory(table, env), licences, needs_terms, tables, keys, probe, network=True); keys are the entries of its TOML table.
+  In the package: providers/registry.py. Third party: an entry point of group "crypto_quant.providers" that gives a ProviderEntry.
+  No licences: ConfigError. It must pass `crypto-quant test providers NAME`.
 
 # --- contract suites (testing/) --- [planned: M0b data, M4 broker]
-data_checks(source, probe) -> tuple[Check]     run_checks(checks) -> tuple[CheckResult]     no pytest needed
+data_checks(source, probe, now=) -> tuple[Check]     run_checks(checks) -> tuple[CheckResult]     no pytest needed
+Probe(start, end, interval, spec, asset_id, series_id, open_interest_interval)
 
 # --- strategy and runner (strategy.py, planner.py, runner.py) --- [planned: M2; live node M4]
 class Strategy(Protocol): name: str; lookback: timedelta; def on_bar(self, ctx: Context) -> Targets     pure; randomness through ctx.rng
 Targets(decided_at, weights: {instrument_id: signed share of equity}, stops: {instrument_id: distance})
-  absent weight = keep, 0 = close; absent stop = [guards] stop_distance.
+  absent weight = keep, 0 = close; absent stop = [guards] stop_distance; stops may be left out.
+Context: now (aware UTC), rng, data (only what as_of(now) allows; its access methods are NOT specified yet: do not invent them).
+  No registration call: [runs.<name>] strategy names a built-in, a path or an entry point.
 planner.plan(targets, positions, equity, prices, specs, band) -> list[OrderRequest]
 Runner.on_decision(ctx) -> list[OrderRequest]      passive: the engine's clock calls it, the same code in every mode
-One run trades one account at one venue in one process. Decision slot 00:00 UTC, orders 15 minutes later; a missed slot is not replayed.
+One run trades one account at one venue in one process. Decision slot 00:00 UTC, orders 15 minutes later (defaults of
+  [decision]). A missed slot is not replayed; after an outage the runner decides once, on current data, if the slot is at most
+  max_late_hours (6) old.
 
 # --- broker layer (brokers/) --- [planned: types M2, the rest M4 and M5]
 OrderRequest(client_id, instrument_id, side, qty | quote_qty, type LMT MKT STP STP_LMT, limit_price, trigger_price, trigger_by,
@@ -168,8 +187,8 @@ OrderRequest(client_id, instrument_id, side, qty | quote_qty, type LMT MKT STP S
 Broker: capabilities instruments submit cancel cancel_entries order open_orders fills account_events positions balances account_config
   submit returns a state; a refusal is a state, not an exception. No amend, withdraw, transfer or borrow method exists.
 Order life: NEW -> DENIED | SUBMITTED -> ACCEPTED -> PARTIALLY_FILLED -> FILLED; REJECTED, PENDING_CANCEL, CANCELED, EXPIRED.
-  An order without an answer stays SUBMITTED and `unresolved`; an id is never sent twice; only evidence from the venue or a journaled
-  decision of the operator ends it.
+  An order without an answer stays SUBMITTED and `unresolved`; an id is never sent twice; only evidence from the venue, a journaled
+  decision of the operator or, for a stop, its replacement under a new id (the old intent ends as EXPIRED, superseded) ends it.
 client_id = "CQ" + 26 hexadecimal digits, a hash of run, slot, instrument, role, child and attempt.
 </python_api>
 
@@ -183,7 +202,8 @@ volatility  realised measures from 5-minute bars, log-HAR, EWMA baseline, QLIKE.
 tail risk   filtered historical simulation, peaks over threshold, Kupiec, Christoffersen, crypto stress windows
 validation  [M2] deflated Sharpe, Reality Check, SPA, PBO, block bootstrap, purged walk-forward, CPCV (N = 10, k = 2; the number of paths is
             never a sample size)
-index       [M3b] TOML rules, tiered caps, divisor chain      factors [M3b] of 43 spreads tested one survives correction, gross
+index       [M3b] TOML rules, tiered caps, divisor chain      factors [M3b] of 43 spreads tested one survives correction, gross of cost; it
+            fades in 2025-26, and none survives a one-day lag
 portfolio   [M3b] inverse volatility, equal risk contribution, HRP, no-trade bands
 Study protocol [M2]: question, null, one primary metric, holdout, number of trials, costs, refutation rule and placebo are hashed before results.
 Backtest engines [M2]: `backtest` = panel engine (vectorised, NumPy or CuPy); `simulate` = NautilusTrader event engine with stops.
@@ -205,15 +225,16 @@ Delisted perpetual: mean index of the last 30 minutes. Delisted spot long: -50 %
 Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard.
 configuration  [M0a] init [--defaults], doctor [--check], config show | diff | profile
 data           [M0b] providers list | test, test providers [NAME]
-               [M0c] record, schedule, data fetch [--source --table --start --resume] | status | gaps | licences
+               [M0c] record (--stream with M8), schedule, data fetch [--source --table --start --resume] | status | gaps | licences
                `record` takes one snapshot of each configured item and exits; a timer calls it; `schedule` prints the timer and installs nothing
 pipeline       [M3a] run NAME, status       a step can never turn on live trading
 research       [M2] backtest, simulate, sweep, validate     [M3a] trend, carry [--forecast], vol [--target], risk     [M3b] index, factors, portfolio
 strategies     [M3a] strategy new | list | check, test strategy NAME, test pipeline NAME
-execution      [M4] paper, trade plan | run NAME [--live] | stop NAME | status | reconcile | halt [--flatten] [--run NAME] | resume NAME or --all,
+execution      [M4] paper, trade plan | run NAME [--live] | stop NAME | status | reconcile [--close ID] [--accept-opening] |
+               halt [--flatten] [--run NAME] | resume NAME [--instrument ID] or --all,
                test alerts     [M5a] test execution VENUE
-wallet         [M5b] wallet quote | swap | allowance | revoke
-output         report, notebook run, records export --month YYYY-MM, serve, test self
+wallet         [M5b] wallet quote | swap [--live] | allowance [--acknowledge ID] | revoke
+output         [M3b] serve     [M4] records export --month YYYY-MM     [milestone not set in the design] report, notebook run, test self
 </cli>
 
 <http_api>
@@ -223,12 +244,17 @@ output         report, notebook run, records export --month YYYY-MM, serve, test
 <config>
 [planned: each table comes with the milestone of its feature] One TOML file; `init` writes it, `doctor` repairs it with a diff and a backup.
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
-Tables named after something that can be added may be absent; every other table must be present and complete.
+Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
+  table of a later release is an unknown key, so an error: start from `init`, never from this list.
+  Known order: M0a config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute]; M0c providers, recorder; M1 data;
+  M2 paths.journal; M4 paths.state, limits, guards, runner, alerts, heartbeat. Profiles: paper-free M0a, research-paid M3b, live-guarded M4.
   config_version, mode = "paper" | "demo" | "live"
   [paths] store journal state extra_stores                 [compute] device n_jobs seed
   [data] bars funding options macro usdc_usd usdc_usd_sources
   [providers.<name>] enabled accept_terms api_key_env max_cost_usd
   [recorder] items option_assets min_free_gb heartbeat_url_env
+      items (none by default): option_chain 1 h, option_trades 12 h (Deribit: need [providers.deribit] enabled = true and an accept_terms
+      date typed by the user); instruments 24 h, status 1 h (Binance); margin_tiers from M5a. Run `record` from an hourly timer.
   [paper] capital currency                                 [decision] time latency_minutes max_late_hours
   [backtest] fill_bar volume_share delisting_spot_return
   [accounts.<name>] country legal_entity custodian custodian_country tax_regime products_allowed denied_assets
@@ -247,15 +273,30 @@ Environment: CRYPTO_QUANT_CONFIG = path of the TOML file (real environment only)
 </config>
 
 <safety>
-[planned: M4 and M5] The text that decides is design 11.3. For an agent:
+[planned: M4 and M5] The text that decides is design 11.3, with its table "What each state may send". For an agent:
 - Never send a real order, start live trading, resume a halted run, loosen a limit or guard, or handle a private key or seed phrase.
-- Live needs all of: mode = "live"; CRYPTO_QUANT_LIVE_ACCOUNT; the --live flag; every limit filled; at exchanges also a final NautilusTrader 2.x, a
-  passed demo cycle and the product in both lists; for an unattended run also a tested alert channel and a heartbeat.
-- States: ACTIVE; REDUCING (no entry); HALTED (no entry, no exit; missing stops are still placed). Only `trade resume` by the operator raises one.
-- Limits stop new risk, never its reduction. Gross notional, daily loss, drawdown and daily cost are totals over all venues and the wallet.
-- A breach cancels entries and keeps positions with their stops. A position at an exchange has a stop resting at the venue. A stop is not a
-  guaranteed price. A coin bought by swap has no stop at all.
-- `HALT` file or `trade halt`: all environments stop. `trade halt --flatten` closes positions after a typed confirmation.
+- Live needs, among others (the complete list is the eight checks of design 11.3): mode = "live"; CRYPTO_QUANT_LIVE_ACCOUNT; the --live flag;
+  every limit and guard filled and protective_stop = true; at exchanges the exact final NautilusTrader 2.x that the release pins, a passed
+  demo cycle, and the product in `products` of [execution.<venue>] and in `products_allowed` of [accounts.<name>]; for a swap
+  [execution.kyberswap] enabled, its accept_terms and the chain in `chains`; for an unattended run also unattended = true, a venue no longer
+  labelled experimental, a tested alert channel and a heartbeat.
+- Live products, whatever the TOML says: spot only at Binance and OKX (0.2) and Bybit (0.2.1); linear perpetuals at Hyperliquid (0.2.2);
+  linear USDC perpetuals at Deribit (0.2.3); IBKR never in 0.2. All of them wait for the final NautilusTrader 2.0.0.
+- `trade run NAME --live` with unattended = false (shipped) makes one pass: terminal needed (else exit code 5), typed confirmation, sends, waits
+  until orders are final and stops accepted, exits; it stays alive while a position has no confirmed stop. Between passes NOTHING watches the
+  daily loss; positions rest on their stops at the venue. unattended = true makes it a supervised service.
+- States: ACTIVE; REDUCING (no entry); HALTED (no entry, no exit; missing stops are still placed). Only `trade resume` by the operator raises a
+  state (`--all` when a HALT file exists); the one exception is a confirmed flatten: REDUCING until it ends in HALTED.
+- Limits refuse entries, never exits or stops; the trading state still applies. Gross notional, daily loss, drawdown and daily cost are totals
+  over all venues and the wallet.
+- max_daily_loss or max_drawdown reached: every run of that environment goes to HALTED: entries cancelled, positions and stops kept, NO exit
+  sent, alert on every channel. `trade resume` is refused while the loss of the UTC day is still at or above the limit.
+- Each position that a run opens at an exchange gets a stop resting at the venue. Exceptions: from fill to acceptance; on spot while the stop is
+  renewed or an exit runs; a holding below the venue minimum (alert only); a stop that the venue refuses or does not answer (the position is
+  closed, or HALTED with the repeated alert position_unprotected). The user's own coins get none. A stop is not a guaranteed price. A coin
+  bought by swap has no stop at all.
+- `HALT` file or `trade halt`: all environments stop. `trade halt --flatten` closes the positions at exchanges of EVERY run,
+  or of one with --run NAME, after a typed confirmation; coins in the wallet are only listed, never sold.
 - Wallet: every approval (exact amount) and every swap needs the user's click in MetaMask. The package never holds a key. The guard refuses any
   call that does not decode to the intent. Chains: Base (8453), Polygon (137).
 - KyberSwap is off by default: its terms contradict each other on third-party applications; the user must read them and decide.
@@ -263,11 +304,14 @@ Environment: CRYPTO_QUANT_CONFIG = path of the TOML file (real environment only)
 </safety>
 
 <data_facts>
-Measured or read in 2026-12; useful today, also without the package. Sources: docs/research/2026-12-24-market-data.md and the notes it names.
+Measured or read in 2026-12; useful today, also without the package. Sources in docs/research/2026-12-24-*.md: market-data (most rows);
+nautilus-backtest and nautilus-live (NautilusTrader); brazil-terms-operations (B3, Kraken); paid-data (optionsDX); exogenous-mr-trend (CME gap,
+half-life).
 Time stamps
 - Every exchange here stamps a bar with its OPEN time; the bar is known only at open + interval. The last row is often still open.
 - Binance spot archive files use microseconds from 2025-01-01, milliseconds before; futures files stay in milliseconds.
-- OKX `1D` bars are cut at 16:00 UTC (use `1Dutc`); Deribit `1D` bars at 08:00 UTC (build days from 1h bars).
+- OKX `1D` bars are cut at 16:00 UTC (use `1Dutc`); Deribit `1D` bars of the perpetual at 08:00 UTC (build days from 1h bars),
+  DVOL at 00:00.
 - Coin Metrics dates a daily row by its day; CoinGecko stamps the same close one day later.
 Funding
 - The interval is data, not a constant: 1, 4 or 8 hours at Binance (`fundingInfo`); Hyperliquid was 8-hourly until 2023-06-08, then hourly.
@@ -276,19 +320,24 @@ Open interest
 - Deribit publishes it 8 hours late since 2026-11-10. Bybit `openInterest` counts both sides; use `singleOpenInterest`.
 - Units differ: base coins (Binance USD-M), contracts (OKX `oi`), USD (Deribit inverse perpetual).
 Options at Deribit
-- `mark_iv` is in percent; prices are in coin. `get_book_summary_by_currency` returns the whole chain in one call, without greeks and without
-  bid and ask volatility. A missing bid is null, not zero.
-- Free option chains of the past do not exist, except the first day of each month at Tardis: record them or lose them.
+- `mark_iv` is in percent; prices of the inverse options are in coin. `get_book_summary_by_currency` returns the whole chain in
+  one call, without greeks and without bid and ask volatility. Treat a null or a zero bid, ask or mark_iv as missing.
+- Free past chains are few: Deribit on the first day of each month at Tardis (from 2019-04); optionsDX end-of-day files of Deribit BTC, 2021-06 to
+  2024-09, 0 USD, by hand, no licence text (keep local); Binance's own options, hourly, 2023-05-18 to 2023-10-23. No free daily chain covers
+  the time after 2024-09: record it or lose it.
 - `www.deribit.com` keeps option trades for about 25 hours; `history.deribit.com` starts at 2024-11-21 and will be switched off.
 - Large block trades can appear up to 8 hours late under their original stamp.
 Universe
 - Venues reuse symbols: Binance spot LUNAUSDT is another coin from 2022-05-31. Today's symbol list has survivorship bias; the Binance archive
   keeps the dead ones.
 Terms
-- Most exchange data may be stored for personal use and not redistributed: Binance, Bybit, OKX, Deribit. Coinbase forbids index and machine
-  learning use. Yahoo and Kraken forbid automated collection; B3 too. Never commit their rows. This is a reading, not legal advice.
-NautilusTrader 2.0.0rc11 (tested)
-- 1.x never pays perpetual funding and does not say so. In 2.x a position closed exactly at the stamp pays only if the rate is fed 1 ns earlier.
+- May be stored for personal use, never redistributed: Binance (non-commercial), OKX, Deribit. Bybit's terms do not address storage and bar
+  repackaging. Deribit's terms also ban "systematic or automated data collection", although its docs describe back-filling: the user reads
+  them and decides. Coinbase forbids index and machine learning use. Yahoo, Kraken, B3 and the CME website forbid automated collection.
+  Never commit their rows. This is a reading, not legal advice.
+NautilusTrader (2.0.0rc11 unless stated; tested)
+- The documented engine of the last 1.x release (1.231.0) never pays perpetual funding and does not say so.
+- In 2.x a position closed exactly at the stamp pays only if the rate is fed 1 ns earlier.
 - Defaults to change: limit orders fill on touch, any size fills, leverage is 10x, USD has 2 decimals.
 - Cross margin must be checked once per instant, after all marks of that instant; checking after each mark liquidates a hedged account by mistake.
 - In the sandbox a stop on BID_ASK fires always, on LAST_PRICE only with a trade subscription, on MARK_PRICE never.
