@@ -156,6 +156,8 @@ check_machine(settings, checks=CHECKS) -> tuple[Finding, ...]     a check that r
     The name is shown only when the variable is set or looks like a name (capitals), else the path of the key.
   compute: array_module(device) works.  store: the nearest existing parent of paths.store can be written; disk: warn below 5 GB free.
   git: problem when git tracks the configuration file or the .env beside it; no git, no repository, or git failing: ok.
+    git is taken only from a full-path folder of PATH, never the current folder or that of the file (Windows: git.exe only). It gets no other
+    variables than it needs, and runs no file monitor, hook or pager that the repository configures, and fetches nothing.
   .env: warn when group or others can read it (not on Windows).
 
 # --- time and tables (models.py) --- [planned: M0b]
