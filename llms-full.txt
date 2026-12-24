@@ -265,7 +265,7 @@ Specs(rows)     any order, with versions and copies; an instrument is read on fi
   .at(instrument_id, t) -> SpecAt(spec, assumed): once the instrument was seen by t, only versions seen by t answer: the one
     seen last among those started by t; none: not listed yet. Only when nothing was seen by t may a later version answer,
     assumed=True: the one seen first among those started, else (before every valid_from) the first interval (the earliest version alone if it had
-    ended before the others), unless the earliest valid_from is a listing date of the venue. An end told after it happened also empties the time from the end
+    ended before the others with other values; it is then an interval of its own, for only too), unless the earliest valid_from is a listing date of the venue. An end told after it happened also empties the time from the end
     until it was told. Ended, not listed or unknown: DataNotFoundError. The spec carries the interval of its values;
     neighbouring versions with equal values are one interval.
   .only(instrument_id) -> InstrumentSpec     AmbiguousSpecError when there are several intervals

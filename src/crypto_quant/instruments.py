@@ -124,8 +124,13 @@ def make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str:
         SchemaError: A part that an id cannot hold.
     """
     named = _VENUE.fullmatch(venue) and kind in get_args(Kind) and _is_symbol(symbol)
+    try:
+        shown = repr(listing)
+    except ValueError:  # more digits than Python turns into text
+        shown = "too large to print"
+        named = False
     if not (named and _is_int(listing) and listing >= 1):
-        raise SchemaError(f"no instrument id can be made of {venue!r}, {kind!r}, {symbol!r}, listing {listing!r}")
+        raise SchemaError(f"no instrument id can be made of {venue!r}, {kind!r}, {symbol!r}, listing {shown}")
     suffix = "" if listing == 1 else f"#{listing}"
     return f"{venue}:{kind}:{symbol}{suffix}"
 
@@ -648,15 +653,21 @@ def _timeline(versions: list[_Version]) -> _Timeline:
         intervals.append(cast("InstrumentSpec", answers[end - 1].spec))
         position = end
     early = answers[0].spec
-    if not intervals:
-        intervals.extend([] if early is None else [early])
-    elif early is not None:
+    if early is not None:
         # Before every valid_from, the first interval, so that nothing reaches past the later versions. The version from
-        # before is that interval unless it had ended before the first of the others starts: then it keeps its values.
-        following = intervals[0]
-        if following.valid_from > early.valid_from:
-            end = following.valid_from if early.valid_to is None else min(early.valid_to, following.valid_from)
-            following = replace(early, valid_to=end)
+        # before is that interval unless it had ended before the first of the others starts: then it keeps its values,
+        # and where they differ it is an interval of its own, the earliest one.
+        following = intervals[0] if intervals else None
+        if following is None or following.valid_from > early.valid_from:
+            end = early.valid_to
+            if following is not None:
+                end = following.valid_from if end is None else min(end, following.valid_from)
+            if following is None or not _same(early, following):
+                # An end before valid_from (seen first when it had ended): the start is unknown, so it is put at the
+                # end and the interval is empty; only its valid_to says something.
+                start = early.valid_from if end is None else min(early.valid_from, end)
+                following = replace(early, valid_from=start, valid_to=end)
+                intervals.insert(0, following)
         answers = [replace(found, spec=following) if found.own else found for found in answers]
     return _Timeline(tuple(points), tuple(answers), tuple(intervals))
 
@@ -667,7 +678,7 @@ class Specs:
     Once an instrument was seen by ``t``, only the versions seen by ``t`` answer: the one seen last among those that had
     started by then, and without one it was not listed yet. Only when nothing was seen by ``t`` may a later version
     answer, marked ``assumed``: the one seen first among those that had started; before every ``valid_from``, the first
-    interval (the earliest version alone when it had ended before the others),
+    interval (the earliest version alone when it had ended before the others and its values differ from theirs),
     unless the earliest version has a listing date of the venue: then not listed yet. An end that was told
     afterwards also empties the time from that end until it was told; nothing else that was seen after ``t`` changes an
     answer for a time after the first sight.
@@ -719,6 +730,8 @@ class Specs:
 
     def only(self, instrument_id: str) -> InstrumentSpec:
         """The specification of an instrument that had the same values in one interval.
+
+        A life that had ended before it was first seen is an interval only when its values differ from the next one.
 
         Args:
             instrument_id: The instrument.

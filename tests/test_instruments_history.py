@@ -14,7 +14,7 @@ from typing import Any
 import pandas as pd
 import pytest
 
-from crypto_quant.errors import DataNotFoundError
+from crypto_quant.errors import AmbiguousSpecError, DataNotFoundError
 from crypto_quant.instruments import Specs, changes, to_rows
 from crypto_quant.models import empty_frame
 from tests.test_instruments import make_spec
@@ -143,22 +143,44 @@ def times(said: list[Snapshot]) -> list[datetime]:
     return sorted({t for day in [*days, *(x.s for x in said)] for t in (day - SECOND, day, day + 12 * HOUR)})
 
 
-def wrong(said: list[Snapshot], rows: pd.DataFrame, moments: list[datetime]) -> list[tuple[float, Any, Any]]:
+def only_disagrees(specs: Specs, said: list[Snapshot]) -> list[tuple[str, int, str]]:
+    """``only`` answers when ``at`` gives one set of values in one interval, and asks for a date when it gives more."""
+    lives = set()
+    # Answers change only at a time, a listing date or an end of a snapshot, so these meet every interval.
+    changing = {t for x in said for t in (x.s, x.f, x.e) if t is not None}
+    for t in (min(changing) - DAY, *changing):
+        try:
+            found = specs.at(ID, t).spec
+        except DataNotFoundError:
+            continue
+        lives.add((found.qty_step, found.valid_from, found.valid_to))
+    try:
+        specs.only(ID)
+        answered = "one"
+    except DataNotFoundError:
+        answered = "none"
+    except AmbiguousSpecError:
+        answered = "several"
+    expected = ("none", "one", "several")[min(len(lives), 2)]
+    return [] if answered == expected else [("only", len(lives), answered)]
+
+
+def wrong(said: list[Snapshot], rows: pd.DataFrame, moments: list[datetime]) -> list[tuple[Any, ...]]:
     specs = Specs(rows)
     found = []
     for t in moments:
         got, expected = answer(specs, t), truth(said, t)
         if got != expected:
             found.append(((t - D0) / DAY, got, expected))
-    return found
+    return found + only_disagrees(specs, said)
 
 
-def one_store(seed: int) -> list[tuple[float, Any, Any]]:
+def one_store(seed: int) -> list[tuple[Any, ...]]:
     said = seen(history(seed), seed + 1, missed=0.2)
     return wrong(said, record(said), times(said)) if said else []
 
 
-def two_stores(seed: int) -> list[tuple[float, Any, Any]]:
+def two_stores(seed: int) -> list[tuple[Any, ...]]:
     """Two recorders that see other days (the second an hour later), each comparing with the rows of both."""
     said = history(seed)
     first = seen(said, seed + 1, missed=0.4)
