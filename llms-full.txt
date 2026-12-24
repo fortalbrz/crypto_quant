@@ -296,7 +296,7 @@ Refuted by the research: the CME weekend gap (CME trades crypto around the clock
 </data_facts>
 
 <conventions>
-Rules for contributors: AGENTS.md. Plans: docs/superpowers/plans/ (drafts until the design is approved).
+Rules for contributors: AGENTS.md. Plans: docs/superpowers/plans/.
 Tests [planned: M0a]: offline by default; markers live, demo, paid, ibkr_paper, fork and gpu are opt-in; fixtures use invented numbers;
   90 % branch coverage; known answers in design 14.
 Concurrency [planned]: pure functions, no module-level mutable state, a random generator per worker; results do not depend on n_jobs.

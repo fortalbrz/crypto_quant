@@ -16,11 +16,11 @@ Pty Ltd (NautilusTrader).
 - [Full machine-oriented reference](llms-full.txt): interfaces, configuration keys, commands, formulas, safety rules and data traps in one file, each block marked implemented or planned
 - [Rules for agents and contributors](AGENTS.md): what may be done now, hard rules, workflow, quality gates
 - [README](README.md): short introduction for people
-- [Design, version 2](docs/superpowers/specs/2026-12-24-crypto-quant-design.md): the contract for releases 0.1 to 0.2; it wins over every other document; waiting for the author's approval
+- [Design, version 2](docs/superpowers/specs/2026-12-24-crypto-quant-design.md): the contract for releases 0.1 to 0.2; it wins over every other document; approved on 2026-12-24
 
 ## Plans
 
-Drafts. No task may start before the design is approved.
+Written, not built yet. Work starts with M0a.
 
 - [M0a](docs/superpowers/plans/2026-12-24-m0a-skeleton-and-configuration.md): skeleton, tooling, configuration, `init`, `doctor`
 - [M0b](docs/superpowers/plans/2026-12-24-m0b-time-storage-and-contracts.md): time and instrument model, store, licences, synthetic market, contract suites

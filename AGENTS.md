@@ -5,9 +5,8 @@ Overview for LLMs: [`llms.txt`](llms.txt) · full reference: [`llms-full.txt`](l
 
 ## State of the project
 
-**Design and plans only.** The [design](docs/superpowers/specs/2026-12-24-crypto-quant-design.md) waits for the author's approval.
-Until then **no package code is written**: research, notes, plans and documents may go on. `pyproject.toml`, `src/`, `tests/` and
-the Makefile do not exist yet; milestone M0a creates them. When this changes, change this section, `llms.txt` and `llms-full.txt`
+**Design approved on 2026-12-24, no package yet.** `pyproject.toml`, `src/`, `tests/` and the Makefile do not exist; milestone M0a creates
+them. Package code follows the plan of the current milestone. When this changes, change this section, `llms.txt` and `llms-full.txt`
 in the same commit.
 
 ## Read first (in this order)
