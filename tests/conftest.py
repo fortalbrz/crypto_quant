@@ -10,6 +10,7 @@ from typer.testing import CliRunner, Result
 
 from crypto_quant.cli._app import app
 from crypto_quant.config.loader import profile_text
+from tests.table_samples import sample_bars
 
 
 @pytest.fixture(autouse=True)
@@ -43,6 +44,12 @@ def project(empty_folder):
     """A temporary folder with the shipped profile as ``config.toml``, set as the working folder."""
     (empty_folder / "config.toml").write_text(profile_text(), encoding="utf-8")
     return empty_folder
+
+
+@pytest.fixture
+def bars():
+    """Invented bars of two instruments over two months."""
+    return sample_bars()
 
 
 def run(*args: str, input: str | None = None) -> Result:

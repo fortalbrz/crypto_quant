@@ -33,3 +33,13 @@ jobs:
         run: uv run pyrefly check
       - name: Tests
         run: uv run pytest -x
+
+  dist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          python-version: "3.13"
+      - name: Check the built wheel
+        run: make dist-check

@@ -7,7 +7,8 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
+import sys
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -15,6 +16,7 @@ import pytest
 
 from crypto_quant.cli import config_cmds
 from crypto_quant.config import _machine
+from crypto_quant.config._machine import check_git, check_store
 from crypto_quant.config.doctor import CHECKS, Finding, check_compute, check_machine
 from crypto_quant.config.loader import load_settings, profile_text
 from crypto_quant.errors import DependencyError
@@ -181,11 +183,11 @@ def test_a_check_that_fails_is_named_like_its_findings(settings, monkeypatch):
 
 def test_a_device_that_does_not_work(settings, monkeypatch):
     def missing(device):
-        raise DependencyError('install "PyCryptoQuant[gpu]"')
+        raise DependencyError("run `uv sync --inexact --extra gpu`")
 
     monkeypatch.setattr(_machine, "array_module", missing)
     finding = one(settings, "compute")
-    assert (finding.status, finding.detail) == ("problem", 'install "PyCryptoQuant[gpu]"')
+    assert (finding.status, finding.detail) == ("problem", "run `uv sync --inexact --extra gpu`")
 
 
 @pytest.mark.parametrize(("free", "status"), [(5 * 10**9, "ok"), (5 * 10**9 - 1, "warn")])
@@ -194,14 +196,29 @@ def test_free_disk_space(settings, monkeypatch, free, status):
     assert one(settings, "disk").status == status
 
 
-def test_the_store_is_tried_in_its_nearest_parent_and_nothing_is_created(project, monkeypatch):
+PROBE = ".crypto-quant-doctor-"
+
+
+@pytest.fixture
+def probes(monkeypatch):
+    """Every file that the check of the store opens."""
+    opened = []
+    real = os.open
+
+    def spy(path, *args, **kwargs):
+        if Path(path).name.startswith(PROBE):
+            opened.append(Path(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", spy)
+    return opened
+
+
+def test_the_store_is_tried_in_its_nearest_parent_and_nothing_is_created(project, probes):
     edit(project, 'store = "data/store"', 'store = "deep/er/store"')
-    asked = []
-    real = tempfile.TemporaryFile
-    monkeypatch.setattr(tempfile, "TemporaryFile", lambda **kw: asked.append(kw["dir"]) or real(**kw))
     before = sorted(project.rglob("*"))
     assert one(load_settings(), "store").status == "ok"
-    assert asked == [project]
+    assert [path.parent for path in probes] == [project]
     assert sorted(project.rglob("*")) == before
 
 
@@ -210,33 +227,60 @@ def test_a_file_in_the_way_of_the_store(project):
     assert one(load_settings(), "store").status == "problem"
 
 
-def test_a_folder_that_cannot_be_written(settings, monkeypatch):
-    def refuse(**kwargs):
+def test_a_folder_that_cannot_be_written_is_tried_once(settings, monkeypatch):
+    real = os.open
+    tries = []
+
+    def refuse(path, *args, **kwargs):
+        if not Path(path).name.startswith(PROBE):
+            return real(path, *args, **kwargs)
+        tries.append(path)
         raise PermissionError(13, "secret detail")
 
-    monkeypatch.setattr(tempfile, "TemporaryFile", refuse)
+    monkeypatch.setattr(os, "open", refuse)
     finding = one(settings, "store")
+    assert len(tries) == 1
     assert finding.status == "problem"
     assert "PermissionError" in finding.detail
     assert "secret detail" not in finding.detail
 
 
-def test_the_test_file_is_removed_after_an_error(settings, project, monkeypatch):
-    real = tempfile.TemporaryFile
+def test_the_test_file_is_removed_after_an_error(settings, project, probes, monkeypatch):
+    real = os.write
+    seen = []
 
-    def full_disk(**kwargs):
-        file = real(**kwargs)
+    def full_disk(handle, data):
+        if data != b"x":
+            return real(handle, data)
+        seen.extend(path.name for path in project.iterdir() if path.name.startswith(PROBE))
+        raise OSError(28, "No space left on device")
 
-        def fail(data):
-            raise OSError(28, "No space left on device")
-
-        file.write = fail
-        return file
-
-    monkeypatch.setattr(tempfile, "TemporaryFile", full_disk)
+    monkeypatch.setattr(os, "write", full_disk)
     before = sorted(project.rglob("*"))
     assert one(settings, "store").status == "problem"
+    assert len(probes) == 1
     assert sorted(project.rglob("*")) == before
+    if os.name != "nt":  # the name is gone before anything is written: a process that is killed leaves nothing
+        assert not seen
+
+
+def test_free_space_that_cannot_be_asked_keeps_the_store_finding(settings, monkeypatch):
+    def fail(path):
+        raise FileNotFoundError(2, "secret detail")
+
+    monkeypatch.setattr(shutil, "disk_usage", fail)
+    result = {f.name: f for f in check_machine(settings)}
+    assert result["store"].status == "ok"
+    assert result["disk"].status == "warn"
+    assert "not known" in result["disk"].detail
+    assert "secret" not in result["disk"].detail
+
+
+def test_a_store_of_which_no_part_exists(settings, monkeypatch):
+    monkeypatch.setattr(Path, "exists", lambda self, **kwargs: False)  # such as a drive that is not there
+    (finding,) = check_machine(settings, (check_store,))
+    assert (finding.name, finding.status) == ("store", "problem")
+    assert "no part of the path of paths.store exists" in finding.detail
 
 
 @needs_git
@@ -275,12 +319,16 @@ def test_no_git(settings, project, monkeypatch):
     "outcome",
     [
         subprocess.CompletedProcess([], 128, b"", b"fatal: detected dubious ownership in repository at 'secret'"),
+        subprocess.CompletedProcess(
+            [], 128, b"", b"fatal: not a git repository: 'secret'"
+        ),  # a .git file that is wrong
+        subprocess.CompletedProcess([], -9, b"", b""),
         subprocess.TimeoutExpired("git", 10),
         PermissionError(13, "secret"),
     ],
-    ids=["ownership", "time", "start"],
+    ids=["ownership", "broken link", "killed", "time", "start"],
 )
-def test_git_that_fails_says_that_it_could_not_check(settings, monkeypatch, outcome):
+def test_git_that_gives_no_answer_is_a_warning(settings, monkeypatch, outcome):
     calls = []
 
     def fake(args, **kwargs):
@@ -290,22 +338,75 @@ def test_git_that_fails_says_that_it_could_not_check(settings, monkeypatch, outc
         return outcome
 
     monkeypatch.setattr(_machine, "_find_git", lambda path, avoid: "git")
-    monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.setattr(_machine, "_run", fake)
     monkeypatch.setenv("GIT_DIR", "elsewhere")
     finding = one(settings, "git")
-    assert finding.status == "ok"
+    assert finding.status == "warn"
     assert "could not be checked" in finding.detail
+    assert "`git status`" in finding.detail
     assert "secret" not in finding.detail
     ((args, kwargs),) = calls
     assert args[args.index("ls-files") :][:3] == ["ls-files", "-z", "--"]
     assert [name.rpartition(")")[2] for name in args[-2:]] == ["config.toml", ".env"]
     assert "config" not in args
-    assert "shell" not in kwargs
-    assert kwargs["timeout"]
     assert kwargs["cwd"] == settings.source.parent
     assert kwargs["env"]["GIT_OPTIONAL_LOCKS"] == "0"
     assert kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
     assert "GIT_DIR" not in kwargs["env"]
+
+
+@needs_git
+def test_a_repository_that_git_cannot_read_is_a_warning(repository):
+    (repository / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+    finding = one(load_settings(), "git")
+    assert finding.status == "warn"
+    assert "could not be checked" in finding.detail
+
+
+def test_a_fresh_folder_is_healthy_and_stays_as_it_was(empty_folder, enough_space):
+    assert run("init", "--defaults").exit_code == 0
+    before = sorted(empty_folder.rglob("*"))
+    result = run("doctor", "--check")
+    assert result.exit_code == 0, result.output
+    assert sorted(empty_folder.rglob("*")) == before
+
+
+@needs_git
+def test_doctor_exits_0_when_git_gives_no_answer(repository, enough_space):
+    (repository / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+    result = run("doctor", "--check")
+    assert result.exit_code == 0, result.output
+    assert "warn     git: could not be checked" in result.stdout
+
+
+# A wrapper such as Git\\cmd\\git.exe: it starts the program that does the work, which inherits the output, and waits.
+WRAPPER = """
+import subprocess, sys, time
+child = "import sys, time; open(sys.argv[1], 'w').close(); time.sleep(6); open(sys.argv[2], 'w').close()"
+subprocess.Popen([sys.executable, "-c", child, *sys.argv[1:]]).wait()
+"""
+
+
+def test_the_time_limit_holds_and_no_process_is_left(settings, tmp_path, monkeypatch):
+    began, ended = tmp_path / "began", tmp_path / "ended"
+    real = subprocess.Popen
+
+    def swap(args, *rest, **kwargs):
+        if "ls-files" in args:
+            args = [sys.executable, "-c", WRAPPER, str(began), str(ended)]
+        return real(args, *rest, **kwargs)
+
+    monkeypatch.setattr(_machine, "_find_git", lambda path, avoid: sys.executable)
+    monkeypatch.setattr(_machine, "GIT_TIMEOUT_SECONDS", 3)
+    monkeypatch.setattr(subprocess, "Popen", swap)
+    start = time.monotonic()
+    (finding,) = check_machine(settings, (check_git,))
+    assert time.monotonic() - start < 5.5
+    assert finding.status == "warn"
+    assert "TimeoutExpired" in finding.detail
+    assert began.exists()  # the child did run
+    time.sleep(max(0, start + 9 - time.monotonic()))
+    assert not ended.exists()  # and it was ended with the wrapper
 
 
 @posix_only
@@ -347,13 +448,13 @@ def two_folders(tmp_path, monkeypatch):
 def started(monkeypatch):
     """Every program that is started, with its arguments; it still runs."""
     calls = []
-    real = subprocess.run
+    real = subprocess.Popen
 
     def spy(args, **kwargs):
         calls.append((args, kwargs))
         return real(args, **kwargs)
 
-    monkeypatch.setattr(subprocess, "run", spy)
+    monkeypatch.setattr(subprocess, "Popen", spy)
     return calls
 
 
@@ -439,23 +540,123 @@ def test_git_gets_no_variable_that_it_does_not_need(settings, started, monkeypat
     assert "hunter2" not in kwargs["env"].values()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="spellings of Windows")
+@pytest.mark.parametrize("spelling", ["device", "share"])
+def test_another_spelling_of_the_configuration_folder_is_rejected(
+    two_folders, started, tmp_path, monkeypatch, spelling
+):
+    _, conf, settings = two_folders
+    drive = str(conf)
+    entry = f"\\\\?\\{drive}" if spelling == "device" else f"\\\\localhost\\{drive.replace(':', '$', 1)}"
+    if not Path(entry).is_dir():
+        pytest.skip("this machine has no such share")
+    plant(conf, tmp_path / "marker")
+    monkeypatch.setenv("PATH", entry)
+    assert one(settings, "git").detail == "git is not installed"
+    assert not started
+
+
 @needs_git
-def test_nothing_that_the_repository_configures_is_run(repository):
+def test_a_folder_that_cannot_be_compared_is_rejected(settings, started, monkeypatch):
+    def cannot(self, other):
+        raise OSError("no identity")
+
+    monkeypatch.setattr(Path, "samefile", cannot)
+    assert one(settings, "git").detail == "git is not installed"
+    assert not started
+
+
+def test_a_link_in_a_good_folder_that_leads_to_the_configuration_folder(two_folders, started, tmp_path, monkeypatch):
+    _, conf, settings = two_folders
+    other = tmp_path / "other"
+    other.mkdir()
+    name = "git.exe" if os.name == "nt" else "git"
+    plant(conf, tmp_path / "marker", (name,))
+    try:
+        (other / name).symlink_to(conf / name)
+    except OSError:  # Windows lets only some users make a link: then the answer of resolve stands for it
+        plant(other, tmp_path / "marker", (name,))
+        real = Path.resolve
+        monkeypatch.setattr(
+            Path, "resolve", lambda self, **kwargs: conf / name if self == other / name else real(self, **kwargs)
+        )
+    monkeypatch.setenv("PATH", str(other))
+    assert one(settings, "git").detail == "git is not installed"
+    assert not started
+
+
+@needs_git
+@pytest.mark.skipif(os.name != "nt", reason="only Windows takes a name in any case for the same file")
+def test_a_tracked_file_is_found_in_any_case_on_windows(project):
+    (project / ".ENV").write_text("K=hunter2\n", encoding="utf-8")
+    (project / "config.toml").rename(project / "Config.toml")
+    git(project, "init", "-q")
+    git(project, "add", "-f", ".ENV", "Config.toml")
+    finding = one(load_settings("config.toml"), "git")
+    assert finding.status == "problem"
+    assert '"Config.toml"' in finding.detail
+    assert '".ENV"' in finding.detail
+
+
+@needs_git
+def test_the_file_monitor_of_the_repository_is_not_run(repository):
+    # The other things that a repository can configure to run are out of the reach of `ls-files`: it writes no index,
+    # so no hook runs, and it starts no pager when its output is not a terminal. The options stay as a second guard.
     marker = repository.parent / f"{repository.name}-marker"
-    hooks = repository / "hooks"
-    hooks.mkdir()
-    command = f'echo ran > "{marker.as_posix()}"'
-    (hooks / "post-index-change").write_text(f"#!/bin/sh\n{command}\n", encoding="utf-8")
-    (hooks / "post-index-change").chmod(0o755)
-    for key, value in (
-        ("core.fsmonitor", command),
-        ("core.hooksPath", hooks.as_posix()),
-        ("core.pager", command),
-        ("pager.ls-files", command),
-    ):
-        git(repository, "config", key, value)
+    git(repository, "config", "core.fsmonitor", f'echo ran > "{marker.as_posix()}"')
     assert one(load_settings(), "git").status == "problem"
     assert not marker.exists()
+
+
+@pytest.fixture
+def partial_clone(repository):
+    """A sparse index whose missing folder git fetches with the program that the repository names."""
+    (repository / "kept").mkdir()
+    (repository / "left").mkdir()
+    for folder in ("kept", "left"):
+        (repository / folder / "file").write_text(folder, encoding="utf-8")
+    git(repository, "add", "kept", "left")
+    git(repository, "-c", "user.name=test", "-c", "user.email=test@localhost", "commit", "-qm", "folders")
+    git(repository, "sparse-checkout", "set", "--cone", "--sparse-index", "kept")
+    command = [GIT or "git", "-C", str(repository), "rev-parse", "HEAD:left"]
+    tree = subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()  # ruff: ignore[subprocess-without-shell-equals-true]
+    missing = repository / ".git" / "objects" / tree[:2] / tree[2:]
+    missing.chmod(0o644)
+    missing.unlink()
+    marker = repository.parent / f"{repository.name}-fetched"
+    for key, value in (
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", "ssh://nowhere.invalid/x"),
+        ("core.sshCommand", f'echo ran > "{marker.as_posix()}" #'),
+    ):
+        git(repository, "config", key, value)
+    return marker
+
+
+@needs_git
+@pytest.mark.parametrize(
+    ("removed", "fetched"),
+    [
+        ((), False),
+        (("GIT_NO_LAZY_FETCH",), False),
+        (("GIT_ALLOW_PROTOCOL",), False),
+        (("GIT_NO_LAZY_FETCH", "GIT_ALLOW_PROTOCOL"), True),  # proves that the fetch can be reached
+    ],
+    ids=["both", "protocol alone", "no lazy fetch alone", "neither"],
+)
+def test_each_guard_against_a_fetch_holds_alone(partial_clone, monkeypatch, removed, fetched):
+    real = subprocess.Popen
+
+    def without(args, **kwargs):
+        if "ls-files" in args:
+            kwargs["env"] = {name: value for name, value in kwargs["env"].items() if name not in removed}
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", without)
+    check_machine(load_settings(), (check_git,))
+    assert partial_clone.exists() is fetched
 
 
 # --- the command ---

@@ -5,11 +5,12 @@ Overview for LLMs: [`llms.txt`](llms.txt) · full reference: [`llms-full.txt`](l
 
 ## State of the project
 
-**Design approved on 2026-12-24; milestone M0a is being built on a branch.** What exists today is the package skeleton (version and
-errors), the compute backend, the configuration schema and loading, the commands `--version`, `config show | diff | profile` and
-`doctor` (the repair of the file and the checks of the machine),
-internal helpers, the tooling and the tests; everything else is planned. Package
-code follows the plan of the current milestone. When this changes, change this section, `llms.txt` and `llms-full.txt` in the same commit.
+**Design approved on 2026-12-24; milestone M0a is complete, M0b is next.** What exists today is the package skeleton (version and
+errors), the compute backend, the normal distribution functions, the configuration (schema, loading, `.env`), the commands
+`--version`, `init`, `config show | diff | profile` and `doctor` (the repair of the file and the checks of the machine), the time
+vocabulary and the table schemas (`models.py`), the dated specifications of instruments (`instruments.py`), internal helpers, the
+tooling and the tests; everything else is planned. Package code follows the plan of the current milestone. When this
+changes, change this section, `llms.txt`, `llms-full.txt` and `README.md` in the same commit.
 
 ## Read first (in this order)
 

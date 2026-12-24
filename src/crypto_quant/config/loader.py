@@ -21,6 +21,17 @@ from crypto_quant.config.schema import SCHEMA, Issue, Schema, validate
 from crypto_quant.config.secrets import Env, read_env
 from crypto_quant.errors import ConfigError, ConfigMissingError
 
+__all__ = [
+    "ConfigInvalidError",
+    "Settings",
+    "load_settings",
+    "locate",
+    "parse_text",
+    "profile_text",
+    "read_document",
+    "target",
+]
+
 CONFIG_ENV = "CRYPTO_QUANT_CONFIG"
 _AT_LINE = re.compile(r"\(at line (\d+), column \d+\)$")
 _BACKSLASH_IN_DOUBLE_QUOTES = re.compile(r'"[^"]*\\')
@@ -78,6 +89,23 @@ class Settings:
         return self.source.parent / _expand(value, f"{name} of {self.source}")
 
 
+def target(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Path:
+    """Name the configuration file that is meant, whether or not it exists.
+
+    Args:
+        path: The file that the caller names, or None.
+        environ: The real environment; an empty variable counts as not set.
+        cwd: The folder where relative names start.
+
+    Returns:
+        The argument, else ``CRYPTO_QUANT_CONFIG``, else ``./config.toml``. A ``~`` without a known home folder
+        is a ``ConfigError``.
+    """
+    named = path if path is not None else environ.get(CONFIG_ENV) or None
+    what = CONFIG_ENV if path is None else "the name of the configuration file"
+    return cwd / _expand("config.toml" if named is None else named, what)
+
+
 def locate(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Path:
     """Find the configuration file: the argument, then ``CRYPTO_QUANT_CONFIG``, then ``./config.toml``.
 
@@ -95,9 +123,7 @@ def locate(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Pa
         ConfigMissingError: There is no file there.
         ConfigError: The system refuses to look at the file, or the home folder of a ``~`` is unknown.
     """
-    named = path if path is not None else environ.get(CONFIG_ENV) or None
-    what = CONFIG_ENV if path is None else "the name of the configuration file"
-    source = cwd / _expand("config.toml" if named is None else named, what)
+    source = target(path, environ, cwd)
     failure = None
     found = False
     try:
@@ -108,7 +134,7 @@ def locate(path: str | Path | None, environ: Mapping[str, str], cwd: Path) -> Pa
         raise ConfigError(failure)
     if found:
         return source
-    if path is None and named is not None:
+    if path is None and environ.get(CONFIG_ENV):
         where = f"{CONFIG_ENV} names {source}, which is not a file"
     else:
         where = f"no configuration file {source}"

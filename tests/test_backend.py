@@ -77,7 +77,7 @@ def test_unknown_device_names_the_valid_ones(name):
 
 def test_cuda_without_cupy_names_the_extra(no_cupy):
     assert not gpu_available()
-    with pytest.raises(DependencyError, match=r"PyCryptoQuant\[gpu\]"):
+    with pytest.raises(DependencyError, match="in the source checkout, run `uv sync --inexact --extra gpu`"):
         array_module("cuda")
 
 

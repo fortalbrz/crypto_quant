@@ -1,5 +1,7 @@
 """What ``crypto-quant doctor`` does: repair a configuration file, write a file safely, check the machine.
 
+``init`` writes its new files with :func:`create_file`.
+
 :func:`repair` is pure. It never changes a protected key, and it checks each of its edits: the new text must hold
 the old data with exactly the intended change, or the edit is dropped and the issue is left to the user.
 
@@ -31,7 +33,7 @@ from crypto_quant.config._machine import CHECKS, Check, Finding, check_compute, 
 from crypto_quant.config.loader import parse_text
 from crypto_quant.config.reference import differences
 from crypto_quant.config.schema import CLOSE_MATCH, Issue, Key, Schema, join_path, split_path, statements, validate
-from crypto_quant.errors import ConfigError, ConfigMissingError
+from crypto_quant.errors import ConfigError, ConfigExistsError, ConfigMissingError
 
 __all__ = [
     "CHECKS",
@@ -41,7 +43,9 @@ __all__ = [
     "Finding",
     "Repair",
     "check_compute",
+    "check_free",
     "check_machine",
+    "create_file",
     "read_bytes",
     "repair",
     "write_atomic",
@@ -110,6 +114,61 @@ def repair(text: str, schema: Schema, profile: str) -> Repair:
     left = validate(data, new, schema)
     meant = _misspelled(left)
     return Repair(new, tuple(changes), tuple(_explain(issue, schema, data, meant) for issue in left))
+
+
+def check_free(path: Path) -> None:
+    """Make sure that a new file can be written at a path: nothing is there, and its folder exists.
+
+    A file, a folder or a link that is there, even a broken one, is a ``ConfigExistsError``.
+
+    Args:
+        path: Where the file would be.
+
+    Raises:
+        ConfigError: There is no such folder; none is created.
+    """
+    if os.path.lexists(path):
+        raise _in_the_way(path)
+    if not os.path.isdir(path.parent):  # ruff: ignore[os-path-isdir]  (never raises)
+        raise ConfigError(f"there is no folder {path.parent}; init creates none. Create it first.")
+
+
+def create_file(path: Path, data: bytes, mode: int = 0o666) -> None:
+    """Write a new file; whatever is already there stays as it is.
+
+    Something in the way is a ``ConfigExistsError``; a write that the system refuses is a ``ConfigError``, and
+    nothing is left behind.
+
+    Args:
+        path: The new file.
+        data: Its content, written as it is.
+        mode: The rights of the file from its first byte, less those that the system takes away.
+    """
+    # O_EXCL alone is not enough: on Windows it goes through a broken link and creates the target.
+    if os.path.lexists(path):
+        raise _in_the_way(path)
+    failure: ConfigError | None = None
+    created = written = False
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode)
+        created = True
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        written = True
+    except OSError as error:  # Windows does not say FileExistsError for a folder
+        taken = not created and os.path.lexists(path)
+        failure = _in_the_way(path) if taken else ConfigError(f"cannot write {path}: {error.strerror}.")
+    finally:
+        if created and not written:  # a part of a file would pass for the whole one
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:  # the first failure is the one to report
+                if failure:
+                    failure = ConfigError(f"{failure} A part of the file was left at {path}: remove it.")
+    if failure:
+        raise failure
 
 
 def write_atomic(path: Path, data: bytes) -> None:
@@ -191,6 +250,20 @@ def write_with_backup(source: Path, text: str, now: datetime) -> Path:
         raise failure
     write_atomic(source, text.encode("utf-8"))
     return backup
+
+
+def _in_the_way(path: Path) -> ConfigExistsError:
+    """Say what is at a path where a new file should go."""
+    if os.path.isdir(path):  # ruff: ignore[os-path-isdir]  (never raises)
+        what = "a folder"
+    elif os.path.islink(path) and not os.path.exists(path):  # ruff: ignore[os-path-islink, os-path-exists]
+        what = "a broken link"
+    else:
+        what = "a file"
+    return ConfigExistsError(
+        f"there is already {what} at {path}; init never overwrites. `crypto-quant doctor` checks and repairs "
+        "a configuration file that is there."
+    )
 
 
 def _replace_file(target: Path, data: bytes) -> None:

@@ -1,4 +1,4 @@
-"""``crypto-quant config`` and ``doctor``: show the file, compare it, repair it, check the machine (private)."""
+"""``crypto-quant init``, ``config`` and ``doctor``: write the file, show it, repair it, check the machine (private)."""
 
 from __future__ import annotations
 
@@ -7,22 +7,50 @@ import json
 import os
 import sys
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, replace
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import pandas as pd
 import typer
 
 from crypto_quant import _ui
 from crypto_quant.cli._app import ConfigOption, app, guard, interactive
-from crypto_quant.config.doctor import Finding, Repair, check_machine, read_bytes, repair, write_with_backup
-from crypto_quant.config.loader import ConfigInvalidError, load_settings, locate, profile_text, read_document
+from crypto_quant.config.doctor import (
+    Finding,
+    Repair,
+    check_free,
+    check_machine,
+    create_file,
+    read_bytes,
+    repair,
+    write_with_backup,
+)
+from crypto_quant.config.loader import ConfigInvalidError, load_settings, locate, profile_text, read_document, target
 from crypto_quant.config.reference import differences, plain
 from crypto_quant.config.schema import SCHEMA, Issue, validate
-from crypto_quant.errors import ConfigError
+from crypto_quant.config.wizard import (
+    Answers,
+    build_config,
+    default_answers,
+    env_template,
+    extras_for,
+    problem_with,
+    unusable_names,
+)
+from crypto_quant.errors import ConfigError, ConfigMissingError
+from crypto_quant.models import SystemClock
+
+FIRST_QUESTION = "What do you want to do (study, paper or live)"
+SAME_FILE = 'study and paper write the same file in this version: mode = "paper".'
+LIVE_EXPLAINED = (
+    "live sends real orders with real money, and this version cannot send any order. Choose study or paper."
+)
+DEMO_EXPLAINED = (
+    "demo sends orders to the test system of an exchange, and this version cannot send any order. "
+    "Choose study or paper."
+)
 
 config_app = typer.Typer(help="Look at the configuration.", no_args_is_help=True)
 app.add_typer(config_app, name="config")
@@ -30,11 +58,24 @@ app.add_typer(config_app, name="config")
 JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON document.")]
 
 
+@app.command()
+def init(
+    config: ConfigOption = None,
+    defaults: Annotated[bool, typer.Option("--defaults", help="Write the shipped profile and ask nothing.")] = False,
+) -> None:
+    """Write a first configuration file. It asks before it writes and never overwrites."""
+    with guard():
+        source = target(config, os.environ, Path.cwd())
+        _write_config(source, ask=not defaults)
+    option = "" if config is None else f' --config "{source}"'
+    _ui.info(f"next: crypto-quant doctor{option}")
+
+
 @config_app.command()
 def show(config: ConfigOption = None, as_json: JsonOption = False) -> None:
     """Show the values of your configuration file."""
     with guard():
-        settings = load_settings(config)
+        settings = load_settings(_located(config, may_offer=not as_json))
     if as_json:
         _print_json({"source": str(settings.source), "values": plain(settings.values)})
         return
@@ -47,7 +88,7 @@ def show(config: ConfigOption = None, as_json: JsonOption = False) -> None:
 def diff(config: ConfigOption = None, as_json: JsonOption = False) -> None:
     """Show where your configuration differs from the shipped profile."""
     with guard():
-        settings = load_settings(config)
+        settings = load_settings(_located(config, may_offer=not as_json))
         found = differences(settings.values, tomllib.loads(profile_text()))
     if as_json:
         _print_json([{"key": path, "yours": yours, "shipped": shipped} for path, yours, shipped in found])
@@ -76,7 +117,7 @@ def doctor(
 ) -> None:
     """Repair the configuration file and check the machine. It shows the changes and asks before it writes."""
     with guard():
-        source = locate(config, os.environ, Path.cwd())
+        source = _located(config, may_offer=not (check or as_json))
         if as_json:
             _report_json(source)
             return
@@ -86,6 +127,116 @@ def doctor(
             _ui.info("the checks of the machine are skipped: they need a valid file")
             raise
         _report_machine(check_machine(load_settings(source)))
+
+
+def _located(config: Path | None, *, may_offer: bool) -> Path:
+    """Find the configuration file; in a terminal, offer to write a missing one with ``init``."""
+    try:
+        return locate(config, os.environ, Path.cwd())
+    except ConfigMissingError as error:
+        missing = error
+    source = target(config, os.environ, Path.cwd())
+    if not (may_offer and interactive()) or os.path.lexists(source):
+        raise missing
+    try:
+        agreed = _confirm(f"There is no file {source}. Run `init` to write it now?")
+    except typer.Abort:  # the input has ended: the null device of Windows passes for a terminal
+        typer.echo()
+        agreed = False
+    if not agreed:
+        raise missing
+    _write_config(source, ask=True)
+    return source
+
+
+def _write_config(source: Path, *, ask: bool) -> None:
+    """Do what ``init`` does for one file: ask, show, confirm and write."""
+    check_free(source)  # before the first question
+    _ui.info(f"file: {source}")
+    env = source.parent / ".env"
+    try:
+        answers = _ask_answers() if ask else default_answers()
+        text = build_config(answers)
+        for path in unusable_names(text):
+            _ui.warn(f"{path} cannot be the name of a variable; write the name there, never the key itself.")
+        template = env_template(text)
+        if ask:
+            _ui.info("the file:")
+            typer.echo(text, nl=False)
+            if not _confirm("Write this file?"):
+                _ui.problem("nothing was written")
+                raise typer.Exit(1)
+        with_env = (
+            ask
+            and bool(template)
+            and not os.path.lexists(env)
+            and _confirm(f"The file names variables. Create {env} with empty names?")
+        )
+    except typer.Abort:  # the input has ended, or Ctrl+C
+        typer.echo()
+        _ui.problem("nothing was written")
+        raise typer.Exit(1) from None
+    create_file(source, text.encode("utf-8"))
+    _ui.ok(f"written: {source}")
+    if with_env:
+        create_file(env, template.encode("utf-8"), 0o600)
+        _ui.ok(f"written: {env}; type the values yourself")
+    for extra in extras_for(answers):
+        _ui.info(f"this setup needs the extra {extra}: in the source checkout, run `uv sync --inexact --extra {extra}`")
+
+
+def _ask_answers() -> Answers:
+    """Ask for each choice until the schema accepts it."""
+    defaults = default_answers()
+    _ui.info(SAME_FILE)
+    while (goal := _answer(FIRST_QUESTION, defaults.goal).lower()) not in {"study", "paper"}:
+        _ui.warn({"live": LIVE_EXPLAINED, "demo": DEMO_EXPLAINED}.get(goal, "write study or paper."))
+    answers = replace(defaults, goal=cast("Any", goal))
+    store = answers.store
+    answers = _ask_key("paths.store", store, lambda typed: replace(answers, store=_unquoted(typed) or store))
+    answers = _ask_key("compute.device", answers.device, lambda typed: replace(answers, device=cast("Any", typed)))
+    return _ask_key("compute.n_jobs", str(answers.n_jobs), lambda typed: replace(answers, n_jobs=_number(typed)))
+
+
+def _ask_key(path: str, default: str, change: Callable[[str], Answers]) -> Answers:
+    table, key = path.split(".")
+    while True:
+        answers = change(_answer(SCHEMA.tables[table][key].doc, default))
+        problem = problem_with(answers, path)
+        if problem is None:
+            return answers
+        _ui.warn(problem)
+
+
+def _require_input() -> None:
+    """Treat a closed standard input as an ended one; asking would raise ``RuntimeError``."""
+    if sys.stdin is None:
+        raise typer.Abort
+
+
+def _confirm(question: str) -> bool:
+    _require_input()
+    return typer.confirm(question, default=False)
+
+
+def _unquoted(typed: str) -> str:
+    """Take off the pair of quotes around a pasted path, as "Copy as path" of Windows gives it."""
+    if len(typed) > 1 and typed[0] == typed[-1] and typed[0] in {'"', "'"}:
+        return typed[1:-1].strip()
+    return typed
+
+
+def _answer(question: str, default: str) -> str:
+    _require_input()
+    return typer.prompt(question, default=default).strip() or default
+
+
+def _number(typed: str) -> int:
+    """Read a whole number; 0, which the schema refuses, for anything else."""
+    try:
+        return int(typed)
+    except ValueError:  # not a number, or one of more than 4300 digits
+        return 0
 
 
 def _repair_file(source: Path, *, check: bool) -> None:
@@ -111,7 +262,7 @@ def _repair_file(source: Path, *, check: bool) -> None:
     if read_bytes(source) != before:
         _ui.error(f"{source} changed while doctor was asking: nothing was written. Run doctor again.")
         raise typer.Exit(3)
-    backup = write_with_backup(source, result.text, datetime.now(UTC))
+    backup = write_with_backup(source, result.text, SystemClock().now())
     _ui.ok(f"written; the old file is {backup}")
     if sys.platform == "win32":
         _ui.info("the file and its backup take the access rights of the folder, not those of the old file")
