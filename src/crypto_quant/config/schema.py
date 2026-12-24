@@ -180,7 +180,7 @@ def _check_file(data: Mapping[str, Any], schema: Schema, today: date) -> Iterato
         for name, key in keys.items():
             if name not in table:
                 yield _missing_key(key, (*parts, name))
-            elif issue := _check_value(table[name], key, _join((*parts, name)), mode, today):
+            elif issue := _check_value(table[name], key, join_path((*parts, name)), mode, today):
                 yield issue
 
     yield from check(data, schema.root, ())
@@ -204,7 +204,7 @@ def _check_file(data: Mapping[str, Any], schema: Schema, today: date) -> Iterato
             if keys is None:
                 yield _unknown(name, table, known, (group,))
             elif not isinstance(table, Mapping):
-                yield _not_a_table(_join((group, name)))
+                yield _not_a_table(join_path((group, name)))
             else:
                 yield from check(table, keys, (group, name))
                 yield from _unknown_names(table, keys, (group, name))
@@ -219,7 +219,7 @@ def _unknown_names(table: Mapping[str, Any], known: Iterable[str], parts: tuple[
 
 def _unknown(name: str, value: object, known: tuple[str, ...], parts: tuple[str, ...]) -> Issue:
     """Report a name the schema does not have. The value and what is inside it are never shown."""
-    path = _join((*parts, name))
+    path = join_path((*parts, name))
     close = difflib.get_close_matches(name, known, n=1, cutoff=0.7)
     suggestion = close[0] if close else None
     is_table = isinstance(value, Mapping)
@@ -233,9 +233,9 @@ def _unknown(name: str, value: object, known: tuple[str, ...], parts: tuple[str,
 
 
 def _missing_key(key: Key, parts: tuple[str, ...]) -> Issue:
-    path = _join(parts)
-    where = f"in the table [{_join(parts[:-1])}]" if parts[:-1] else "above the first table header"
-    message = f"{path} is missing. Add a line `{_join(parts[-1:])} = ...` {where}; the value is {_expected(key)}."
+    path = join_path(parts)
+    where = f"in the table [{join_path(parts[:-1])}]" if parts[:-1] else "above the first table header"
+    message = f"{path} is missing. Add a line `{join_path(parts[-1:])} = ...` {where}; the value is {_expected(key)}."
     return Issue("missing_key", path, None, message)
 
 
@@ -333,7 +333,7 @@ def _expected(key: Key, *, unset: bool = True) -> str:
     return words
 
 
-def _join(parts: tuple[str, ...]) -> str:
+def join_path(parts: tuple[str, ...]) -> str:
     """Write a path as TOML would, quoting the names that need it."""
     return ".".join(part if _BARE_NAME.fullmatch(part) else json.dumps(part, ensure_ascii=False) for part in parts)
 
