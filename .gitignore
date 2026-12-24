@@ -179,3 +179,10 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+# Vendor data, caches and file drops are never committed
+data/cache/
+data/vendor/
+data/drop/
+# Local working notes and reports of agents, remote GPU runs
+.superpowers/
+build/gpu-runs/
