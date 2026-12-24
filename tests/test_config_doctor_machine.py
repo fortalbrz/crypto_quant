@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 from typing import NamedTuple
 
 import pytest
@@ -248,8 +250,8 @@ def test_no_repository(settings):
     assert "could not" not in finding.detail
 
 
-def test_no_git(settings, monkeypatch):
-    monkeypatch.setattr(shutil, "which", lambda name: None)
+def test_no_git(settings, project, monkeypatch):
+    monkeypatch.setenv("PATH", str(project / "nothing"))
     finding = one(settings, "git")
     assert (finding.status, finding.detail) == ("ok", "git is not installed")
 
@@ -272,7 +274,7 @@ def test_git_that_fails_says_that_it_could_not_check(settings, monkeypatch, outc
             raise outcome
         return outcome
 
-    monkeypatch.setattr(shutil, "which", lambda name: "git")
+    monkeypatch.setattr(_machine, "_find_git", lambda path, avoid: "git")
     monkeypatch.setattr(subprocess, "run", fake)
     monkeypatch.setenv("GIT_DIR", "elsewhere")
     finding = one(settings, "git")
@@ -308,6 +310,137 @@ def test_no_env_file_no_finding(settings):
 def test_the_rights_are_not_checked_on_windows(project):
     (project / ".env").write_text("K=x\n", encoding="utf-8")
     assert not found(load_settings(), ".env")
+
+
+# --- which git is run, and what it may do ---
+
+
+@pytest.fixture
+def two_folders(tmp_path, monkeypatch):
+    """A working folder and, apart from it, the folder of the configuration file."""
+    # With this variable Windows does not look in the current folder first, and the fault would not show here.
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    work, conf = tmp_path / "work", tmp_path / "conf"
+    work.mkdir()
+    conf.mkdir()
+    (conf / "config.toml").write_text(profile_text(), encoding="utf-8")
+    monkeypatch.chdir(work)
+    return work, conf, load_settings(conf / "config.toml")
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """Every program that is started, with its arguments; it still runs."""
+    calls = []
+    real = subprocess.run
+
+    def spy(args, **kwargs):
+        calls.append((args, kwargs))
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", spy)
+    return calls
+
+
+def plant(folder, marker, names=("git", "git.bat", "git.cmd", "git.exe")):
+    """Put programs named git into a folder; each that can run leaves ``marker`` behind."""
+    for name in names:
+        path = folder / name
+        if name == "git":
+            path.write_text(f'#!/bin/sh\necho ran > "{marker}"\n', encoding="utf-8")
+        elif name == "git.exe":
+            path.write_bytes(b"not a program")
+        else:
+            path.write_text(f'@echo ran> "{marker}"\n', encoding="utf-8")
+        path.chmod(0o755)
+
+
+ENTRIES = {
+    "empty": "nothing" + os.pathsep,
+    "dot": ".",
+    "relative": "../conf",
+    "current folder": "{work}",
+    "configuration folder": "{conf}",
+    "another spelling": "{work}/../conf",
+}
+
+
+@pytest.mark.parametrize("planted", [("git", "git.bat"), ("git", "git.bat", "git.cmd", "git.exe")], ids=["bat", "all"])
+@pytest.mark.parametrize("entry", ENTRIES.values(), ids=ENTRIES.keys())
+def test_a_git_planted_beside_the_project_is_never_run(two_folders, started, tmp_path, monkeypatch, entry, planted):
+    work, conf, settings = two_folders
+    marker = tmp_path / "marker"
+    plant(work, marker, planted)
+    plant(conf, marker, planted)
+    monkeypatch.setenv("PATH", entry.format(work=work, conf=conf))
+    finding = one(settings, "git")
+    assert not marker.exists()
+    assert not started
+    assert (finding.status, finding.detail) == ("ok", "git is not installed")
+
+
+def test_a_link_to_the_configuration_folder_is_rejected_too(two_folders, started, tmp_path, monkeypatch):
+    _, conf, settings = two_folders
+    if os.name == "nt":  # a junction needs no right of its own, as a link does
+        importlib.import_module("_winapi").CreateJunction(str(conf), str(tmp_path / "link"))
+    else:
+        (tmp_path / "link").symlink_to(conf, target_is_directory=True)
+    plant(conf, tmp_path / "marker")
+    monkeypatch.setenv("PATH", str(tmp_path / "link"))
+    assert one(settings, "git").detail == "git is not installed"
+    assert not (tmp_path / "marker").exists()
+    assert not started
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows runs a batch file by its name")
+def test_only_git_exe_is_accepted_on_windows(two_folders, started, tmp_path, monkeypatch):
+    other = tmp_path / "other"
+    other.mkdir()
+    plant(other, tmp_path / "marker", ("git", "git.bat", "git.cmd"))
+    monkeypatch.setenv("PATH", str(other))
+    assert one(two_folders[2], "git").detail == "git is not installed"
+    assert not started
+
+
+@needs_git
+def test_the_git_of_the_path_is_run_past_planted_ones(two_folders, started, tmp_path, monkeypatch):
+    work, conf, settings = two_folders
+    plant(work, tmp_path / "marker")
+    plant(conf, tmp_path / "marker")
+    real = str(Path(GIT or "git").parent)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", str(conf), real]))
+    assert one(settings, "git").status == "ok"
+    assert not (tmp_path / "marker").exists()
+    ((args, kwargs),) = started
+    assert Path(args[0]).samefile(GIT or "git")
+    assert kwargs["env"]["PATH"] == real  # git itself looks for programs in the same places only
+
+
+@needs_git
+def test_git_gets_no_variable_that_it_does_not_need(settings, started, monkeypatch):
+    monkeypatch.setenv("EXCHANGE_API_SECRET", "hunter2")
+    assert one(settings, "git").status == "ok"
+    ((_, kwargs),) = started
+    assert "hunter2" not in kwargs["env"].values()
+
+
+@needs_git
+def test_nothing_that_the_repository_configures_is_run(repository):
+    marker = repository.parent / f"{repository.name}-marker"
+    hooks = repository / "hooks"
+    hooks.mkdir()
+    command = f'echo ran > "{marker.as_posix()}"'
+    (hooks / "post-index-change").write_text(f"#!/bin/sh\n{command}\n", encoding="utf-8")
+    (hooks / "post-index-change").chmod(0o755)
+    for key, value in (
+        ("core.fsmonitor", command),
+        ("core.hooksPath", hooks.as_posix()),
+        ("core.pager", command),
+        ("pager.ls-files", command),
+    ):
+        git(repository, "config", key, value)
+    assert one(load_settings(), "git").status == "problem"
+    assert not marker.exists()
 
 
 # --- the command ---

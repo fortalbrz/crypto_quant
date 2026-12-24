@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from crypto_quant.backend import array_module
@@ -24,9 +25,30 @@ from crypto_quant.errors import CryptoQuantError
 # Below this free space of the store: a warning. M0c replaces it with [recorder] min_free_gb.
 MIN_FREE_BYTES = 5 * 10**9
 GIT_TIMEOUT_SECONDS = 10
-# Variables that would make git look at another repository, or read the names of the files in another way.
-_GIT_REDIRECTS = frozenset(
-    {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_LITERAL_PATHSPECS", "GIT_ICASE_PATHSPECS"}
+# What git gets of the environment: enough to find itself, the user and the user's configuration. No secret of the
+# user, and nothing such as GIT_DIR that makes it look at another repository. PATH is added apart.
+_GIT_ENVIRON = frozenset(
+    {
+        "APPDATA",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_NOSYSTEM",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+        "HOME",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "USERPROFILE",
+        "WINDIR",
+        "XDG_CONFIG_HOME",
+    }
 )
 _USUAL_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
 
@@ -93,19 +115,30 @@ def store(settings: Settings) -> Iterator[Finding]:
 
 def git(settings: Settings) -> Iterator[Finding]:
     """Ask git whether it tracks the configuration file or the ``.env`` beside it."""
-    program = shutil.which("git")
+    # The two folders may come from somebody else: a program in them is not the git of the user.
+    avoid = frozenset({Path.cwd().resolve(), settings.source.parent.resolve()})
+    path = _trusted_path(avoid)
+    program = _find_git(path, avoid)
     if program is None:
         yield Finding("git", "ok", "git is not installed")
         return
     magic = ":(literal,icase)" if os.name == "nt" else ":(literal)"
     names = (settings.source.name, ".env")
-    environ = {name: value for name, value in os.environ.items() if name.upper() not in _GIT_REDIRECTS}
-    # No lock that git could do without, no question, and messages that are not translated.
-    environ |= {"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"}
+    environ = {name: value for name, value in os.environ.items() if name.upper() in _GIT_ENVIRON}
+    environ |= {
+        "PATH": os.pathsep.join(path),
+        "LC_ALL": "C",  # messages that are not translated
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_TERMINAL_PROMPT": "0",
+        # A partial clone must not fetch: its configuration can name the program that does it.
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_ALLOW_PROTOCOL": "",
+    }
+    # What the configuration of the repository could make git run: the file monitor, hooks and a pager.
+    safe = ["--no-pager", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}"]
     try:
         done = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
-            # core.fsmonitor can name a program in the configuration of the repository: it is not run.
-            [program, "-c", "core.fsmonitor=false", "ls-files", "-z", "--", *(magic + name for name in names)],
+            [program, *safe, "ls-files", "-z", "--", *(magic + name for name in names)],
             cwd=settings.source.parent,
             env=environ,
             stdin=subprocess.DEVNULL,
@@ -164,6 +197,45 @@ def check_machine(settings: Settings, checks: Iterable[Check] = CHECKS) -> tuple
             name = getattr(check, "__name__", type(check).__name__)
             found.append(Finding(name, "problem", f"the check failed: {type(error).__name__}"))
     return tuple(found)
+
+
+def _trusted_path(avoid: frozenset[Path]) -> list[str]:
+    """Return the entries of PATH that are full paths of folders other than the ones to avoid.
+
+    An empty or relative entry means the current folder or one below it.
+    """
+    trusted = []
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        folder = Path(entry.strip('"') if os.name == "nt" else entry)
+        if folder.is_absolute() and (real := _resolve(folder)) is not None and real not in avoid:
+            trusted.append(str(folder))
+    return trusted
+
+
+def _find_git(path: list[str], avoid: frozenset[Path]) -> str | None:
+    """Find git by the full name of each candidate.
+
+    ``shutil.which`` is not used: on Windows it looks in the current folder first and takes a ``git.bat``.
+    """
+    name = "git.exe" if os.name == "nt" else "git"
+    for folder in path:
+        candidate = Path(folder, name)
+        try:
+            # A link in a good folder may point into one to avoid.
+            found = candidate.is_file() and os.access(candidate, os.X_OK) and candidate.resolve().parent not in avoid
+        except OSError:  # such as a folder of PATH that may not be searched
+            continue
+        if found:
+            return str(candidate)
+    return None
+
+
+def _resolve(folder: Path) -> Path | None:
+    """Return the real path of a folder, or None when the system does not say."""
+    try:
+        return folder.resolve()
+    except (OSError, RuntimeError):  # RuntimeError: links that point at each other
+        return None
 
 
 def _named_variables(table: Mapping[str, Any], parts: tuple[str, ...]) -> Iterator[tuple[str, str]]:
