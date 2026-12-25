@@ -362,3 +362,9 @@ def test_a_plugin_cannot_replace_a_built_in_name(monkeypatch, caplog):
     plugins(monkeypatch, synthetic=entry())
     assert providers()["synthetic"] is before
     assert "synthetic" in caplog.text
+
+
+@pytest.mark.parametrize("table", [None, {"enabled": False}])
+def test_every_message_says_that_only_the_user_accepts_terms(table):
+    with pytest.raises(ProviderDisabledError, match="Only you may accept terms"):
+        build("keyed", settings_with(table, "keyed"), {"keyed": entry()})

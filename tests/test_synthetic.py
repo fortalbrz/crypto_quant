@@ -554,3 +554,19 @@ def test_the_license_of_the_repository_is_there():
 
 
 STORED_CLOSE = 142.82020770869664
+
+
+def test_an_end_beyond_the_world_leaves_no_silent_hole():
+    short = make(days=30, now=D0 + 70 * DAY)
+    world_end = D0 + 30 * DAY
+    ccc = Specs(make(days=30, now=world_end).instruments().frame).only("synthetic:perp:CCCUSDX")
+    batch = short.bars(ccc, "trade", "1h", D0 + 29 * DAY, D0 + 62 * DAY)
+    assert len(batch.frame) == 24
+    assert holes(batch) == [(world_end, D0 + 62 * DAY, "empty")]
+
+
+def test_a_chain_of_expired_options_says_so():
+    now = D0 + 130 * DAY
+    batch = make(days=150, now=now).option_chain("AAA")
+    assert batch.frame.empty
+    assert holes(batch) == [(now, now, "retired")]

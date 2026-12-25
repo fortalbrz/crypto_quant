@@ -458,10 +458,10 @@ def _nothing(table: str, low: int, high: int, detail: str) -> Batch:
     return Batch(empty_frame(table), _gaps([(low, high, "empty", detail)]))
 
 
-def _no_snapshot(table: str, now: int, detail: str) -> Batch:
+def _no_snapshot(table: str, now: int, detail: str, reason: GapReason = "empty") -> Batch:
     """A snapshot without a row: its gap is the instant that was asked."""
     stamp = _instant(now)
-    return Batch(empty_frame(table), (Gap(stamp, stamp, "empty", detail),))
+    return Batch(empty_frame(table), (Gap(stamp, stamp, reason, detail),))
 
 
 class SyntheticProvider:
@@ -521,11 +521,11 @@ class SyntheticProvider:
         known = self._known(now)
         limit = known + 1 if stamped else known - (known - self.world._first) % _HOUR  # the first instant without a row
         pieces: list[tuple[int, int, GapReason, str]] = [(low, min(high, born), "empty", "not listed yet")]
-        if died is not None and died <= now:
+        if died is not None and died <= known:
             gone = died + 1 if stamped else died
             pieces.append((max(low, gone), high, "retired", ""))
         else:
-            pieces.append((max(low, born, limit), high, "empty", "after the clock"))
+            pieces.append((max(low, born, limit), high, "empty", "after the clock or the world"))
         if outage:
             down, up = (self.world._first + hour * _HOUR for hour in _OUTAGE)
             last = min(high, up, limit, high if died is None else died)
@@ -751,6 +751,8 @@ class SyntheticProvider:
             return _no_snapshot("option_quotes", now, "this asset has no options")
         chain = self.world._chain
         alive = chain["expiry"] > now
+        if not alive.any():
+            return _no_snapshot("option_quotes", now, "every option has expired", "retired")
         hour = (now - self.world._first) // _HOUR  # the number of complete hours
         spot = self.world._spot[hour - 1] if hour else self.world._first_spot
         years = (chain["expiry"][alive] - now) / _YEAR

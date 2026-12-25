@@ -69,7 +69,7 @@ assert isinstance(caught, BackendError)
 assert str(caught) == "unknown device 'tpu'; expected one of cpu, cuda"
 ```
 
-Missing market data will not be an error. A provider will return the rows that it has, and a list of [gaps](#crypto_quantmodels).
+Missing market data is not an error. A provider returns the rows that it has, and a list of [gaps](#crypto_quantmodels).
 
 ## Contents
 
@@ -744,7 +744,7 @@ assert np.allclose(erfc([0.0, 1.0], cpu), [1.0, 0.1572992])
 
 ### crypto_quant.models
 
-The time vocabulary, the columns of each table, and the values that providers will return. The design lists
+The time vocabulary, the columns of each table, and the values that providers return. The design lists
 [the time columns](superpowers/specs/2026-12-24-crypto-quant-design.md#61-time-vocabulary) and
 [every table](superpowers/specs/2026-12-24-crypto-quant-design.md#63-tables). The [store](#crypto_quantstorage) keeps them.
 
@@ -853,7 +853,7 @@ assert message == "table bars: missing column 'close'"
 
 **`Batch(frame: pd.DataFrame, gaps: tuple[Gap, ...] = (), downloads: tuple[Download, ...] = ())`**
 
-What a provider will return: the rows, what is missing and what was downloaded. The rows are not checked: pass them to `conform`.
+What a provider returns: the rows, what is missing and what was downloaded. The rows are not checked: pass them to `conform`.
 
 **`Gap(start: datetime, end: datetime, reason: GapReason, detail: str = "")`**
 
@@ -887,7 +887,8 @@ assert "before it starts" in message
 
 ### crypto_quant.instruments
 
-What an instrument was on a date: its tick size, its contract size and its fees. No provider fills it yet, so you write the
+What an instrument was on a date: its tick size, its contract size and its fees. No provider of real data fills it yet; the
+[synthetic market](#crypto_quantproviderssynthetic) does. For another instrument you write the
 specifications yourself.
 
 **`make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str`**
@@ -1111,7 +1112,7 @@ assert message == "no standard fees are known for 'demo', 'spot'"
 
 What you may do with the rows of a source, and values that remember which sources they came from. A source is named by provider and
 endpoint family, such as `demo:archive`. A permission that nobody stated counts as no, and a value whose sources are not known counts
-as private. No provider has a licence record yet, so you write the records yourself. From M1 on the services will enforce them.
+as private. Only the [synthetic market](#crypto_quantproviderssynthetic) has a licence record yet, so you write those of other sources yourself. From M1 on the services will enforce them.
 
 **`Licence(*, storage: str, redistribute: bool = False, publish_charts: bool = False, allow_ml: bool = False, allow_index: bool = False, commercial: bool = False, share_models: bool = False, automated: bool = False, retention: str = "unknown", terms_url: str, read_on: date)`**
 
@@ -1489,6 +1490,10 @@ have is a `SchemaError`.
 The world as a provider of the venue `synthetic`, with the source `synthetic:world`, whose licence allows everything. It serves only
 what was available at `clock.now()`; give it a clock of your own. It has the methods of `InstrumentSource`, `BarSource`,
 `FundingSource`, `OpenInterestSource`, `OptionChainSource`, `TradeSource`, `SeriesSource` and `StatusSource`.
+
+`instruments()` gives every specification known at the clock, so after day 30 the perpetual of `BBB` has two rows. Read them with
+[`Specs`](#crypto_quantinstruments). [`changes`](#crypto_quantinstruments) takes one row for each instrument and refuses such a
+frame.
 
 What the world holds. Days are counted from the start, from 0, and every number is invented.
 

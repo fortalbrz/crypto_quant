@@ -219,7 +219,7 @@ Gap(start, end, reason, detail="")     Download(url, retrieved_at, bytes, sha256
 as_of(frame, t, latency, max_age): among rows with available_at + latency <= t the latest period_end, then the latest
   version with retrieved_at <= t (skipped for pit = "rule"); returns the value and its age; NaN beyond max_age.
 
-# --- tables (models.py) --- [implemented: the schemas; only instruments.py makes rows]
+# --- tables (models.py) --- [implemented: the schemas; rows are made by instruments.py and providers/synthetic.py]
 Tables (key | other columns). Common, except in downloads and coverage: venue, instrument_id (not in series, venue_status and
   asset_daily), source, available_at, first_seen_at, retrieved_at, pit.
   instruments      instrument_id, valid_from | the fields of InstrumentSpec, valid_from_basis (venue, first_seen)
@@ -243,7 +243,7 @@ Tables (key | other columns). Common, except in downloads and coverage: venue, i
 Conventions: prices and sizes float64; missing is NaN, never 0; volatility and rates are fractions; funding above zero means longs pay;
   a year has 365 days; two venues are never spliced into one series.
 
-# --- instruments (instruments.py, instruments.toml) --- [implemented; no provider fetches specifications yet]
+# --- instruments (instruments.py, instruments.toml) --- [implemented; no provider of real data fetches specifications yet]
 instrument_id = "{venue}:{kind}:{symbol}", e.g. "binance:perp:BTCUSDT"; "#2" when a venue reuses a symbol for another coin.
   Venue: a-z 0-9 _. Symbol: as the venue writes it, printable, without ":" "#" and blanks. asset_id joins the same coin across
   venues; a ticker does not.
@@ -281,7 +281,7 @@ AssetMap(reviewed_on, stables, wrapped, tradfi, reused)     load_asset_map() rea
 standard_fees(venue, kind) -> FeeSchedule     lowest tier, no token discount; binance and deribit spot, perp, future, read on
   2026-12-24 (sources in instruments.toml); another pair: DataNotFoundError. Not the fees of an account.
 
-# --- licences (licence.py) --- [implemented; no provider has a record yet; enforcement in services: M1]
+# --- licences (licence.py) --- [implemented; only the synthetic market has a record; enforcement in services: M1]
 Licence(storage, redistribute, publish_charts, allow_ml, allow_index, commercial, share_models, automated, retention, terms_url, read_on)
   Frozen, by keyword. storage = allowed local none; retention = perpetual while_account_open delete_on_cancel unknown.
   An unknown permission is False (retention "unknown"); storage, terms_url and read_on have no default. A permission that is no bool,
@@ -391,6 +391,7 @@ SyntheticProvider(world, clock)     venue synthetic, source synthetic:world (eve
   USDX 0.90 USD on day 45; BBB funding 8 h -> 4 h on day 30; outage day 10 05:00-08:00 (gap in bars, open interest, trades).
   bars "1h" only, "trade" | "mark" | "index" (spot: trade only); series "USDX-USD"; windows [start, end); unknown instrument,
   asset or series: DataNotFoundError; no such data for an instrument: no row and a gap "empty"; after its end: gap "retired".
+  What instruments gives is a history for Specs: after day 30 BBB's perpetual has two rows, which changes() refuses.
 
 # --- providers (providers/) --- [planned: binance, deribit M0c; others M1; databento, tardis M3b; bitstamp, chainlink M5b]
 They fetch from venues and public sources (design 7.2).

@@ -198,11 +198,12 @@ def _allowed(name: str, entry: ProviderEntry, settings: Settings) -> Mapping[str
     path = f"[{join_path(('providers', name))}]"
     terms = 'accept_terms = "YYYY-MM-DD", the day on which you read and accepted its terms'
     if not isinstance(table, Mapping):
-        write = f"enabled = true and {terms}. {_USER_ONLY}" if entry.needs_terms else "enabled = true."
-        raise ProviderDisabledError(f"{name} is not allowed: add the table {path} to {settings.source} with {write}")
+        write = f"enabled = true and {terms}" if entry.needs_terms else "enabled = true"
+        raise ProviderDisabledError(
+            f"{name} is not allowed: add the table {path} to {settings.source} with {write}. {_USER_ONLY}"
+        )
     if table.get("enabled") is not True:
-        advice = f" {_USER_ONLY}" if entry.needs_terms else ""
-        raise ProviderDisabledError(f"{name} is off: write enabled = true in {path} of {settings.source}.{advice}")
+        raise ProviderDisabledError(f"{name} is off: write enabled = true in {path} of {settings.source}. {_USER_ONLY}")
     if entry.needs_terms and not _is_date(table.get("accept_terms")):
         raise ProviderDisabledError(
             f"{name} has terms that are not accepted: write {terms}, in {path} of {settings.source}. {_USER_ONLY}"
