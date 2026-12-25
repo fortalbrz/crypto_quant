@@ -498,6 +498,16 @@ def test_a_licence_needs_an_address():
     assert "ask me" in failures(NoAddress())["source.licence_record"]
 
 
+def test_a_source_has_the_name_of_its_entry():
+    def named(entry):
+        return {r.name: r.detail for r in run_checks(data_checks(SYNTHETIC, PROBE, now=NOW, entry=entry))}
+
+    assert named("synthetic")["source.name"] == ""
+    assert "the name 'synthetic'" in named("other")["source.name"]
+    assert "expected 'other'" in named("other")["source.name"]
+    assert len(named("other")) == len(names(SYNTHETIC)) + 1
+
+
 @pytest.mark.parametrize("basis", ["venue", "first_seen"])
 def test_the_window_before_the_listing(basis):
     class Basis(Counting):

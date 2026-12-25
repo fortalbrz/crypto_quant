@@ -11,6 +11,8 @@ from functools import partial
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, cast
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 import typer
 
@@ -475,6 +477,19 @@ def test_status(project, store):
     assert len(said) == 6
 
 
+def test_a_file_whose_footer_holds_an_impossible_stamp_is_named(project, store):
+    (path,) = store.append("trades", filled_row("trades"))
+    rows = pq.ParquetFile(path).read()
+    at = rows.schema.names.index("period_end")
+    far = pa.array([2**62], pa.int64()).cast(rows.schema.field(at).type)
+    pq.write_table(rows.set_column(at, rows.schema.field(at), far), path)
+    result = run("data", "status")
+    assert result.exit_code == 0, result.output
+    assert lines(result)[-1] == f"unreadable footer: {path}"
+    result = run("data", "licences", "--json")
+    assert result.exit_code == 0, result.output
+
+
 def test_status_of_an_empty_store(project, store):
     result = run("data", "status")
     assert result.exit_code == 0
@@ -686,6 +701,13 @@ def test_a_source_whose_name_cannot_be_read_ends_in_a_message(project, secret, c
     nameless = type("Nameless", (Tape,), {"name": property(refuse)})
     deribit(monkeypatch, factory=lambda *_: nameless())
     hidden(run(*WEEK), caplog)
+
+
+def test_a_source_with_another_name_than_its_entry_is_refused_before_it_is_asked(project, tape, secret, caplog, store):
+    tape.name = f"deribit {SECRET}"
+    result = run(*WEEK)
+    assert "the source of 'deribit' calls itself 'deribit ***'" in hidden(result, caplog, code=3)
+    assert (tape.asked, store.root.exists()) == ([], False)
 
 
 @pytest.mark.parametrize("dry", [(), ("--dry-run",)])

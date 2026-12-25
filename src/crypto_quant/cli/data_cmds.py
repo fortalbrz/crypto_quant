@@ -100,6 +100,11 @@ def fetch(
             with _foreign(settings.env):
                 provider = registry.build(source, settings, {source: entry}, today=today)
                 asked = _Asked(provider, settings.env) if isinstance(provider, TradeSource) else None
+                if asked is not None and asked.name != source:  # the store would have it as another venue
+                    raise ConfigError(
+                        f"the source of {source!r} calls itself {asked.name!r}, so it cannot be used: both names have "
+                        "to be the same. Report this to its author."
+                    )
             if asked is None:
                 _wrong_use(f"{source} is no source of trades")
             try:
@@ -225,9 +230,7 @@ def licences(config: ConfigOption = None, as_json: JsonOption = False) -> None:
             }
             for name, licence in found.items()
         ]
-        for name in sorted(
-            failed.keys() - dict(settings.unchecked)
-        ):  # of the others, loading the settings has said why
+        for name in sorted(failed.keys() - dict(settings.unchecked)):  # loading the settings has said why
             _ui.error(f"plugin {name!r}: {clean(failed[name], settings.env)}")
     if as_json:
         print_json(rows)

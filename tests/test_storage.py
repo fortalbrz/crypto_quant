@@ -1216,6 +1216,30 @@ def test_the_summary_names_a_file_with_an_unreadable_footer(store, bars, damage)
     assert found.venues == ("binance",)
 
 
+@pytest.mark.parametrize("end", ["min", "max"])
+def test_a_flipped_bit_in_the_ends_of_a_footer_is_an_unreadable_footer(store, bars, end):
+    january, _ = store.append("bars", bars)
+    content = january.read_bytes()
+    footer = len(content) - 8 - int.from_bytes(content[-8:-4], "little")
+    at = pq.ParquetFile(january).schema_arrow.names.index(TABLES["bars"].time_column)
+    stamp = getattr(pq.ParquetFile(january).metadata.row_group(0).column(at).statistics, end)
+    said = ((stamp - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)).to_bytes(8, "little")
+    assert said in content[footer:]
+    flipped = said[:-1] + bytes([said[-1] ^ 0x20])  # hundreds of thousands of years
+    january.write_bytes(content[:footer] + content[footer:].replace(said, flipped))
+    found = store.summary("bars")
+    assert (found.unreadable, found.rows) == ((january,), len(bars) - len(one_month(bars)))
+
+
+def test_a_stamp_that_python_cannot_hold_is_an_unreadable_footer_without_statistics_too(store, bars):
+    (path,) = store.append("bars", one_month(bars))
+    rows = pq.ParquetFile(path).read()
+    at = rows.schema.names.index("period_start")
+    far = pa.array([2**62] * len(rows), pa.int64()).cast(rows.schema.field(at).type)
+    pq.write_table(rows.set_column(at, rows.schema.field(at), far), path, write_statistics=False)
+    assert store.summary("bars").unreadable == (path,)
+
+
 def test_a_sound_footer_does_not_clear_a_damaged_file(store, bars):
     (path,) = store.append("bars", one_month(bars))
     _flipped_byte(path)

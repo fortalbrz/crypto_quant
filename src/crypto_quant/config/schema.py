@@ -212,7 +212,9 @@ SCHEMA = Schema(
                 minimum=0,
             ),
             estimate_days=Key("int", "Days that `data fetch` loads before it says how much the rest needs", minimum=1),
-            max_failed_days=Key("int", "Days in a row without an answer after which `data fetch` stops", minimum=1),
+            max_failed_days=Key(
+                "int", "Whole days in a row without an answer for one scope after which `data fetch` stops", minimum=1
+            ),
         ),
     ),
     named=_frozen(

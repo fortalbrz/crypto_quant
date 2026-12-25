@@ -1685,7 +1685,8 @@ USDC.
   (`retired` when the venue has switched the host off, `empty` when it has no trade, else the reason of the failure) and the last day
   is read from the main host. After a refusal (`geo`, `rate_limit`) nothing else is asked. Pages that stop short leave one gap from
   the last stamp read to the end. Rows that cannot be read leave a gap for each stretch in which they may lie. The part of a
-  window after the clock is a gap `empty` and is not asked for. A window that was read less than 8 hours after its end can gain
+  window after the clock is a gap `empty` and is not asked for. When the time in the answer is more than `[http] clock_warn_s` behind our
+  clock, the part after the time of the venue is a gap `empty` too: those hours have not happened there. A window that was read less than 8 hours after its end can gain
   block trades later; read it again before you call it final.
 
 Whether the history host answers for USDC, and from which day, is not known yet: an empty answer is a gap `empty` and a failure a
@@ -1801,15 +1802,15 @@ from crypto_quant.testing import data_checks, run_checks
 
 source = build("synthetic", load_settings("config.toml"))
 asked = providers()["synthetic"].probe(source)  # an instrument, an asset, a series and a window to ask for
-results = run_checks(data_checks(source, asked, now=datetime(2026, 12, 25, tzinfo=UTC)))
-print(len(results), all(result.passed for result in results))  # 64 True
+results = run_checks(data_checks(source, asked, now=datetime(2026, 12, 25, tzinfo=UTC), entry="synthetic"))
+print(len(results), all(result.passed for result in results))  # 65 True
 ```
 
 ### crypto_quant.testing.data
 
 The contract suite of data providers.
 
-**`data_checks(source: Source, probe: Probe, *, now: datetime) -> tuple[Check, ...]`**
+**`data_checks(source: Source, probe: Probe, *, now: datetime, entry: str | None = None) -> tuple[Check, ...]`**
 
 The checks of the [protocols](#crypto_quantprovidersbase) that the source follows. It asks the source for nothing; a check does when
 it runs. The answer for the whole window is asked once per method and shared by the checks, because a real venue limits requests.
@@ -1833,8 +1834,10 @@ A check is named `<table>.<check>`:
 | `empty_is_not_an_error` | answer a window before the listing with no row, a gap and no exception | asked by a window |
 | `naive_time_refused` | refuse a time without a zone with a `CryptoQuantError` or `ValueError` | asked by a window |
 
-And one for the source, `source.licence_record`: each family has a `Licence`, with the URL of the terms and a date that is not in the
-future.
+And two for the source. `source.licence_record`: each family has a `Licence`, with the URL of the terms and a date that is not in the
+future. `source.name`: the `name` of the source is `entry`, the name under which it is registered. It stands in the store as the venue of what
+was asked, so [`data fetch`](cli.md#data-fetch) refuses a source with another name. Without `entry` this check is left out;
+`crypto-quant providers test` always has it.
 
 - `split_equals_whole` leaves out `retrieved_at` and `first_seen_at`, and `available_at` where `pit = "seen"`: they belong to the
   call. Rows are compared exactly. Of the gaps it asks one direction only: each stretch that the whole answer calls missing, the parts
@@ -1910,7 +1913,7 @@ from crypto_quant.testing import data_checks
 NOW = datetime(2026, 12, 25, tzinfo=UTC)  # or datetime.now(UTC)
 
 
-@pytest.mark.parametrize("check", data_checks(Mine(), probe(Mine()), now=NOW), ids=lambda check: check.name)
+@pytest.mark.parametrize("check", data_checks(Mine(), probe(Mine()), now=NOW, entry="mine"), ids=lambda check: check.name)
 def test_the_contract(check):
     check.run()
 ```
@@ -1918,7 +1921,7 @@ def test_the_contract(check):
 Without pytest:
 
 ```python
-results = run_checks(data_checks(Mine(), probe(Mine()), now=NOW))
+results = run_checks(data_checks(Mine(), probe(Mine()), now=NOW, entry="mine"))
 print([f"{result.name}: {result.detail}" for result in results if not result.passed])  # []
 ```
 

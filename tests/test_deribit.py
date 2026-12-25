@@ -18,13 +18,16 @@ import pytest
 
 from crypto_quant.config.loader import Settings, load_settings, profile_text
 from crypto_quant.config.secrets import Env
+from crypto_quant.coverage import Coverage
 from crypto_quant.errors import DataNotFoundError, ProviderDisabledError, SchemaError
+from crypto_quant.fetch import store_window
 from crypto_quant.models import Gap
 from crypto_quant.providers import registry
 from crypto_quant.providers._http import Http
 from crypto_quant.providers.base import OptionChainSource, Probe, TradeSource
 from crypto_quant.providers.deribit import BLOCK_DELAY, DeribitProvider, option_scopes, parse_option
 from crypto_quant.providers.registry import build
+from crypto_quant.storage import Store
 from crypto_quant.testing.data import data_checks, run_checks
 from tests.config_samples import SHIPPED
 from tests.conftest import edit
@@ -728,6 +731,86 @@ def test_a_window_wholly_after_the_clock_asks_nothing():
     batch = provider(made).trades("BTC", START + HOUR, START + 2 * HOUR)
     assert batch.gaps == (Gap(START + HOUR, START + 2 * HOUR, "empty", "BTC: after the clock"),)
     assert made.asked == []
+
+
+# Our clock is 12 hours fast: the venue has the time NOON, and nothing has traded after it.
+NOON = START - 12 * HOUR
+
+
+def ahead(**parts):
+    made = venue(trades=[option_trade(n, millis(NOON - n * HOUR)) for n in range(1, 40)], **parts)
+    made.clock_error = NOON - START
+    return made
+
+
+@pytest.mark.parametrize("start", [BEGIN, START - timedelta(hours=30)])  # read from the main host and the history
+@pytest.mark.parametrize("scope", ["BTC", "ETH"])  # with trades and without
+def test_hours_that_have_not_happened_at_the_venue_are_never_done(tmp_path, start, scope):
+    made = ahead()
+    batch = provider(made).trades(scope, start, START + HOUR)
+    assert {host for host, _, _ in made.asked} >= {WWW_HOST if start == BEGIN else HISTORY_HOST}
+    assert batch.gaps[-2:] == (
+        Gap(NOON, START, "empty", f"{scope}: after the clock of the venue"),
+        Gap(START, START + HOUR, "empty", f"{scope}: after the clock"),
+    )
+    assert all(gap.end <= NOON for gap in batch.gaps[:-2])
+    assert (len(batch.frame) > 0) == (scope == "BTC")
+    store = Store(tmp_path / "store")
+    batch = provider(ahead()).trades(scope, start, START)  # up to our now, as `data fetch` asks
+    store_window(store, "deribit", scope, (start, START), batch, settled=START - 8 * HOUR, now=START)
+    missing = Coverage(store).missing("option_trades", "deribit", scope, (start, START))
+    assert missing == ((NOON if scope == "BTC" else start, START),)
+
+
+def test_a_window_wholly_after_the_time_of_the_venue_is_one_gap():
+    batch = provider(ahead()).trades("BTC", NOON + HOUR, START)
+    assert batch.gaps == (Gap(NOON + HOUR, START, "empty", "BTC: after the clock of the venue"),)
+
+
+def test_a_window_that_ends_just_after_the_time_of_the_venue_is_cut_too():
+    end = NOON + timedelta(seconds=30)  # less than clock_warn_s after it, and our clock is 12 hours fast
+    assert provider(ahead()).trades("BTC", BEGIN, end).gaps == (Gap(NOON, end, "empty", ANY),)
+
+
+def test_a_failure_is_cut_at_the_time_of_the_venue():
+    made = ahead()
+    made.fail[HISTORY_HOST, TRADE_METHOD] = (500, {})
+    batch = provider(made).trades("BTC", START - timedelta(hours=30), START)
+    assert [(gap.start, gap.end, gap.reason) for gap in batch.gaps] == [
+        (START - timedelta(hours=30), CUT, "error"),
+        (NOON, START, "empty"),
+    ]
+
+
+def test_the_time_of_the_venue_is_that_of_the_last_page():
+    def page(rows, more, sent):
+        return 200, {"result": {"trades": rows, "has_more": more}, "usOut": millis(sent) * 1000}
+
+    first = page([option_trade(1, at(19))], True, NOON)
+    second = page([option_trade(1, at(19)), option_trade(2, millis(NOON + HOUR / 2))], False, NOON + HOUR)
+    batch = provider(pages(first, second)).trades("BTC", BEGIN, START)
+    assert len(batch.frame) == 2
+    assert batch.gaps == (Gap(NOON + HOUR, START, "empty", ANY),)
+
+
+def test_a_clock_that_is_set_right_during_the_call_leaves_no_hour_that_has_not_happened(monkeypatch):
+    made = ahead()
+    usual = made.answer
+
+    def answer(*asked):
+        made.clock.sleep((NOON - START).total_seconds())
+        made.clock_error = timedelta(0)
+        return usual(*asked)
+
+    monkeypatch.setattr(made, "answer", answer)
+    assert provider(made).trades("BTC", BEGIN, START).gaps == (Gap(NOON, START, "empty", ANY),)
+
+
+@pytest.mark.parametrize("seconds", [12 * 3600, 61, 60, 0, -60])
+def test_a_venue_that_is_ahead_or_hardly_behind_changes_nothing(seconds):
+    made = venue(trades=[option_trade(1, at(2))])
+    made.clock_error = timedelta(seconds=seconds)
+    assert provider(made).trades("BTC", BEGIN, START).gaps == ()
 
 
 def with_a_huge_number(body) -> bytes:

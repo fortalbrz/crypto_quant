@@ -255,7 +255,7 @@ def test_a_failed_check_gives_exit_code_1(project, plugins, made):
     result = run("providers", "test", "good")
     assert result.exit_code == 1
     assert "  problem  source.licence_record: " in result.stdout
-    assert "good: 1 of 1 checks failed" in result.stdout
+    assert "good: 1 of 2 checks failed" in result.stdout
 
 
 def test_without_a_file_the_exit_code_is_3(empty_folder):

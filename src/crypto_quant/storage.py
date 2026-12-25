@@ -432,11 +432,14 @@ def _footer(path: Path, schema: TableSchema) -> tuple[int, list[datetime]]:
         _check_columns(file, schema)
         at = file.schema_arrow.get_field_index(schema.time_column)
         said = [file.metadata.row_group(n).column(at).statistics for n in range(file.metadata.num_row_groups)]
-        if all(found is not None and found.has_min_max for found in said):
-            stamps = [stamp for found in said for stamp in (found.min, found.max)]
-        else:  # another writer left the ends out
-            column = file.read(columns=[schema.time_column], use_threads=False).column(0)
-            stamps = [stamp for stamp in pc.min_max(column).as_py().values() if stamp is not None]  # pyrefly: ignore[missing-attribute]
+        try:
+            if all(found is not None and found.has_min_max for found in said):
+                stamps = [stamp for found in said for stamp in (found.min, found.max)]
+            else:  # another writer left the ends out
+                column = file.read(columns=[schema.time_column], use_threads=False).column(0)
+                stamps = [stamp for stamp in pc.min_max(column).as_py().values() if stamp is not None]  # pyrefly: ignore[missing-attribute]
+        except (OverflowError, ValueError) as error:  # a damaged stamp, of a year that Python does not have
+            raise _UnfitError(str(error)) from error
         return file.metadata.num_rows, [utc(stamp) for stamp in stamps]
 
 

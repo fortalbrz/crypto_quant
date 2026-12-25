@@ -888,8 +888,9 @@ uv run crypto-quant providers test synthetic
   ok       venue_status.order_of_times
   ok       venue_status.gap_is_reported
   ok       venue_status.source_named
+  ok       source.name
   ok       source.licence_record
-synthetic: all 64 checks passed
+synthetic: all 65 checks passed
 ```
 
 - A check is named `<table>.<check>`. A line `problem` says what was asked, what was found and what is expected.
@@ -988,15 +989,20 @@ gaps: 3; `crypto-quant data gaps` lists them, those that touch as one
 ```
 
 - Each day is stored and recorded before the next one is asked for. A stop loses at most the day that was being loaded.
-- A day that the source did not answer, and a day without a trade, is a **gap**. The run goes on, and ends with exit code 4.
+- A day that the source did not answer, and a day for which it has no trade at all, is a **gap**. The run goes on, and ends with exit code 4.
   [`data gaps`](#data-gaps) shows each with its reason, and `--resume` asks for it again.
+- A day on which only other coins traded is no gap: it is done, with 0 rows. Deribit answers for all options settled in USDC together, so
+  this happens for `BTC_USDC` and `ETH_USDC`.
 - **The last 8 hours are stored and never counted as done**, because Deribit may publish a block trade that late. `--resume` asks for them
   again. A failure in these hours counts in the line `gaps:` and is not in `data gaps`.
-- After `[recorder] max_failed_days` days in a row without an answer for one scope, the run stops with exit code 4. The days that were not
-  asked for stay missing, without a gap.
+- After `[recorder] max_failed_days` days in a row without an answer for one scope, the run stops with exit code 4 and names the scope and
+  the days. Only a day that was asked whole counts, and only neighbours in the calendar are in a row. So an old gap of a part of a day that
+  the source can never fill is asked again by each `--resume`, and does not stop it. The days that were not asked for stay missing, without
+  a gap. When it stops, try later, choose a later `--start`, or raise the key.
 - On a terminal, standard error shows how many days are done.
 - The history of Deribit holds about two years for options settled in the coin; for those in USDC it is not known yet. When the data of a
-  scope begins later than `--start`, one of the last lines names the day.
+  scope begins later than `--start`, one of the last lines names the day. It is said only when the source answered for every day from
+  `--start` to that one, with a gap `empty` or with trades of other coins alone, and no earlier run stored a trade from before it.
 
 **A second start** of the same period needs `--resume`, so that nobody loads it twice by mistake:
 
@@ -1008,7 +1014,9 @@ A download counts as begun when something is recorded for its first day. What th
 stretches are skipped. For a period of a few days, the recorder can have recorded the first day; then write `--resume` too.
 
 **The size.** After the first `[recorder] estimate_days` days with data, the program says once how much the whole needs. When less than
-`[recorder] min_free_gb` would stay free, it stops with exit code 5, and what it loaded is kept:
+`[recorder] min_free_gb` would stay free, it stops with exit code 5, and what it loaded is kept. Each scope is measured for itself, by the
+time that was asked of it; one that was not asked yet counts like the largest of the others. After a `--resume` that begins with small parts of
+days the number can be too large, not too small:
 
 ```
 deribit is asked over the network
@@ -1063,8 +1071,10 @@ rows: a row that was stored twice counts twice; when it is read, it comes once
 unreadable footers: only the end of each file was read; other damage shows when the rows are read
 ```
 
-- It reads only the end of each file, so it is fast also for years of trades. **It is not a full check**: a file whose end is sound can be damaged
-  before it. Such a file is found, skipped and logged when the rows are read.
+- It reads only the end of each file, but it opens every file, so it takes longer with their number. `data fetch` adds two to four files for
+  each day of each scope: 200 days of four scopes, about 2,400 files, took 9 seconds on one machine.
+- **It is not a full check**: a file whose end is sound can be damaged before it. Such a file is found, skipped and logged when the rows are
+  read.
 - `first day` and `last day` are those of the time column of the table; for `downloads`, that is when it was fetched.
 - A file with an unreadable end is counted in `bytes`, not in `rows`, and named below the table. Move it away.
 - `trades` holds the rows, `downloads` one row for each answer of a source, and `coverage` what was asked for.

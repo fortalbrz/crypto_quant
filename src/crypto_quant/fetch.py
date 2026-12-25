@@ -236,8 +236,8 @@ def fetch_trades(
                     first_rows[scope] = min(first, first_rows.get(scope, first))
             done += 1
             progress(done, total)
-            before = failed.pop(scope, None)
             if silent and windows == [(day, day + _DAY)]:
+                before = failed.get(scope)  # an answer since then leaves a day between
                 first = before[0] if before is not None and before[1] == day - _DAY else day
                 failed[scope] = first, day
                 if (day - first) // _DAY + 1 == max_failed_days:

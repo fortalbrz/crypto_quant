@@ -155,7 +155,7 @@ def _test(name: str | None, config: Path | None, as_json: bool) -> tuple[dict[st
                     if entry.network:  # before the factory: it may already ask
                         _announce(provider, as_json, stdout)
                     source = registry.build(provider, settings, {provider: entry}, today=today)
-                    checks = _data_checks(source, entry.probe(source), now, settings.env)
+                    checks = _data_checks(source, entry.probe(source), now, settings.env, provider)
                     results[provider] = (*_run_checks(checks, settings.env), *_unasked(entry, checks))
                     continue
             except Exception as error:  # whatever the code of a provider raises

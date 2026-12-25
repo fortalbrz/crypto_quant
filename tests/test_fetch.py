@@ -496,11 +496,12 @@ def test_three_neighbouring_days_without_an_answer_are_named(store, tape, run):
     assert (report.stopped, report.failed_days) == ("failures", {"ETH": (D0 + 3 * DAY, D0 + 5 * DAY)})
 
 
-def test_a_done_day_between_days_that_fail_sets_the_count_back(store, tape, run):
-    Coverage(store).mark(OPTION_TRADES, "deribit", "BTC", days(4)[0], rows=1, bytes=1, now=NOW)
-    tape.answer = fails_on(2, 3, 5, 6)
+@pytest.mark.parametrize(("done", "failing"), [(4, (2, 3, 5, 6)), (3, (2, 4, 5))])
+def test_a_done_day_between_days_that_fail_sets_the_count_back(store, tape, run, done, failing):
+    Coverage(store).mark(OPTION_TRADES, "deribit", "BTC", days(done)[0], rows=1, bytes=1, now=NOW)
+    tape.answer = fails_on(*failing)
     report = run(tape, store, days=9)
-    assert tape.windows() == days(0, 1, 2, 3, 5, 6, 7, 8)
+    assert tape.windows() == days(*(n for n in range(9) if n != done))
     assert (report.stopped, report.failed_days) == ("", {})
 
 
