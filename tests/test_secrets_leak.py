@@ -585,3 +585,108 @@ def test_the_commands_leave_no_run_of_a_value(value, empty_folder, monkeypatch, 
         caplog.clear()
         result = run(*command)
         nothing_left(value, result.output + caplog.text)
+
+
+# The parts of a value that is a URL, the lines of a key, and the variables that have the name of a secret.
+
+PATH_KEY = "Ab12Cd34Ef56"
+URLLIB = (
+    f"HTTPSConnectionPool(host='node.example', port=443): Max retries exceeded with url: /v2/{PATH_KEY} (Caused by X)"
+)
+
+
+@FLAGS
+@pytest.mark.parametrize("where", ["bars", "factory"])
+def test_the_key_in_the_path_of_a_url_of_the_env_is_found(where, flags, empty_folder, monkeypatch):
+    def raising(table, env):
+        raise OSError(URLLIB)
+
+    dotenv = f"RPC_URL=https://node.example/v2/{PATH_KEY}\n"
+    installed(empty_folder, monkeypatch, dotenv, lambda key: URLLIB, raising if where == "factory" else None)
+    result = run("providers", "test", "bad", *flags)
+    assert "node.example" in result.output, result.output
+    assert "/v2/***" in result.output
+    assert PATH_KEY not in result.output
+
+
+URL_VALUE = "wss://user-481516:pass%40word-23@rpc.example.invalid:8546/v3/seg+ment-4242/xy?apikey=q%2Fvalue-99&n=1"
+
+
+@pytest.mark.parametrize(
+    "part",
+    ["user-481516", "pass%40word-23", "pass@word-23", "seg+ment-4242", "q%2Fvalue-99", "q/value-99"],
+)
+def test_each_part_of_a_url_value_is_a_value(part):
+    env = Env({}, {"RPC_URL": URL_VALUE})
+    assert env.redact(f"got {part} back") == "got *** back"
+
+
+def test_the_scheme_and_the_host_of_a_url_value_stay():
+    env = Env({}, {"RPC_URL": URL_VALUE, "OTHER_URL": "https://node.example.invalid/v2"})
+    text = "wss and https to rpc.example.invalid:8546 and node.example.invalid, path v3 and v2"
+    assert env.redact(text) == text
+
+
+PEM = "-----BEGIN PRIVATE KEY-----\nMIIinvented0001abc\nq8Zinvented0002def\n-----END PRIVATE KEY-----"
+
+
+def test_each_line_of_a_key_is_a_value():
+    env = Env({}, {"SIGNING": PEM})
+    text = "bad line MIIinvented0001abc, then q8Zinvented0002def"
+    assert env.redact(text) == "bad line ***, then ***"
+    armour = "expected -----BEGIN PRIVATE KEY----- and -----END PRIVATE KEY-----"
+    assert env.redact(armour) == armour
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "API_KEY",
+        "APIKEY",
+        "x_secret_y",
+        "Token",
+        "GH_TOKEN",
+        "PASSWORD",
+        "DB_PASSWD",
+        "PASSPHRASE_A",
+        "CREDENTIAL",
+        "AWS_CREDENTIALS",
+        "WALLET_MNEMONIC",
+        "PRIVATE",
+        "BASIC_AUTH",
+    ],
+)
+def test_a_variable_with_the_name_of_a_secret_is_known_from_the_start(name):
+    env = Env({name: "env-value-481516"}, {})
+    assert env.redact("got env-value-481516") == "got ***"
+    assert name not in repr(env)
+    assert "481516" not in repr(env)
+
+
+@pytest.mark.parametrize("name", ["KEYBOARD_LAYOUT", "AUTHOR", "TOKENIZER", "HOME", "SECRETARY"])
+def test_a_variable_with_another_name_is_not_known_unasked(name):
+    env = Env({name: "env-value-481516"}, {})
+    assert env.redact("got env-value-481516") == "got env-value-481516"
+
+
+def test_a_path_of_an_existing_file_or_folder_stays(tmp_path):
+    file = tmp_path / "agent.sock"
+    file.write_text("", encoding="utf-8")
+    env = Env({"SSH_AUTH_SOCK": str(file), "KEY_FOLDER_AUTH": str(tmp_path), "PIN_KEY": "12345"}, {})
+    text = f"cannot open {file} in {tmp_path}, code 12345"
+    assert env.redact(text) == text
+
+
+@pytest.mark.parametrize("command", [("providers", "list"), ("providers", "test", "--json"), ("doctor", "--json")])
+def test_a_plugin_that_shows_an_unasked_secret_of_the_environment(command, empty_folder, monkeypatch, caplog):
+    text = profile_text() + "\n[providers.bad]\nenabled = true\n"
+    (empty_folder / "config.toml").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("BAD_API_KEY", "env-value-481516")
+    install(monkeypatch, ImportError(f"the key {os.environ['BAD_API_KEY']} was refused"))
+    with caplog.at_level(logging.WARNING):
+        load_settings(empty_folder / "config.toml")
+        result = run(*command)
+    assert "was refused" in caplog.text
+    for said in (caplog.text, result.output):
+        assert "481516" not in said, said
+        assert "BAD_API_KEY" not in said

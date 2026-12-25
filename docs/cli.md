@@ -785,7 +785,8 @@ synthetic: all 64 checks passed
 - A table that the entry of a provider declares and no check asked for, such as `bars` when its probe has no instrument, fails with
   the check `source.tables`.
 - The text of an error of a provider is shown without the user, password, query and fragment of its URLs, and with `***` for each
-  value of `.env` and of each variable that the provider asked for.
+  value of `.env`, of each variable that the provider asked for and of each variable with the name of a secret
+  ([the rules](sdk.md#crypto_quanttesting)).
 - A provider that uses the network is asked over the network, and the output says so before the first request; a provider that cannot be built is not announced. With `--json` these notes, and the providers
   that were left out, go to standard error, so that standard output holds one JSON document and nothing else.
 

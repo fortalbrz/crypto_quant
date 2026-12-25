@@ -364,7 +364,8 @@ The variables of both places. The real environment wins. An empty variable count
 - `.get(name: str) -> Secret | None` returns the value, wrapped.
 - `.origin(name: str)` returns `"environment"`, `"file"` or `None`.
 - `.names() -> tuple[str, ...]` returns the names in the file, never a value.
-- `.redact(text: str) -> str` returns the text with `***` for every value of the file and every value that `.get` has handed out,
+- `.redact(text: str) -> str` returns the text with `***` for every value of the file, every value that `.get` has handed out and
+  every variable of the environment with the name of a secret,
   also when each of its characters is written plain, percent-encoded (a blank also as `+`) or as `repr` or JSON write it, once or
   twice, in any mix. A value shorter than 6 characters is left alone. The commands and the registry clean the error text of a
   provider of these values, so read a key with `settings.env.get`, not from `os.environ`.
@@ -1628,13 +1629,25 @@ a URL, so the message of a check of `data_checks` holds no user, password, query
 chain to the original error, which pytest would print. Where an `@` could end a password or stand in the query, the host
 goes too and the URL shows as `scheme://***`.
 
+Two rules say what else counts as a value of the `Env`:
+
+- **A value that is a URL** (`scheme://...`) counts with its parts: the user, the password, each segment of the path and each
+  value of the query, as written and percent-decoded, of at least 6 characters. Never the scheme or the host, so a message still
+  says where it failed. A value of several lines, such as a PEM key, counts with each line of at least 6 characters, except its
+  `-----BEGIN ...-----` and `-----END ...-----` lines.
+- **A variable of the real environment whose name is that of a secret** is known from the start, asked for or not: a part of the
+  name between underscores is or ends in `KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`,
+  `CREDENTIALS`, `MNEMONIC`, `PRIVATE` or `AUTH`, in any case (`API_KEY`, `APIKEY`). A value that is the path of a file or folder
+  that exists stays, as does one shorter than 6 characters.
+
 What the filter cannot do:
 
 - Without an `Env`, as with `data_checks` and `run_checks` in your own tests, a key in the path of a URL is not found, nor what
   follows a blank in a query that is not percent-encoded.
 - A value of the `Env` shorter than 6 characters is left alone.
+- A secret of the real environment under another name that nobody asked for with `get` is not known.
 - Every other value of `.env` is hidden wherever it stands, also an ordinary word or a host name.
-- Only the value as a whole is found: a message that holds a part of a key shows that part.
+- Beyond the two rules only a value as a whole is found: a message that holds another part of a key shows that part.
 
 **`CheckResult(name: str, passed: bool, detail: str)`**
 

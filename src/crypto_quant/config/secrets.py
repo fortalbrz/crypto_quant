@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
+from urllib.parse import unquote, unquote_plus
 
 from dotenv import dotenv_values
 
@@ -24,6 +26,12 @@ __all__ = [
 
 LIVE_ACCOUNT = "CRYPTO_QUANT_LIVE_ACCOUNT"  # one of the opt-ins for live: only the real environment may set it
 _LOGGER = logging.getLogger(__name__)
+_URL_VALUE = re.compile(r"[a-z][a-z0-9+.-]*://(.*)", re.IGNORECASE | re.DOTALL)
+_ARMOUR = re.compile(r"-----(BEGIN|END) ")  # the first and the last line of a PEM key, which are no secret
+# A word of a secret at the end of a part of a name between underscores, as in API_KEY and APIKEY.
+_SECRET_NAME = re.compile(
+    r"(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|MNEMONIC|PRIVATE|AUTH)(_|$)", re.IGNORECASE
+)
 
 
 class Secret:
@@ -65,7 +73,10 @@ class Env:
         return Secret(found[0]) if found else None
 
     def redact(self, text: str) -> str:
-        """Replace in a text every value of the ``.env`` file and every value that ``get`` has handed out by "***".
+        """Replace in a text by "***" every value that it must not show.
+
+        These are the values of the ``.env`` file, those that ``get`` has handed out and those of the variables of the
+        environment with the name of a secret; of a URL also its parts, and of several lines each line.
 
         A value is found as a whole, each of its characters plain, percent-encoded or as ``repr`` or JSON write it, once
         or twice. A value shorter than 6 characters stays.
@@ -74,7 +85,14 @@ class Env:
 
     def _values(self) -> set[str]:
         """What a text of somebody else must not show."""
-        return {value.lstrip("=") for value in (*self._file.values(), *self._asked)}  # "=": a padded key
+        named = (
+            value
+            for name, value in self._environ.items()
+            # A path names a socket or a key file, which a message has to show.
+            if _SECRET_NAME.search(name) and not Path(value).exists()
+        )
+        whole = {value.lstrip("=") for value in (*self._file.values(), *self._asked, *named)}  # "=": a padded key
+        return whole.union(*map(_parts, whole))
 
     def origin(self, name: str) -> Literal["environment", "file"] | None:
         """Say where the value of a variable comes from; None when it is not set or empty."""
@@ -93,6 +111,22 @@ class Env:
             return real, "environment"
         value = self._file.get(name)
         return (value, "file") if value else None
+
+
+def _parts(value: str) -> set[str]:
+    """What of a value can show alone: the parts of a URL that may be keys, or the lines of a text of several lines.
+
+    Never the scheme or the host of a URL: an error has to say where it happened.
+    """
+    url = _URL_VALUE.match(value)
+    if not url:
+        lines = value.splitlines()
+        return {line.strip() for line in lines if not _ARMOUR.match(line.strip())} if len(lines) > 1 else set()
+    head, _, query = url[1].partition("#")[0].partition("?")
+    userinfo, _, address = head.rpartition("@")
+    asked = {pair.partition("=")[2] or pair for pair in query.split("&")}
+    found = {*userinfo.partition(":")[::2], *address.split("/")[1:], *asked}
+    return found | {unquote(part) for part in found} | {unquote_plus(part) for part in asked}
 
 
 def read_env(folder: Path, environ: Mapping[str, str]) -> Env:
