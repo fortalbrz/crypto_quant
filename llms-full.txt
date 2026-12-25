@@ -81,7 +81,7 @@ Live trading at exchanges is locked until NautilusTrader 2.0.0 is final (2.0.0rc
   Core today: numpy, pandas, pyarrow, python-dotenv, requests, rich, tomlkit, typer, urllib3.
   Extras today: stats (arch, statsmodels), api (fastapi, uvicorn), viz (plotly), gpu (cupy), all (stats, api, viz).
 [planned: M3a] from PyPI, distribution PyCryptoQuant; until a release exists, the name is not ours on the index.
-[planned: with each milestone] core: requests. Extras: trade (nautilus_trader, exact pin, a pre-release today),
+[planned: with each milestone] Extras: trade (nautilus_trader, exact pin, a pre-release today),
   evm (web3>=8,<9, eth-abi, starlette, uvicorn), databento; trade joins `all` only when its pin is final.
 A missing extra raises DependencyError with the command that adds it.
 </install>

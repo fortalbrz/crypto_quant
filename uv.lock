@@ -985,7 +985,7 @@ requires-dist = [
     { name = "statsmodels", marker = "extra == 'stats'", specifier = ">=0.15" },
     { name = "tomlkit", specifier = ">=0.15.3" },
     { name = "typer", specifier = ">=0.29.5" },
-    { name = "urllib3", specifier = ">=2" },
+    { name = "urllib3", specifier = ">=2.6" },
     { name = "uvicorn", marker = "extra == 'all'", specifier = ">=0.32" },
     { name = "uvicorn", marker = "extra == 'api'", specifier = ">=0.32" },
 ]

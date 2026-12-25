@@ -18,9 +18,11 @@ from typing import Any, NamedTuple
 import pytest
 import requests
 import urllib3
+import urllib3.connection
 from requests.adapters import BaseAdapter, HTTPAdapter
 
 import crypto_quant
+from crypto_quant.providers import _http
 from crypto_quant.providers._http import Fetched, Http
 
 URL = "https://api.example.invalid/v1/items"
@@ -34,36 +36,49 @@ REAL_SEND = HTTPAdapter.send  # taken at import, before the fixture that blocks 
 class Clock:
     def __init__(self) -> None:
         self.time = START
+        self.passed = 0.0  # what a timer counts: setting the clock does not change it
 
     def now(self) -> datetime:
         return self.time
 
     def advance(self, seconds: float) -> None:
+        self.passed += seconds
+        self.set(seconds)
+
+    def set(self, seconds: float) -> None:
         self.time += timedelta(seconds=seconds)
 
 
 class Body(io.BytesIO):
-    """A body that takes time to arrive, or breaks on the way."""
+    """A body that takes time to arrive, comes in pieces, or breaks on the way."""
 
-    def __init__(self, data: bytes, clock: Clock, seconds: float, fault: BaseException | None) -> None:
+    def __init__(self, data: bytes, clock: Clock, answer: Answer) -> None:
         super().__init__(data)
-        self.clock, self.seconds, self.fault = clock, seconds, fault
+        self.clock, self.answer, self.asked = clock, answer, []
 
     def read(self, size: int | None = -1) -> bytes:
-        if self.fault:
-            raise self.fault
+        self.asked.append(size)
+        if self.answer.fault:
+            raise self.answer.fault
+        if self.answer.piece:
+            size = self.answer.piece
         data = super().read(size)
         if data:
-            self.clock.advance(self.seconds)
+            self.clock.advance(self.answer.seconds)
         return data
+
+    def read1(self, size: int | None = -1) -> bytes:
+        return self.read(size)
 
 
 class Answer(NamedTuple):
     status: int = 200
     body: bytes = OK
     headers: dict[str, str] = {}
-    seconds: float = 0.0
+    seconds: float = 0.0  # that each piece of the body takes
     fault: BaseException | None = None
+    piece: int = 0  # bytes that come at once; 0 is all
+    before: Any = None  # what happens while the headers are awaited
 
 
 class Sent(NamedTuple):
@@ -71,20 +86,27 @@ class Sent(NamedTuple):
     headers: dict[str, str]
     timeout: Any
     proxies: dict[str, str]
+    passed: float
 
 
 class Script(BaseAdapter):
     def __init__(self, steps: tuple[Answer | BaseException, ...], clock: Clock) -> None:
         super().__init__()
-        self.steps, self.clock, self.calls = list(steps), clock, []
+        self.steps, self.clock, self.calls, self.bodies = list(steps), clock, [], []
+        self.raws = []  # held, or the garbage collector closes what the client forgot
 
     def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
-        self.calls.append(Sent(str(request.url), dict(request.headers), timeout, dict(proxies or {})))
+        self.calls.append(
+            Sent(str(request.url), dict(request.headers), timeout, dict(proxies or {}), self.clock.passed)
+        )
         step = self.steps.pop(0) if len(self.steps) > 1 else self.steps[0]  # the last step repeats
         if isinstance(step, BaseException):
             raise step
+        if step.before:
+            step.before()
+        self.bodies.append(Body(step.body, self.clock, step))
         raw = urllib3.HTTPResponse(
-            body=Body(step.body, self.clock, step.seconds, step.fault),
+            body=self.bodies[-1],
             headers=step.headers,
             status=step.status,
             preload_content=False,
@@ -95,6 +117,7 @@ class Script(BaseAdapter):
             message[name] = value
         # what http.client gives, and where the cookies are read from
         raw._original_response = SimpleNamespace(msg=message, isclosed=lambda: True, close=lambda: None)  # pyrefly: ignore[bad-assignment]
+        self.raws.append(raw)
         return HTTPAdapter().build_response(request, raw)
 
     def close(self) -> None:
@@ -106,6 +129,7 @@ class Scripted(NamedTuple):
     slept: list[float]
     calls: list[Sent]
     clock: Clock
+    bodies: list[Body]
 
     def get(self, url: str = URL, params: Any = None) -> Fetched:
         return self.http.get_json(url, params)
@@ -121,7 +145,8 @@ def scripted(*steps: Answer | BaseException, **options: Any) -> Scripted:
     adapter = Script(steps or (Answer(),), clock)
     session = requests.Session()
     session.mount("https://", adapter)
-    return Scripted(Http(clock, session=session, sleep=sleep, **options), slept, adapter.calls, clock)
+    http = Http(clock, session=session, sleep=sleep, timer=lambda: clock.passed, **options)
+    return Scripted(http, slept, adapter.calls, clock, adapter.bodies)
 
 
 @pytest.fixture(autouse=True)
@@ -241,8 +266,8 @@ def test_the_longest_wait_is_still_waited():
 
 def test_mixed_failures_end():
     client = scripted(*[Answer(429), Answer(500)] * 10)
-    assert client.get().reason in {"rate_limit", "error"}
-    assert len(client.calls) <= 9
+    assert client.get().reason == "error"
+    assert len(client.calls) == 8
 
 
 # --- faults ---
@@ -257,8 +282,6 @@ FAULTS = [
     urllib3.exceptions.LocationParseError("x"),
     urllib3.exceptions.ProxySchemeUnknown("x"),  # an AssertionError too
     OSError(),
-    ValueError(),
-    RuntimeError(),
 ]
 
 
@@ -287,6 +310,23 @@ def test_a_body_that_breaks_on_the_way_does_not_raise(fault):
 def test_a_body_that_cannot_be_unpacked_does_not_raise():
     fetched = scripted(Answer(200, b"not gzip", {"Content-Encoding": "gzip"})).get()
     assert fetched.reason == "error"
+
+
+@pytest.mark.parametrize("fault", [ValueError, RuntimeError, KeyError])
+def test_a_fault_of_ours_is_not_tried_again(fault, caplog):
+    caplog.set_level(logging.DEBUG, logger="crypto_quant")
+    client = scripted(fault(f"{URL}?key={SECRET}"))
+    fetched = client.get()
+    assert (fetched.reason, len(client.calls), client.slept) == ("error", 1, [])
+    traced = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG]
+    assert any("Traceback" in message and fault.__name__ in message for message in traced)
+    assert SECRET not in fetched.detail + caplog.text
+
+
+def test_a_fault_of_the_network_leaves_no_traceback(caplog):
+    caplog.set_level(logging.DEBUG, logger="crypto_quant")
+    scripted(OSError()).get()
+    assert "Traceback" not in caplog.text
 
 
 def test_an_interrupt_is_not_swallowed():
@@ -455,7 +495,9 @@ def test_a_fourth_redirect_is_not_followed():
 
 
 def test_a_redirect_that_makes_no_sense_does_not_raise():
-    assert scripted(Answer(302, headers={"Location": "https://[bad"})).get().reason == "error"
+    client = scripted(Answer(302, headers={"Location": "https://[bad"}))
+    fetched = client.get()
+    assert (fetched.reason, fetched.status, len(client.calls)) == ("error", 302, 1)
 
 
 # --- the pace ---
@@ -512,7 +554,290 @@ def test_the_pace_holds_from_two_threads():
     assert together == [1] * 19
 
 
+# --- the wait that a venue asked for is remembered ---
+
+
+@pytest.mark.parametrize("status", [429, 418])
+def test_a_long_wait_is_remembered(status):
+    client = scripted(Answer(status, headers={"Retry-After": "300"}), Answer())
+    client.get()
+    for wait in (0, 299):
+        client.clock.advance(wait)
+        fetched = client.get()
+        assert (fetched.reason, fetched.status, fetched.download) == ("rate_limit", None, None)
+        assert fetched.detail == "api.example.invalid/v1/items: rate limited until 2026-01-05T12:05:00+00:00"
+    assert (len(client.calls), client.slept) == (1, [])
+    client.clock.advance(1)
+    assert client.get().payload == OK_JSON
+
+
+def test_the_wait_after_the_last_try_is_remembered():
+    client = scripted(*[Answer(429)] * 5, Answer())
+    client.get()
+    assert client.get().reason == "rate_limit"
+    assert (len(client.calls), client.slept) == (5, [10] * 4)
+    client.clock.advance(10)
+    assert client.get().payload == OK_JSON
+
+
+def test_a_wait_without_an_end_is_remembered():
+    client = scripted(Answer(429, headers={"Retry-After": "9" * 5000}))
+    client.get()
+    client.clock.advance(10**6)
+    assert client.get().reason == "rate_limit"
+    assert len(client.calls) == 1
+
+
+def test_others_wait_with_the_one_that_waits_for_its_try():
+    client = scripted(Answer(429, headers={"Retry-After": "7"}), Answer())
+    other: list[Fetched] = []
+
+    def sleep(seconds: float) -> None:
+        client.slept.append(seconds)
+        if len(client.slept) == 1:
+            other.append(client.get())  # as another thread would, while this one waits
+        else:
+            client.clock.advance(seconds)
+
+    client.http._sleep = sleep
+    assert client.get().payload == OK_JSON
+    assert other[0].payload == OK_JSON
+    assert client.slept[:2] == [7, 7]
+    assert [call.passed for call in client.calls][1:] == [pytest.approx(7), pytest.approx(7.2)]
+
+
+def test_a_429_that_comes_during_the_wait_for_the_pace_holds_the_request():
+    client = scripted()
+    client.get()
+
+    def sleep(seconds: float) -> None:
+        if not client.slept:
+            client.http._hold(7, closed=False)  # as the answer to another thread
+        client.slept.append(seconds)
+        client.clock.advance(seconds)
+
+    client.http._sleep = sleep
+    client.get()
+    assert client.slept == [pytest.approx(0.2), pytest.approx(6.8)]
+    assert client.calls[1].passed == pytest.approx(7)
+
+
+def test_a_clock_that_jumps_back_blocks_no_longer_than_asked():
+    client = scripted(Answer(429, headers={"Retry-After": "300"}), Answer())
+    client.get()
+    client.clock.set(-3600)
+    assert client.get().reason == "rate_limit"
+    client.clock.advance(300)
+    assert client.get().payload == OK_JSON
+
+
+def test_the_wait_is_counted_on_the_clock_given():
+    client = scripted(Answer(429, headers={"Retry-After": "300"}), Answer())
+    client.get()
+    client.clock.set(300)
+    assert client.get().payload == OK_JSON
+
+
+@pytest.mark.parametrize("later", [Answer(), Answer(429, headers={"Retry-After": "1"})], ids=["200", "shorter"])
+def test_a_later_answer_does_not_shorten_the_wait(later):
+    def meanwhile() -> None:
+        client.get()  # as another thread, whose answer comes first
+
+    client = scripted(later._replace(before=meanwhile), Answer(429, headers={"Retry-After": "300"}), Answer())
+    client.get()
+    sent = len(client.calls)
+    client.clock.advance(200)
+    assert client.get().reason == "rate_limit"
+    assert len(client.calls) == sent
+
+
+# --- the limits of a try ---
+
+
+def test_a_body_that_takes_too_long_is_a_fault():
+    client = scripted(Answer(seconds=100, piece=4))
+    fetched = client.get()
+    assert (fetched.reason, fetched.status, fetched.download) == ("error", 200, None)
+    assert "took too long" in fetched.detail
+    assert (len(client.calls), client.slept) == (4, [1, 2, 4])
+    assert len(client.bodies[0].asked) == 3  # no read is started that could end after five minutes
+
+
+def test_headers_that_take_too_long_are_a_fault():
+    slow = scripted(Answer(before=lambda: slow.clock.advance(241)), Answer())
+    assert slow.get().payload == OK_JSON
+    assert len(slow.calls) == 2
+
+
+def test_a_body_within_the_time_is_taken():
+    assert scripted(Answer(seconds=40, piece=4)).get().payload == OK_JSON
+
+
+@pytest.mark.parametrize("jump", [-86400, 86400])
+def test_a_clock_that_is_set_during_a_try_does_no_harm(jump):
+    client = scripted(Answer(before=lambda: client.clock.set(jump)))
+    assert client.get().payload == OK_JSON
+    assert len(client.calls) == 1
+
+
+def test_a_body_at_the_size_limit_is_taken(monkeypatch):
+    monkeypatch.setattr(_http, "_LARGEST", len(OK))
+    assert scripted().get().payload == OK_JSON
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [Answer(body=OK + b" "), Answer(body=gzip.compress(b"0" * 100_000), headers={"Content-Encoding": "gzip"})],
+    ids=["plain", "unpacked"],
+)
+def test_a_body_above_the_size_limit_is_not_tried_again(answer, monkeypatch):
+    monkeypatch.setattr(_http, "_LARGEST", len(OK))
+    client = scripted(answer)
+    fetched = client.get()
+    assert (fetched.reason, fetched.status, fetched.download) == ("error", 200, None)
+    assert "too large" in fetched.detail
+    assert (len(client.calls), client.slept) == (1, [])
+    assert client.bodies[0].closed
+
+
+def test_a_body_is_read_in_pieces():
+    client = scripted(Answer(body=b'"' + b"a" * 500_000 + b'"'))
+    assert client.get().payload == "a" * 500_000
+    assert max(client.bodies[0].asked) <= 65536
+
+
+@pytest.mark.parametrize(("status", "reason"), [(429, "rate_limit"), (451, "geo"), (400, "error")])
+def test_a_4xx_body_above_the_limit_costs_only_the_error(status, reason, monkeypatch):
+    monkeypatch.setattr(_http, "_LARGEST", 1)
+    fetched = scripted(Answer(status, headers={"Retry-After": "300"})).get()
+    assert (fetched.reason, fetched.status, fetched.error_body) == (reason, status, None)
+
+
+@pytest.mark.parametrize("answer", [Answer(500), Answer(302, headers={"Location": "/v2"})], ids=["500", "302"])
+def test_every_response_is_closed(answer):
+    client = scripted(answer)
+    client.get()
+    assert [body.closed for body in client.bodies] == [True] * len(client.calls)
+    assert [body.asked for body in client.bodies] == [[]] * len(client.calls)  # nothing of them is read
+
+
+def test_the_hooks_of_the_session_still_run():
+    seen = []
+    client = scripted()
+    client.http.session.hooks["response"].append(lambda response, **kwargs: seen.append(response.status_code))
+    client.get()
+    assert seen == [200]
+
+
+# --- a 503 that says how long ---
+
+
+def test_a_503_waits_as_told_within_the_tries_of_a_server_error():
+    client = scripted(Answer(503, headers={"Retry-After": "7"}))
+    assert client.get().reason == "error"
+    assert (len(client.calls), client.slept) == (4, [7, 7, 7])
+
+
+def test_a_503_that_asks_for_too_long_is_a_gap_at_once():
+    client = scripted(Answer(503, headers={"Retry-After": "121"}))
+    fetched = client.get()
+    assert (fetched.reason, fetched.status, len(client.calls), client.slept) == ("error", 503, 1, [])
+
+
+@pytest.mark.parametrize(("status", "value"), [(503, None), (503, "soon"), (500, "7"), (502, "121")])
+def test_other_server_errors_keep_their_waits(status, value):
+    client = scripted(Answer(status, headers={} if value is None else {"Retry-After": value}))
+    client.get()
+    assert client.slept == [1, 2, 4]
+
+
 # --- the real adapter, with the socket replaced ---
+
+
+class Wire:
+    """A socket that gives the answers in turn, byte for byte; no network."""
+
+    def __init__(self, answers: list[bytes]) -> None:
+        self.answers, self.connections = answers, 0
+
+    def makefile(self, *args: Any, **kwargs: Any) -> io.BytesIO:
+        return io.BytesIO(self.answers.pop(0) if len(self.answers) > 1 else self.answers[0])
+
+    def sendall(self, data: bytes) -> None: ...
+
+    def settimeout(self, seconds: float) -> None: ...
+
+    def close(self) -> None: ...
+
+
+def wired(monkeypatch, *answers: bytes) -> tuple[Http, list[float], Wire]:
+    wire, slept, clock = Wire(list(answers)), [], Clock()
+
+    def connect(connection: Any) -> None:
+        wire.connections += 1
+        connection.sock, connection.is_verified = wire, True
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock.advance(seconds)
+
+    monkeypatch.setattr(HTTPAdapter, "send", REAL_SEND)
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setattr(urllib3.connection.HTTPSConnection, "connect", connect)
+    monkeypatch.setattr(urllib3.connection.HTTPConnection, "is_connected", property(lambda connection: True))
+    return Http(clock, sleep=sleep, timer=lambda: clock.passed), slept, wire
+
+
+def message(status: int, body: bytes, *headers: str, length: int | None = None, close: bool = True) -> bytes:
+    size = len(body) if length is None else length
+    lines = [f"HTTP/1.1 {status} x", f"Content-Length: {size}", *headers, *(["Connection: close"] if close else [])]
+    return "\r\n".join([*lines, "", ""]).encode() + body
+
+
+@pytest.mark.parametrize(("status", "reason", "calls"), [(429, "rate_limit", 5), (451, "geo", 1)])
+def test_a_status_is_kept_when_its_body_breaks_off(monkeypatch, status, reason, calls):
+    http, slept, wire = wired(monkeypatch, message(status, b"ab", "Retry-After: 100", length=10))
+    fetched = http.get_json(URL)
+    assert (fetched.reason, fetched.status, fetched.error_body) == (reason, status, None)
+    assert (wire.connections, slept) == (calls, [100] * (calls - 1))
+
+
+def test_a_redirect_is_followed_when_its_body_breaks_off(monkeypatch):
+    moved = message(302, b"ab", "Location: /v2", length=10)
+    http, _, wire = wired(monkeypatch, moved, message(200, OK))
+    assert http.get_json(URL).payload == OK_JSON
+    assert wire.connections == 2
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [message(200, b"[1", length=10), b"HTTP/1.1 200 x\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n[1"],
+    ids=["length", "chunked"],
+)
+def test_a_200_whose_body_breaks_off_is_tried_again(monkeypatch, answer):
+    http, slept, _ = wired(monkeypatch, answer)
+    fetched = http.get_json(URL)
+    assert (fetched.reason, fetched.status, fetched.download) == ("error", 200, None)
+    assert slept == [1, 2, 4]
+
+
+@pytest.mark.parametrize("chunked", [False, True])
+def test_a_large_packed_body_arrives_whole(monkeypatch, chunked):
+    text = "".join(str(number) for number in range(100_000))
+    packed = gzip.compress(f'"{text}"'.encode())
+    if chunked:
+        head = b"HTTP/1.1 200 x\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+        answer = head + f"{len(packed):x}\r\n".encode() + packed + b"\r\n0\r\n\r\n"
+    else:
+        answer = message(200, packed, "Content-Encoding: gzip")
+    http, _, _ = wired(monkeypatch, answer)
+    assert http.get_json(URL).payload == text
+
+
+def test_a_connection_is_used_again(monkeypatch):
+    http, _, wire = wired(monkeypatch, message(200, OK, close=False))
+    assert [http.get_json(URL).payload for _ in range(3)] == [OK_JSON] * 3
+    assert wire.connections == 1
 
 
 def real(monkeypatch, address: Any, connect: Any = None) -> Fetched:
@@ -549,7 +874,7 @@ def test_a_test_cannot_reach_the_network(blocked_requests):
     with pytest.raises(AssertionError, match="without the mark live"):
         requests.get(URL, timeout=1)
     assert Http(Clock(), sleep=lambda seconds: None).get_json(URL).reason == "error"
-    assert blocked_requests == [URL] * 5
+    assert blocked_requests == [URL] * 2  # not tried again: it is no fault of the network
     blocked_requests.clear()
 
 
