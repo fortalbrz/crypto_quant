@@ -222,10 +222,10 @@ class DeribitProvider:
         if asset_id not in _COINS:
             raise DataNotFoundError(f"deribit has the options of {', '.join(_COINS)}, not of {asset_id!r}")
         call = _Call(self._http.limits.clock_warn_s)
+        index = self._index(asset_id, call)  # first: a row is not to be older than the index that it holds
         rows: list[dict[str, Any]] = []
         for settlement in self._settlements:
             rows += self._quotes(_Half(asset_id, settlement), call)
-        index = self._index(asset_id, call)
         call.warn()
         frame = empty_frame("option_quotes")
         if rows:
@@ -265,6 +265,8 @@ class DeribitProvider:
             logger.warning("listed more than once; the last one wins: %s", listed(list(twice)))
         if broken:
             call.gaps.append(_unread(half.name, broken, now, now))
+        elif not found:  # a snapshot without a row says why
+            call.gaps.append(_failed(half.name, fetched, now, now, "empty"))
         call.downloads += download(fetched, len(found))
         return list(found.values())
 
@@ -338,6 +340,7 @@ class DeribitProvider:
             # A machine without a network sees an unknown host too: only the main host can tell the two apart.
             probe = self._http.get_json(_WWW + _INDEX, {"index_name": f"{tape.half.coin.lower()}_usd"})
             reached = probe.status is not None
+            tape.call.downloads += download(probe, 0)
         if not reached:
             tape.lost(failed, low, high)
             return
@@ -364,7 +367,7 @@ class DeribitProvider:
                 "currency": tape.half.currency,
                 "kind": "option",
                 "start_timestamp": cursor,
-                "end_timestamp": stop - 1,  # the venue includes it
+                "end_timestamp": stop,  # the venue may or may not include it: a trade at it is left out here
                 "count": _ROWS,
                 "sorting": "asc",
             }
@@ -382,9 +385,9 @@ class DeribitProvider:
                 for row in rows
                 if isinstance(row, dict) and type(row.get("timestamp")) is int and cursor <= row["timestamp"] < stop
             ]
-            tape.call.downloads += download(fetched, tape.take(rows, stamps, cursor, stop, fetched.received_at))
-            tape.answered |= bool(rows)
-            if not more:
+            tape.call.downloads += download(fetched, tape.take(rows, cursor, stop, fetched.received_at))
+            # A trade at the end of the window is the last one, as they come in order.
+            if not more or any(isinstance(row, dict) and row.get("timestamp") == stop for row in rows):
                 return None
             if not stamps or stamps != sorted(stamps) or stamps[-1] <= cursor:
                 return _Failed(fetched, cursor, "error", "the pages do not advance")
@@ -414,18 +417,21 @@ class _Tape:
     answered: bool = False  # the venue had a trade, of whatever coin
     reached: bool = False  # a request of the last read got an answer
 
-    def take(self, rows: list[Any], stamps: list[int], cursor: int, stop: int, now: datetime) -> int:
+    def take(self, rows: list[Any], cursor: int, stop: int, now: datetime) -> int:
         """Keep the trades of one page; how many are new."""
         before = len(self.rows)
-        page = (stamps[0], stamps[-1] + 1) if stamps else (cursor, stop)
+        spans = _spans(rows, cursor, stop)
         for number, row in enumerate(rows):
             entry = row if isinstance(row, dict) else {}
             trade_id, name = entry.get("trade_id"), entry.get("instrument_name")
+            stamp = entry.get("timestamp")
+            if type(stamp) is int and (stamp == self.stop or 0 <= stamp < self.first):
+                continue  # not of this window
+            self.answered = True
             if isinstance(trade_id, str) and trade_id in self.rows:
                 continue
             if isinstance(name, str) and not self.half.holds(name, self.call.unknown):
                 continue
-            stamp = entry.get("timestamp")
             inside = type(stamp) is int and self.first <= stamp < self.stop
             try:
                 if is_text(trade_id) and isinstance(name, str) and inside:
@@ -434,8 +440,7 @@ class _Tape:
             except (TypeError, ValueError, ArithmeticError, SchemaError):
                 pass
             label = trade_id if is_text(trade_id) else f"{cursor}/{number}"
-            where = (stamp, stamp + 1) if inside else page
-            self.broken[cast("str", label)] = where
+            self.broken[cast("str", label)] = (stamp, stamp + 1) if inside else spans[number]
         return len(self.rows) - before
 
     def stamp(self, cursor: int, low: datetime) -> datetime:
@@ -461,6 +466,20 @@ class _Tape:
         self.call.warn()
         frame = conform("trades", pd.DataFrame(list(self.rows.values()))) if self.rows else empty_frame("trades")
         return Batch(frame, tuple(self.call.gaps), tuple(self.call.downloads))
+
+
+def _spans(rows: list[Any], first: int, stop: int) -> list[tuple[int, int]]:
+    """Where each row of a page may lie, in milliseconds: from the stamp read before it to the one read after it."""
+    read = [row.get("timestamp") if isinstance(row, dict) else None for row in rows]
+    stamps = [stamp if type(stamp) is int and first <= stamp < stop else None for stamp in read]
+    lows, highs, low, high = [], [], first, stop
+    for stamp in stamps:
+        lows.append(low)
+        low = low if stamp is None else stamp
+    for stamp in reversed(stamps):
+        highs.append(high)
+        high = high if stamp is None else stamp + 1
+    return list(zip(lows, reversed(highs), strict=True))
 
 
 def _millis(stamp: datetime) -> int:
@@ -562,7 +581,7 @@ def _quote(name: str, entry: dict[str, Any], half: _Half, now: datetime) -> dict
         "ask_iv": math.nan,
         "mark_iv": _quoted(entry.get("mark_iv")) / 100,  # the venue writes percent
         "forward": _quoted(entry.get("underlying_price")),
-        "index_price": math.nan,  # the same for all rows, asked after them
+        "index_price": math.nan,  # the same for all rows, set for all at once
         "oi_base": _or_missing(entry.get("open_interest")),
         "oi_period_end": now - _OI_AGE,
         "delta": math.nan,

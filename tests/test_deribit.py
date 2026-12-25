@@ -142,8 +142,8 @@ def test_chain_units_and_times():
     assert row.greeks_source == "none"
     assert batch.gaps == ()
     assert [(d.url.rsplit("/", 1)[1], d.rows, d.terms_version) for d in batch.downloads] == [
-        (CHAIN, 1, "v"),
         (INDEX, 1, "v"),
+        (CHAIN, 1, "v"),
     ]
 
 
@@ -159,9 +159,9 @@ def test_the_requests_of_the_chain(asset, name):
     made = venue(chains={asset: [option_summary(f"{asset}-5JAN27-100-C")], "USDC": []})
     batch = provider(made).option_chain(asset)
     assert made.asked == [
+        (WWW_HOST, INDEX, {"index_name": name}),
         (WWW_HOST, CHAIN, {"currency": asset, "kind": "option"}),
         (WWW_HOST, CHAIN, {"currency": "USDC", "kind": "option"}),
-        (WWW_HOST, INDEX, {"index_name": name}),
     ]
     assert list(batch.frame.index_price) == [made.index[name]]
 
@@ -241,6 +241,23 @@ def test_an_empty_chain_is_a_gap():
     assert len(batch.frame) == 0
     (gap,) = batch.gaps
     assert gap.reason == "empty"
+
+
+def test_a_half_that_holds_other_coins_only_is_an_empty_gap():
+    made = venue(chains={"USDC": [option_summary("SOL_USDC-5JAN27-100-C")]})
+    batch = provider(made).settling_in(("usdc",)).option_chain("BTC")
+    (gap,) = batch.gaps
+    assert (len(batch.frame), gap.reason, gap.start, gap.end) == (0, "empty", T, T)
+    assert gap.detail.startswith("BTC_USDC: ")
+
+
+def test_the_index_is_known_when_a_row_is():
+    made = venue(chains={"BTC": [option_summary()], "USDC": [option_summary("BTC_USDC-5JAN27-100000-C")]})
+    made.lag = 1.0
+    batch = provider(made).option_chain("BTC")
+    second = timedelta(seconds=1)
+    assert [method for _, method, _ in made.asked] == [INDEX, CHAIN, CHAIN]
+    assert list(batch.frame.available_at) == [START + 2 * second, START + 3 * second]
 
 
 def test_the_usdc_half():
@@ -390,7 +407,7 @@ def test_the_trades_request():
                 "currency": "BTC",
                 "kind": "option",
                 "start_timestamp": str(millis(BEGIN)),
-                "end_timestamp": str(millis(END) - 1),
+                "end_timestamp": str(millis(END)),
                 "count": "1000",
                 "sorting": "asc",
             },
@@ -429,6 +446,29 @@ def test_the_window_holds_its_start_and_not_its_end():
     made.fail[WWW_HOST, TRADE_METHOD] = (200, {"result": {"trades": rows, "has_more": False}})
     batch = provider(made).trades("BTC", BEGIN, END)
     assert list(batch.frame.venue_trade_id) == ["T2"]
+    assert batch.gaps == ()
+
+
+def test_a_trade_at_the_end_alone_leaves_the_window_empty():
+    made = venue()
+    made.fail[WWW_HOST, TRADE_METHOD] = (200, {"result": {"trades": [option_trade(1, millis(END))], "has_more": False}})
+    assert provider(made).trades("BTC", BEGIN, END).gaps == (Gap(BEGIN, END, "empty", ANY),)
+
+
+@pytest.mark.parametrize("included", [True, False])
+def test_the_last_millisecond_of_a_window_is_not_lost_whatever_the_venue_means_by_its_end(included):
+    made = venue(trades=[option_trade(1, millis(END) - 1), option_trade(2, millis(END))])
+    made.end_included = included
+    batch = provider(made).trades("BTC", BEGIN, END)
+    assert (list(batch.frame.venue_trade_id), batch.gaps) == (["T1"], ())
+
+
+@pytest.mark.parametrize("included", [True, False])
+def test_a_last_page_of_trades_at_the_end_is_the_end(included):
+    made = venue(trades=[option_trade(1, at(1)), *[option_trade(n, millis(END)) for n in range(2, 1500)]])
+    made.end_included = included
+    batch = provider(made).trades("BTC", BEGIN, END)
+    assert (list(batch.frame.venue_trade_id), batch.gaps) == (["T1"], ())
 
 
 def test_a_window_finer_than_a_millisecond():
@@ -441,8 +481,10 @@ def test_a_window_finer_than_a_millisecond():
 MANY = [option_trade(n, at(2, min(n, 995) if n < 1005 else n)) for n in range(2500)]
 
 
-def test_paging_neither_loses_nor_repeats():
+@pytest.mark.parametrize("included", [True, False])
+def test_paging_neither_loses_nor_repeats(included):
     made = venue(trades=MANY)
+    made.end_included = included
     batch = provider(made).trades("BTC", BEGIN, END)
     assert sorted(batch.frame.venue_trade_id) == sorted(t["trade_id"] for t in MANY)
     assert batch.gaps == ()
@@ -587,6 +629,21 @@ def test_a_trade_that_cannot_be_read_is_a_gap_and_the_others_stay(broken, caplog
     assert len(caplog.records) == 1
 
 
+@pytest.mark.parametrize(
+    ("place", "span"),
+    [(0, (BEGIN, END - 3 * HOUR)), (2, (END - HOUR, END))],
+    ids=["first", "last"],
+)
+def test_a_trade_without_a_stamp_may_lie_up_to_its_neighbours(place, span):
+    made = venue()
+    rows = [option_trade(1, at(3)), option_trade(2, at(1))]
+    rows.insert(place, option_trade(3) | {"timestamp": None})
+    made.fail[WWW_HOST, TRADE_METHOD] = (200, {"result": {"trades": rows, "has_more": False}})
+    (gap,) = provider(made).trades("BTC", BEGIN, END).gaps
+    extra = timedelta(milliseconds=1) if place == 0 else timedelta(0)
+    assert (gap.start, gap.end) == (span[0], span[1] + extra)
+
+
 def test_a_row_that_is_no_row_is_a_gap():
     made = venue()
     made.fail[WWW_HOST, TRADE_METHOD] = (200, {"result": {"trades": [None, option_trade(1, at(2))], "has_more": False}})
@@ -701,6 +758,34 @@ def test_a_history_retired_in_the_middle_keeps_what_it_gave():
     batch = provider(made).trades("BTC", OLD_START, START)
     assert len(batch.frame) == 1001
     assert batch.gaps == (Gap(CUT - 10 * HOUR + timedelta(milliseconds=999), CUT, "retired", ANY),)
+
+
+def test_a_retired_history_and_a_failing_main_host_are_two_gaps():
+    made = venue()
+    made.fail[HISTORY_HOST, TRADE_METHOD] = (404, {})
+    made.fail[WWW_HOST, TRADE_METHOD] = (500, {})
+    batch = provider(made).trades("BTC", OLD_START, START)
+    assert batch.gaps == (Gap(OLD_START, CUT, "retired", ANY), Gap(CUT, START, "error", ANY))
+
+
+def test_a_history_retired_after_it_gave_the_old_part_leaves_no_gap():
+    made = venue(trades=[option_trade(n, millis(CUT + HOUR) + n) for n in range(1500)])
+    count: list[int] = []
+
+    def second(query):
+        count.append(1)
+        return (410, {}) if len(count) == 2 else None
+
+    made.fail[HISTORY_HOST, TRADE_METHOD] = second
+    batch = provider(made).trades("BTC", OLD_START, START)
+    assert (len(batch.frame), batch.gaps) == (1500, ())
+
+
+def test_the_probe_of_the_main_host_is_recorded():
+    made = venue()
+    made.fail[HISTORY_HOST, TRADE_METHOD] = "unresolved"
+    batch = provider(made).trades("BTC", OLD_START, CUT - HOUR)
+    assert [(d.url.rsplit("/", 1)[1], d.rows) for d in batch.downloads] == [(INDEX, 0)]
 
 
 def test_a_window_before_the_history_is_empty():

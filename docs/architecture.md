@@ -26,8 +26,8 @@ All under `src/crypto_quant/`.
 | Base, further | `stats`, `units` | planned |
 | Configuration | `config/`, `profiles/` | exists for the tables of today |
 | Command line | `cli/` | `init`, `config`, `doctor`, `providers`, `test providers` exist |
-| Data | `models`, `instruments`, `licence`, `storage`, `coverage`, `providers/` | exists: the time vocabulary, the table schemas, dated specifications of instruments, licences and sources of values, the append-only store, the record of what was fetched and what is missing, the protocols and the registry of providers, an invented market, the HTTP client of the providers |
-| Data, further | `asof`, `calendars`, `quality`, `recorder`, providers of data | planned (M0c to M1) |
+| Data | `models`, `instruments`, `licence`, `storage`, `coverage`, `providers/` | exists: the time vocabulary, the table schemas, dated specifications of instruments, licences and sources of values, the append-only store, the record of what was fetched and what is missing, the protocols and the registry of providers, an invented market, the public data of Binance and of Deribit, the HTTP client of the providers |
+| Data, further | `asof`, `calendars`, `quality`, `recorder`, further providers of data | planned (M0c to M1) |
 | Accounting and research | `ledger`, `funding`, `margin`, `panel`, `validation`, `study`, `signals/`, `portfolio` | planned (M2, M3) |
 | Event engine | `engine_nt/` | planned (M2) |
 | Execution | `strategy`, `planner`, `runner`, `brokers/`, `ops/` | planned (M2 to M5) |

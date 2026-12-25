@@ -205,6 +205,8 @@ class Venue:
         self.fail: dict[tuple[str, str], Any] = {}
         self.asked: list[tuple[str, str, dict[str, str]]] = []
         self.clock_error = timedelta(0)
+        self.end_included = True  # whether a trade at end_timestamp is served; which the venue does is not known
+        self.lag = 0.0  # seconds that pass before each answer
 
     def session(self, host: str) -> requests.Session:
         made = requests.Session()
@@ -212,6 +214,7 @@ class Venue:
         return made
 
     def answer(self, host: str, method: str, query: dict[str, str]) -> Any:
+        self.clock.sleep(self.lag)
         found = self.fail.get((host, method))
         found = found(query) if callable(found) else found
         if found is not None:
@@ -232,7 +235,7 @@ class Venue:
                 if query["currency"] == "USDC"
                 else trade["instrument_name"].startswith(f"{query['currency']}-")
             )
-            and low <= trade["timestamp"] <= high
+            and low <= trade["timestamp"] < high + self.end_included
         ]
         mine.sort(key=lambda trade: trade["timestamp"])
         count = int(query["count"])

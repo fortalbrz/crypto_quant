@@ -91,7 +91,7 @@ Missing market data is not an error. A provider returns the rows that it has, an
 | [Store](#crypto_quantstorage): append and read the dated tables | `storage` | works today |
 | [Coverage](#crypto_quantcoverage): what was fetched and what is missing | `coverage` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
-| [Providers](#crypto_quantproviders): protocols, registry, synthetic market, Binance | `providers` | works today |
+| [Providers](#crypto_quantproviders): protocols, registry, synthetic market, Binance, Deribit | `providers` | works today |
 | [Tests for a data provider](#crypto_quanttesting): contract checks | `testing` | works today |
 | [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
 | [Recorder](#recorder) | `recorder` | planned, M0c |
@@ -1136,7 +1136,8 @@ assert message == "no standard fees are known for 'demo', 'spot'"
 
 What you may do with the rows of a source, and values that remember which sources they came from. A source is named by provider and
 endpoint family, such as `demo:archive`. A permission that nobody stated counts as no, and a value whose sources are not known counts
-as private. Only the [synthetic market](#crypto_quantproviderssynthetic) and [Binance](#crypto_quantprovidersbinance) have licence records yet,
+as private. Only the [synthetic market](#crypto_quantproviderssynthetic), [Binance](#crypto_quantprovidersbinance) and
+[Deribit](#crypto_quantprovidersderibit) have licence records yet,
 so you write those of other sources yourself. From M1 on the services will enforce them.
 
 **`Licence(*, storage: str, redistribute: bool = False, publish_charts: bool = False, allow_ml: bool = False, allow_index: bool = False, commercial: bool = False, share_models: bool = False, automated: bool = False, retention: str = "unknown", terms_url: str, read_on: date)`**

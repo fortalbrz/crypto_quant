@@ -296,7 +296,7 @@ AssetMap(reviewed_on, stables, wrapped, tradfi, reused)     load_asset_map() rea
 standard_fees(venue, kind) -> FeeSchedule     lowest tier, no token discount; binance and deribit spot, perp, future, read on
   2026-12-24 (sources in instruments.toml); another pair: DataNotFoundError. Not the fees of an account.
 
-# --- licences (licence.py) --- [implemented; only the synthetic market and Binance have records; enforcement in services: M1]
+# --- licences (licence.py) --- [implemented; only the synthetic market, Binance and Deribit have records; enforcement in services: M1]
 Licence(storage, redistribute, publish_charts, allow_ml, allow_index, commercial, share_models, automated, retention, terms_url, read_on)
   Frozen, by keyword. storage = allowed local none; retention = perpetual while_account_open delete_on_cancel unknown.
   An unknown permission is False (retention "unknown"); storage, terms_url and read_on have no default. A permission that is no bool,
