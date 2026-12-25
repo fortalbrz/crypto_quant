@@ -85,12 +85,7 @@ class Env:
 
     def _values(self) -> set[str]:
         """What a text of somebody else must not show."""
-        named = (
-            value
-            for name, value in self._environ.items()
-            # A path names a socket or a key file, which a message has to show.
-            if _SECRET_NAME.search(name) and not Path(value).exists()
-        )
+        named = (value for name, value in self._environ.items() if _SECRET_NAME.search(name))
         whole = {value.lstrip("=") for value in (*self._file.values(), *self._asked, *named)}  # "=": a padded key
         return whole.union(*map(_parts, whole))
 

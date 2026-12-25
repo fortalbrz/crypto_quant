@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -669,12 +670,58 @@ def test_a_variable_with_another_name_is_not_known_unasked(name):
     assert env.redact("got env-value-481516") == "got env-value-481516"
 
 
-def test_a_path_of_an_existing_file_or_folder_stays(tmp_path):
-    file = tmp_path / "agent.sock"
-    file.write_text("", encoding="utf-8")
-    env = Env({"SSH_AUTH_SOCK": str(file), "KEY_FOLDER_AUTH": str(tmp_path), "PIN_KEY": "12345"}, {})
-    text = f"cannot open {file} in {tmp_path}, code 12345"
-    assert env.redact(text) == text
+# No value ever reaches a function that opens files: the error of such a function holds the value.
+
+FILE_FUNCTIONS = ("stat", "lstat", "open", "scandir", "listdir", "readlink", "access")
+LONG_TOKEN = "Lt4815162342" * 25  # more characters than Linux allows in the name of a file
+
+
+@pytest.fixture
+def no_file_for_a_value(monkeypatch):
+    """Let a function of ``os`` raise as Linux does when a value reaches it, before the system sees the value."""
+
+    def refusing(real):
+        def called(path, *args, **kwargs):
+            if "4815162342" in str(path):
+                raise OSError(errno.ENAMETOOLONG, "File name too long", str(path))
+            return real(path, *args, **kwargs)
+
+        return called
+
+    for name in FILE_FUNCTIONS:
+        monkeypatch.setattr(os, name, refusing(getattr(os, name)))
+
+
+@pytest.mark.usefixtures("no_file_for_a_value")
+@pytest.mark.parametrize(
+    "token", [LONG_TOKEN, "//Lt4815162342/share", "\\\\Lt4815162342\\share"], ids=["long", "//", "\\\\"]
+)
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("providers", "list"),
+        ("providers", "test"),
+        ("providers", "test", "--json"),
+        ("config", "show"),
+        ("config", "diff"),
+        ("doctor", "--check"),
+    ],
+    ids=" ".join,
+)
+def test_no_value_of_the_environment_reaches_a_file_function(command, token, empty_folder, monkeypatch, caplog):
+    installed(empty_folder, monkeypatch, "", BAD_TOKEN=token)
+    install(monkeypatch, ImportError(f"the key {token} was refused"))
+    result = run(*command)
+    said = result.output + caplog.text
+    assert not isinstance(result.exception, OSError)
+    assert "was refused" in said, said
+    assert "4815162342" not in said
+
+
+@pytest.mark.usefixtures("no_file_for_a_value")
+def test_a_path_in_a_variable_with_the_name_of_a_secret_is_hidden():
+    env = Env({"SSH_AUTH_SOCK": "/tmp/agent-4815162342", "PIN_KEY": "12345"}, {})
+    assert env.redact("cannot open /tmp/agent-4815162342, code 12345") == "cannot open ***, code 12345"
 
 
 @pytest.mark.parametrize("command", [("providers", "list"), ("providers", "test", "--json"), ("doctor", "--json")])

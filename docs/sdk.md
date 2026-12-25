@@ -1637,8 +1637,8 @@ Two rules say what else counts as a value of the `Env`:
   `-----BEGIN ...-----` and `-----END ...-----` lines.
 - **A variable of the real environment whose name is that of a secret** is known from the start, asked for or not: a part of the
   name between underscores is or ends in `KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`,
-  `CREDENTIALS`, `MNEMONIC`, `PRIVATE` or `AUTH`, in any case (`API_KEY`, `APIKEY`). A value that is the path of a file or folder
-  that exists stays, as does one shorter than 6 characters.
+  `CREDENTIALS`, `MNEMONIC`, `PRIVATE` or `AUTH`, in any case (`API_KEY`, `APIKEY`). The path in a variable such as
+  `SSH_AUTH_SOCK` is hidden too: no value is looked up as a file. A value shorter than 6 characters stays.
 
 What the filter cannot do:
 

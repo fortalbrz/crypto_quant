@@ -145,7 +145,7 @@ read_env(folder, environ) -> Env     only folder/.env; no expansion; not UTF-8: 
 Env.get(name) -> Secret | None; .origin(name) -> "environment" | "file" | None; .names() of the file (none whose value starts with "=": a padded key). Empty = not set.
 Env.redact(text) -> str: "***" for each value of the file, each value handed out by get and each real variable with the name of a
   secret (a part between "_" is or ends in KEY SECRET TOKEN PASSWORD PASSWD PASSPHRASE CREDENTIAL CREDENTIALS MNEMONIC PRIVATE
-  AUTH; not the path of an existing file or folder). A URL value also counts with user, password, path segments and query
+  AUTH; a path in one is hidden too, no value is looked up as a file). A URL value also counts with user, password, path segments and query
   values (raw and decoded, never scheme or host), a multi-line value with each line except -----BEGIN/END. Each character plain,
   percent-encoded (blank also "+") or as repr or JSON write it (once or twice), in any mix; only whole values; under 6 stays.
   A variable of the real environment that is empty does not hide the value of the file.
