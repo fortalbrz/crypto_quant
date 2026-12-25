@@ -1602,10 +1602,12 @@ What `run_checks` gives for each check.
 
 #### Test your own provider
 
-With pytest, each check is one case. Save this as `tests/test_contract.py` beside your package; `my_package.provider:ENTRY` is the
-entry of your [plugin](#write-a-provider-of-your-own). Here `Mine`, of the example above, stands for it.
+With pytest, each check is one case. Put this in a test file of your package, such as `tests/test_contract.py`, and import your
+own provider and probe there. Here they are `Mine` and `probe` of the [example above](#write-a-provider-of-your-own).
 
 ```python
+from datetime import UTC, datetime
+
 import pytest
 
 from crypto_quant.testing import data_checks
