@@ -2231,4 +2231,4 @@ from crypto_quant.providers.registry import build
 price = build("bitstamp", settings).quote("USDC", "USD")  # a Quote
 ```
 
-What follows M5b has only an outline, in design [17](superpowers/specs/2026-12-24-crypto-quant-design.md#17-milestones).
+What follows M5b has an approved spec for each milestone, listed in design [17](superpowers/specs/2026-12-24-crypto-quant-design.md#17-milestones).

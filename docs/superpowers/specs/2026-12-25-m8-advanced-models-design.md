@@ -1,6 +1,6 @@
 # M8: advanced models and monitors (release 0.4): design
 
-Status: Draft for approval, 2026-12-25. No code before the author approves it.
+Status: Approved by the author on 2026-12-25, with all its recommendations and the changes of section 11. Its code comes after M7; only M8-0, the recorder of liquidations, is built right after M1.
 
 It continues the [approved design](2026-12-24-crypto-quant-design.md), called "the design" here; "design 11.3" is its section 11.3. Same words, types, tables and safety rules. What needs a change of it stands in section 11,
 nowhere else.
@@ -296,7 +296,7 @@ C_t = max( 0, C_{t-1} + k - x_t )        k = (promised + after) / (2 sqrt(365)) 
   "proven" within 3 years; the bound 2 %.
 
 **What an alarm does**: event code `strategy_decay`, severity warning, on the channels of design 10.1, again every `repeat_days` while the chart stays above `h`, and a line in `trade status`. The state stays ACTIVE, orders go
-on, and the user decides. One false alarm in 7 years is the shipped value; the table shows what 3 or 15 years would cost.
+on, and the user decides [author]. One false alarm in 7 years is the shipped value; the table shows what 3 or 15 years would cost.
 
 ### 6.7 Which market moves first
 Two log prices of one coin, last trade at or before each point of a grid of `grid_s` (1 second; study P also takes 0.1, 10 and 60). An error-correction model with `K` lags gives the pull `a` of each price towards the other, the
@@ -408,7 +408,7 @@ promised_sharpe = 0                     # net yearly Sharpe per active day, type
 
 `[residual]`, `[regime]`, `[gate]`, `[sizing]` and `[leadership]` serve these commands. **No run in `paper`, demo or live reads them.** Labels, the second model and the trading rules of the studies have no command, so they have
 no key: their numbers stand in the registered study, and users pass their own as arguments. **What is registered with a study is no key.** Shipped values and bounds are mine [default]. `promised_sharpe` is 0 and not `"unset"`,
-because an unset key stops a live run; `doctor` adds it as 0 and never fills it. Nothing in M8 costs money. `[providers.okx]` comes with M4b. `config_version` rises by one from what the part built before left; `doctor` gets the
+because an unset key stops a live run; `doctor` adds it as 0 and never fills it. Nothing in M8 costs money. `[providers.okx]` comes with M7-0. `config_version` rises by one from what the part built before left; `doctor` gets the
 step.
 
 ### 7.3 Commands
@@ -544,15 +544,15 @@ Everything from Bybit, OKX and the Binance **stream** is local, results included
 
 | Part | Content | Needs | Gate |
 |---|---|---|---|
-| **M8-0** Stream recorder; may be approved alone | `record --stream`, Bybit and Binance, then OKX; table `liquidations`, COIN-M files; `liquidations` command | M1; for OKX M4b; your word (open point 1) | test 21, behaviour tests; the COIN-M file of 2024-08-05: 1,904 rows become 952 [note]; 7 days on the server, every gap explained, size of a day printed |
+| **M8-0** Stream recorder, right after M1 [author] | `record --stream`, Bybit and Binance, later OKX; table `liquidations`, COIN-M files; `liquidations` command | M1; for OKX M4b | test 21, behaviour tests; the COIN-M file of 2024-08-05: 1,904 rows become 952 [note]; 7 days on the server, every gap explained, size of a day printed |
 | **M8a** Labels, size, decay | `labels`, `sizing`, `decay`, check in `monitor`; nb 32 | M3a; the check itself needs M4 | tests 8 to 15; replay of a recorded day gives the same alarm; no change of state |
 | **M8b** Regimes and gates | `regime`, `gate`; studies S, G; nb 28, 30 | M3a | tests 5, 6, 7; look-ahead test; studies registered before results |
 | **M8c** Residual and second model | `residual`, `ml`; studies R, M; nb 29, 31 | M8a (labels), M8b (state) | tests 1 to 4; worlds "Residual" and "Second model"; licence test |
 | **M8d** Leadership and liquidations | `price_discovery`, `leadlag`, Binance trades; studies P, L; nb 33, 34 | M1; the reader of Binance trade files of M6c; 30 days of M8-0 for study L only | tests 16 to 20; size and time of one real day printed first |
 | **Release 0.4** | docs, `CHANGELOG`, guide "What did not work, and how we know" | M8a and M8b, and one of M8c, M8d | `make check`; notebooks executed; unproven connectors listed as `experimental` |
 
-M8 needs M2 (ledger, studies) and M3a (trend, volatility), M8d also M6c, and does not touch orders. M8-0 may start long before the rest. It, M6-0 (options) and M7-0 (notices) all change `[recorder]` and `schedule`, so they are
-built one after the other: M6-0, M7-0, M8-0. If a study of M8b or M8c is refuted, its module stays for its notebook, with the finding in its first line. No release waits for a good result.
+M8 needs M2 (ledger, studies) and M3a (trend, volatility), M8d also M6c, and does not touch orders. M8-0 starts long before the rest. M0c (options in USDC), M7-0 (notices) and M8-0 all change `[recorder]` and `schedule`, so they
+are built one after the other, in this order. If a study of M8b or M8c is refuted, its module stays for its notebook, with the finding in its first line. No release waits for a good result.
 
 ## 11. What changes in the approved design
 
@@ -569,18 +569,21 @@ built one after the other: M6-0, M7-0, M8-0. If a study of M8b or M8c is refuted
 | 13.5 | extra `stream` (`websockets`), part of `all`; two API routes |
 | 15.3, 17 | notebooks 28 to 34; M8 in five parts. The extreme-carry gate is new in M8; flows (A7), attention (D6), connectedness (C6) and PCA portfolios (A6), rows of the brief, are taken out, each with its reason in section 2 |
 
-Approving this document approves these changes (design section 18). Nothing changes in sections 2, 8, 11 and 12.
+The author accepted these changes with this document on 2026-12-25 (design section 18). Nothing changes in sections 2, 8, 11 and 12.
 
-## 12. Open points for the author
+## 12. Answered on 2026-12-25
 
-Point 1 comes first: **while it waits, data are lost for good.** It can be answered without the rest of this document.
+1. **Liquidations**: the recorder starts as early as possible, in M8-0, right after M1, with Bybit and Binance, for study only. The data stay on the user's machine. OKX joins after M4b, once its date stands in
+   `[providers.okx]`, and never if its terms forbid automated access.
+2. **The decay alarm only warns.** A healthy strategy too gives an alarm, after 7 years on average, and a stop at that moment may also cost.
+3. Approved with this document: no strategy of M8 can be traded by a shipped command until a separate spec says so, and machine learning stays at one small linear model.
 
-| # | Question | Recommendation | Until you answer |
-|---|---|---|---|
-| 1 | **Data are lost while this waits.** Shall the liquidation recorder start now, before the rest of M8? The feeds have no history. It needs a second small service on your server and one open connection per venue, no key. The streams of Bybit and Binance are public, but their data may only stay on your machine, and the terms of the Binance stream, unlike those of its archive, give no permission for personal trading [note] | **yes, right after M1, with Bybit and Binance**, for study only, after you have read the terms. OKX joins once its date stands in `[providers.okx]`, the same one that paper trading at OKX (M4b) needs | nothing is recorded; every day without it is lost |
-| 2 | **The decay alarm only warns.** Or should it also stop new entries, like a breach of `live_vs_sim`? | **only warn**: a healthy strategy too gives an alarm, after 7 years on average, and a stop at that moment may also cost | it only warns |
+**What waits for an act of the author, and what works meanwhile**
 
-Approving this spec also approves two calls of mine: no strategy of M8 can be traded by a shipped command until a separate spec says so, and machine learning stays at one small linear model.
+| Act | Opens | Meanwhile |
+|---|---|---|
+| read the terms of Bybit and Binance (those of the Binance stream, unlike those of its archive, give no permission for personal trading [note]); start the second small service on the server; set `[recorder] stream` | liquidations of both | nothing is recorded and every day is lost; the code and the COIN-M files of the archive do not wait |
+| type the date in `[providers.okx]`, the same one that paper at OKX (M4b) needs | liquidations of OKX | the other two are recorded |
 
 ## 13. Not verified
 

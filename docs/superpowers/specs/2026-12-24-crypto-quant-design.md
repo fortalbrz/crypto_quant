@@ -8,10 +8,16 @@ plugins (13.1). The author accepted these on 2026-12-25: `venue` in the key of `
 settlement and the monthly merge of small files (6.1, 6.3), a source for PTAX (6.3, 7.1), a notice on the terms of the
 Binance archive and Yahoo always refused (7.2), both addresses of KyberSwap (12.1), and new options and one key (13.1,
 13.4). The same day the author ordered that every operational value, spending caps included, has a key in the TOML file
-(13.1): no such value is a constant any more.
+(13.1): no such value is a constant any more. In a third round, also on 2026-12-25, the author decided what is recorded early
+(7.3), the public data of OKX (7.2), a bound for six guards (13.1), what a difference to the simulation does outside live (10),
+the options of M3a and M4 (13.4) and the order of work (17), and approved the specs of M5c to M8 (16.1).
 
-This document is the contract for releases 0.1, 0.1.1 and 0.2 (milestones M0 to M5b). Milestones M5c to M8 are an outline: each
-gets its own short spec when its turn comes. Evidence lives in the [research notes](../../research/), mainly the
+This document is the contract for releases 0.1, 0.1.1 and 0.2 (milestones M0 to M5b). What follows has a spec of its own, each
+approved on 2026-12-25: [M5c](2026-12-25-m5c-more-venues-design.md), [M6](2026-12-25-m6-options-and-quoting-design.md),
+[M7](2026-12-25-m7-events-and-defi-design.md) and [M8](2026-12-25-m8-advanced-models-design.md). The changes of
+this document that they list (section 9 of M5c, section 11 of the others) are accepted. Their text stays there, because each is
+built with its spec: from then on it replaces what stands here, and everywhere else this document wins.
+Evidence lives in the [research notes](../../research/), mainly the
 [synthesis](../../research/2026-12-24-synthesis.md) and the four notes of the second round:
 [Nautilus backtest](../../research/2026-12-24-nautilus-backtest.md), [Nautilus live](../../research/2026-12-24-nautilus-live.md),
 [paid data](../../research/2026-12-24-paid-data.md), [Brazil and operations](../../research/2026-12-24-brazil-terms-operations.md).
@@ -144,6 +150,7 @@ src/crypto_quant/
   engine_nt/venues/ base binance okx ibkr bybit hyperliquid deribit
   universe characteristics sorts influence index
   signals/ trend momentum carry_signal                    contracts rolls continuous carry vol_forecast realized forecast_eval overlay
+  premium                                                 parts of the Brazilian premium, for notebook 16
   portfolio risk_models execution
   brokers/ types registry journal risk_gate limits protection reconcile nautilus
   brokers/dex/ kyber chains chains.toml txguard signer signing_page chain_reader
@@ -360,18 +367,19 @@ download gives a notice with it before it starts. [author]
 | funding | Binance REST and archive | Bybit, Hyperliquid | on | Hyperliquid was 8-hourly until 2023-06-08, then hourly |
 | open interest | Binance `metrics` archive | Bybit | on | Bybit counts both sides: use the single-sided field |
 | volatility index | Binance BVOL archive (from 2023-06) | Deribit DVOL (from 2021-03) | on / terms | |
-| option chain, hourly snapshot | own recorder on Deribit, BTC and ETH | none | terms | cannot be fetched later |
+| option chain, hourly snapshot | own recorder on Deribit, BTC and ETH, settled in the coin and in USDC | none | terms | cannot be fetched later (7.3) |
 | option trades, last two years | Deribit back-fill, once | none | terms | the window moves every day |
 | option chain, end of day, BTC, 2021-06 to 2024-09 | optionsDX files through `csv`, 0 USD | none | user's file | local; charts and ML off until the seller states a licence |
 | CME bitcoin and ether futures, ES, NQ, gold | Databento, **paid**, connector or `csv` | none | key | never spliced with crypto venues; rolls masked |
 | order books and trades, history | Bybit and OKX archives, **from M6** | Tardis, **paid** (M3b) | not in v1 / key | the protocols and tables exist from M0 |
-| USD price of a coin for the swap guard, USDC/USD | live quotes of 12.2 | | exchanges on; Bitstamp and Chainlink: terms | read only for a swap or a live run; used at once, no quote history is stored |
+| USD price of a coin for the swap guard, USDC/USD | live quotes of 12.2 | | Binance and Bybit on; OKX, Bitstamp and Chainlink: terms | read only for a swap or a live run; used at once, no quote history is stored |
 | USD price of USDT and USDC (`X_k` of 8.1) | Binance USDC/USDT bars, combined with USDC/USD | Bybit USDC/USDT | on | USDC/USD is `[data] usdc_usd = 1.0` in backtest, paper and demo, labelled `assumed` in every result; in live it is one fresh quote of `[data] usdc_usd_sources` |
 | rates, FX, positioning | NY Fed SOFR, Treasury, ECB, CFTC | none needed | on | COT is published twice a week since 2026-12-16 |
 | BRL: PTAX, USD/BRL, Selic | BCB (SGS 1 and 11, PTAX) | none needed | on | open licence (ODbL) with attribution |
 | factor and portfolio returns | Open Crypto Pricing (CC BY 4.0) | none | on | includes dead coins; coin-level files not confirmed |
 | caps and supply | Coin Metrics (CC BY-NC) | volume ranking | terms | local use |
 | venue status | Binance and Bybit system status | none | on | transfer status needs a key at most venues |
+| public data of OKX: instruments, status, bars, funding | OKX, **by name only** | none | terms | for paper trading there; built in M4b (17) |
 | anything else | `csv` | | | B3 files, downloaded by hand |
 
 - **Paid providers are optional connectors behind the same protocols.** [author] v1 ships two, both off: `databento` (bars,
@@ -391,6 +399,10 @@ download gives a notice with it before it starts. [author]
   do two folders `state`, and the docs say so. A subscription is bought by the user outside the package and has no cap
   here. The research found that no subscription up to 50 USD a month fills a gap of this design; one purchase of about 32
   USD at Databento covers the CME history. The author buys, never the package.
+- **OKX is a source of public data** [author], used by name only: it never stands in for another source of this table. It is off
+  until the user types the date in `[providers.okx]`. If its terms turn out to forbid automated access, it stays off, and what
+  needs it is refused with that reason. While it is off, the price check of a swap has Binance and Bybit left, the two that it
+  needs at least (12.2). [default: this last sentence]
 - **B3 has no network provider.** Its site bans automated collection for any purpose. The user downloads by hand; rows stay
   local; committed examples use invented rows.
 - **Not used**: Kraken (its terms ban scripts), Coinbase (terms ban index and ML use), CoinGecko, CryptoCompare, FRED as a
@@ -408,7 +420,8 @@ download gives a notice with it before it starts. [author]
 
 `crypto-quant record` takes one snapshot of each configured item and exits; a scheduler calls it. This survives restarts and
 needs no daemon. It is append-only, writes to the store, and logs every missed slot as a gap. Items, in order of what is
-lost per day: Deribit option chain for BTC and ETH (hourly); Deribit option trades (every 12 hours, each time from 8 hours
+lost per day: Deribit option chain for BTC and ETH (hourly), of the options settled in the coin, in USDC or both, as
+`option_settlements` says; Deribit option trades (every 12 hours, each time from 8 hours
 before the last read, because the main host keeps only about 25 hours and the history host will be switched off); Binance
 `exchangeInfo` and `fundingInfo` (daily); venue status (hourly); margin tiers (daily, only with a read-only key, since that
 endpoint is signed). How often each item is read is a key of `[recorder]` (`option_chain_every_h` and so on), a number of
@@ -416,6 +429,16 @@ hours that divides the day; option trades take at most 12, or the main host woul
 permanent connection: `record --stream`, optional. Option trades count as complete only 8 hours after they happened, which
 follows from the late block trades of 6.3. After a stop the recorder reads back at most `read_back_days` (7), what is older
 is a recorded gap for `data fetch`, and a first run takes the last `first_read_h` (24) hours.
+
+**Recorded as early as possible** [author, 2026-12-25], because it is lost for good otherwise. All four ship switched off, and
+each starts with an act of the user:
+
+| Data | Built in | Starts when the user has |
+|---|---|---|
+| Deribit options settled in USDC, BTC and ETH | M0c | typed the date in `[providers.deribit]` |
+| two years of Deribit option trades, the back-fill below, once | M0c | typed the same date, and started the command |
+| notices of Bybit and OKX | M7-0, right after M0c ([spec](2026-12-25-m7-events-and-defi-design.md)) | read the terms of both, and added `notices` to `items`; OKX also needs its date in `[providers.okx]` |
+| liquidations of Bybit and Binance | M8-0, right after M1 ([spec](2026-12-25-m8-advanced-models-design.md)) | read the terms of both, and set `[recorder] stream` |
 
 The author runs it on an Ubuntu server that stays on. [author] For every user, `schedule` prints the systemd timer, the cron
 line or the Windows task; **installing it is the user's step**. `[recorder] min_free_gb` stops the recorder before the disk is
@@ -600,8 +623,10 @@ class Targets:
   `live_vs_sim` writes the `HALT` file with its cause, so every run of the machine cancels its entries, keeps positions and stops,
   and alerts. Its threshold is `[guards] max_live_vs_sim`, in USD per UTC day. The check covers runs at
   exchanges, not wallet swaps, and starts with the first live fill of a run. From 24 hours after that fill, no new entry leaves
-  when the check has not finished for 24 hours; both are `[guards] live_vs_sim_max_age_h`. [default]
-- Event-driven strategies (`on_event`) come with quoting models in M6.
+  when the check has not finished for 24 hours; both are `[guards] live_vs_sim_max_age_h`. [default] In paper and demo the same
+  comparison only alerts: it writes no `HALT` file and changes no state. [author]
+- Event-driven strategies (`on_event`) come with the quoting models in M6, for research only: paper, demo and live refuse
+  both. [author]
 
 ### 10.1 Unattended live trading [author]
 
@@ -629,7 +654,8 @@ two passes nothing watches the daily loss: positions rest on their venue stops, 
   `[alerts] repeat_minutes` (15), and the stop is tried
   again at each reconciliation, until it rests or the operator closes the position. [default]
 - **Clock gate** [default]: warning above 250 ms of offset from the venue, no new entry above 500 ms or without a measurement
-  younger than 15 minutes (`[guards] clock_warn_ms`, `clock_block_ms`, `clock_max_age_min`).
+  younger than 15 minutes (`[guards] clock_warn_ms`, `clock_block_ms`, `clock_max_age_min`). The three can be made stricter,
+  never looser (13.1). [author]
 - **Stop on purpose**: `trade stop <name>` writes a `STOP` file for that run in `[paths] state`; the runner cancels entries, lists
   the positions that stay on venue stops and journals HALTED with the cause `operator_stop`. It exits only when every entry cancel
   is final and every position has a confirmed stop (a holding marked `position_below_stop_minimum` excepted); until then it stays
@@ -845,7 +871,7 @@ The HTTP API has no order route at all.
   and refuses to trade when they differ or when leverage is above the limit; it never changes them.
 - **Price collar** (`[guards] price_collar`) against a fresh reference (`reference_max_age_s`); a stale or missing reference
   denies an entry. An exit at an exchange, the close after a refused stop included, then goes as a plain market order: the
-  one exception to the collar of 11.1.
+  one exception to the collar of 11.1. These two and `peer_max_age_s` can be made stricter, never looser (13.1). [author]
 - **Trading state**: ACTIVE; REDUCING (cancel entries by id; only orders that shrink a position, and protective stops); HALTED
   (cancel entries, query, and restore the stop invariant: place a missing stop, replace one that is too small, cancel a surplus
   one). HALTED and REDUCING are journaled with their cause and survive a restart; only
@@ -1177,18 +1203,23 @@ tested yet; it is a gate of M5b.
 **[author]**: the file always exists and holds the defaults; missing or unknown key is an error; three profiles; no secret in the
 file; the tables `mode`, `data`, `providers`, `execution`, `limits`, `guards`, `runner`, `alerts` and `pipelines`. **[default]**: every
 other table and key below, above all `accounts`, `runs`, `decision`, `backtest`, `paper`, `heartbeat` and the numbers in `guards`.
-**[author, 2026-12-25]**: every operational value, spending caps included, is in this file.
+**[author, 2026-12-25]**: every operational value, spending caps included, is in this file; six guards have a bound at their
+shipped value; the tables `[providers.okx]` and `[fees.<venue>]`.
 
 **A TOML file always exists and its values are the defaults.** The package holds no second set of defaults in code.
 
 - Search order: `--config` or the `config` argument, `CRYPTO_QUANT_CONFIG`, `./config.toml`.
 - No file: in a terminal, any command offers to run `init`; in a script, a service or the SDK, `ConfigMissingError` with the
   command to run.
-- **Tables.** A table named after something that can be added (`[providers.<name>]`, `[execution.<name>]`,
-  `[chains.<name>]`, `[accounts.<name>]`, `[runs.<name>]`, `[pipelines.<name>]`) may be absent. The file then does not know
+- **Tables.** A table named after something that can be added (`[providers.<name>]`, `[execution.<name>]`, `[chains.<name>]`,
+  `[accounts.<name>]`, `[runs.<name>]`, `[pipelines.<name>]`, `[fees.<venue>]`) may be absent. The file then does not know
   that name; using it is an error that names the missing table, and `doctor` offers to add it, switched off. Every other
   table must be present, and a present table is complete. A provider that comes from a plugin declares the keys of its own
   table (`ProviderEntry.keys`), so that they are checked too.
+- **Own fees.** `[fees.<venue>]` is for a user who does not pay the published rates of `instruments.toml`: `spot_maker_bps`,
+  `spot_taker_bps`, `perp_maker_bps` and `perp_taker_bps`, in basis points, below 0 when the venue pays. No profile ships it.
+  [author] It is read when `[backtest] fees = "own"`, and a venue without its table is then an error that names it. Before an
+  order, `max_daily_cost` counts the higher of the published and the own rate, so the table never widens that limit. [default]
 - Relative paths start at the folder of the TOML file, never at the working folder. Demo and live refuse a relative `state`, and
   `doctor` warns when `state` differs from the shipped value, because two stores do not add up.
 - **Every operational value has a key**, and its default stands in the shipped file and nowhere in the code. [author;
@@ -1196,14 +1227,16 @@ other table and key below, above all `accounts`, `runs`, `decision`, `backtest`,
   for money, risk, pace, time, size, retention or place; it is not when it is a formula or convention (a year of 365 days),
   a schema, a fact of a venue, a contract or a law, a name of a column, an exit code, or an internal without effect on
   result, cost or risk.
-- **Safety values have a bound in the schema**: what was fixed before, or had no key, and protects money. These are
-  `[orders]` (but `halt_wait_s`, a waiting time with a plain range), `[guards] max_stop_distance`, `max_usdc_gap_bps` and
-  `live_vs_sim_max_age_h`, the two times of `[alerts]`, the age of a Bitstamp or Chainlink quote, the least number of price
-  sources, and the checks, the page and the maximum of a swap. A user can make them stricter, never looser than
-  the value approved here, which is also the shipped one unless the comment says otherwise. The comment of the key names the
-  bound and `config show` prints it. `doctor` explains such a key, adds a missing one with the shipped value and never changes
-  one. No option, environment variable, plugin or strategy can loosen one, and an absent table or a file of an older version
-  is an error, never "no limit". The other keys of `[guards]` stay as free as they were. [default]
+- **Safety values have a bound in the schema**: what was fixed before, or had no key, and protects money, and six guards that
+  a very large number would have switched off. These are `[orders]` (but `halt_wait_s`, a waiting time with a plain range),
+  `[guards] max_stop_distance`, `max_usdc_gap_bps`, `live_vs_sim_max_age_h` and the six, which are `price_collar`,
+  `reference_max_age_s`, `clock_warn_ms`, `clock_block_ms`, `clock_max_age_min` and `peer_max_age_s` [author, 2026-12-25],
+  the two times of `[alerts]`, the age of a Bitstamp or Chainlink quote, the least number of price sources, and the checks,
+  the page and the maximum of a swap. A user can make them stricter, never looser than the value approved here, which is also
+  the shipped one unless the comment says otherwise. The comment of the key names the bound and `config show` prints it.
+  `doctor` explains such a key, adds a missing one with the shipped value and never changes one. No option, environment
+  variable, plugin or strategy can loosen one, and an absent table or a file of an older version is an error, never "no
+  limit". The other keys of `[guards]` follow the rule that their comment names. [default]
 - **Spending caps** are USD, and 0 means that nothing may be spent. Data: `max_cost_usd` and `max_month_usd` of each
   provider that charges per request and `[data] max_paid_month_usd` for all, shipped as 0 (7.2). Execution: `[limits]
   max_daily_cost` for the costs of a day and `[execution.kyberswap] max_gas_usd` for one transaction, `"unset"` until the user
@@ -1293,6 +1326,10 @@ forbidden_wait_minutes = 10             # after a 403, which may be its rate lim
 enabled = false
 accept_terms = ""                       # the date on which YOU accepted them; no tool fills this
 
+[providers.okx]                         # public data of OKX, used by name only (7.2)
+enabled = false
+accept_terms = ""                       # as above; it stays off if its terms forbid automated access
+
 [providers.bitstamp]
 enabled = false
 accept_terms = ""
@@ -1310,6 +1347,7 @@ folder = ""                             # where the files lie that you bought or
 [recorder]
 items = []                              # option_chain, option_trades, instruments, status, margin_tiers
 option_assets = ["BTC", "ETH"]          # coins whose options are recorded
+option_settlements = ["coin", "usdc"]   # coin, usdc; one or both: which of these options; what is not recorded is lost
 min_free_gb = 5                         # GB; below it nothing is recorded or fetched; at least 0
 heartbeat_url_env = ""
 option_chain_every_h = 1                # hours; 1, 2, 3, 4, 6, 8, 12 or 24, counted from 00:00 UTC
@@ -1336,6 +1374,7 @@ fill_bar = "5m"
 volume_share = 0.05                     # share of a bar's volume that our orders may take; above 0, up to 1
 delisting_spot_return = -0.50           # fraction; -1 to 0
 impact_coefficient = 0.9                # c of 8.3; 0 to 10
+fees = "published"                      # published | own: own reads [fees.<venue>], which you add
 
 [stress]
 adl_shares = [0.25, 0.50, 1.00]         # shares of the winning legs that a venue closes; above 0, up to 1
@@ -1434,14 +1473,14 @@ on_breach = "cancel_entries_keep_stops"
 protective_stop = true                  # false only in paper
 stop_distance = 0.10                    # fraction of the entry price; above 0, not above max_stop_distance
 max_stop_distance = 0.20                # the schema accepts no value above 0.20
-price_collar = 0.01                     # fraction of the reference
-reference_max_age_s = 10                # seconds
+price_collar = 0.01                     # fraction of the reference; above 0, at most 0.01
+reference_max_age_s = 10                # seconds; above 0, at most 10
 max_usdc_gap_bps = 100                  # distance of USDC from one dollar; at most 100
-clock_warn_ms = 250                     # milliseconds of offset; not above clock_block_ms
-clock_block_ms = 500                    # milliseconds of offset
-clock_max_age_min = 15                  # minutes
-peer_max_age_s = 60                     # seconds
-max_live_vs_sim = "unset"               # USD per day
+clock_warn_ms = 250                     # milliseconds of offset; above 0, at most 250, not above clock_block_ms
+clock_block_ms = 500                    # milliseconds of offset; above 0, at most 500
+clock_max_age_min = 15                  # minutes; above 0, at most 15
+peer_max_age_s = 60                     # seconds; above 0, at most 60
+max_live_vs_sim = "unset"               # USD per day; a breach halts in live and only alerts in paper and demo
 live_vs_sim_max_age_h = 24              # hours since that check last finished; at most 24
 
 [orders]
@@ -1529,10 +1568,10 @@ The commands are the approved list [author] with the additions named under the t
 | pipeline | `run <name>`, `status`, `schedule` |
 | data | `data fetch`, `data status`, `data gaps`, `data licences`, `record`, `providers list`, `providers test` |
 | research | `backtest`, `simulate`, `sweep`, `validate`, `carry` (with `--forecast`), `trend`, `vol` (with `--target`), `index`, `factors`, `portfolio`, `risk` |
-| strategies | `strategy new`, `strategy list`, `strategy check` |
-| execution | `paper`, `trade plan`, `trade run <name>`, `trade stop <name>`, `trade status`, `trade reconcile`, `trade halt` (with `--flatten`, `--run`), `trade resume <name>` or `--all` |
+| strategies | `strategy new <name>`, `strategy list`, `strategy check` |
+| execution | `paper`, `trade plan <name>`, `trade run <name>`, `trade stop <name>`, `trade status`, `trade reconcile <name>`, `trade halt` (with `--flatten`, `--run`), `trade resume <name>` or `--all` |
 | wallet | `wallet quote`, `wallet swap`, `wallet allowance`, `wallet revoke` |
-| output | `report`, `notebook run`, `records export`, `serve` |
+| output | `report <folder>...`, `notebook run`, `records export`, `serve` |
 | tests for users | `test self`, `test providers`, `test strategy <name>`, `test pipeline <name>`, `test alerts`, `test execution <venue>` |
 
 Added by me: the commands `data licences`, `portfolio`, `trade stop` and `records export`; the run name in `trade run`,
@@ -1545,6 +1584,20 @@ can be asked for; and for the engines: `backtest` with `--strategy`, `--instrume
 `--trials`; `simulate` with those of `backtest` and `--no-stops`, `--compare`, `--scenario`, `--yes` (runs although the
 estimate of memory is high). An option such as `--band` replaces the value of the file for one call (13.1). No option
 loosens a guard or raises a cap.
+
+Accepted on 2026-12-25 from the plans of M3a and M4 [author]:
+
+| Command | Takes |
+|---|---|
+| `trend`, `carry`, `vol`, `risk` | `--instrument`, `--start`, `--end`, `--trials`, `--out`, `--allow-gaps`, `--synthetic` |
+| `vol`; `risk` | also `--iv` (a volatility index as input); also `--result` (the folder of a saved backtest, in place of coins) |
+| `run <name>`; `status` | `--resume` and `--dry-run`; `--json` |
+| `report` | the folders of saved results, and `--out` for the file |
+| `strategy new` | `--folder`, in place of the folder that the file names |
+| `trade plan`, `trade reconcile` | the name of a run, which may be left out when the file has only one |
+| `trade status` | `--json` |
+| `schedule` | `--service <name>`, which prints the service of a run, with `--kind systemd` or `windows` |
+| `records export` | `--environment paper`: a file that says "paper" in its name and in each row; without it only live fills are exported |
 
 - Common options: `--config`, `--dry-run`, `--resume`, `--json`. Exit codes are stable and documented: 0 done, 1 failed, 2
   wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard.
@@ -1631,7 +1684,7 @@ README says that it has no relation to the company CryptoQuant, nor to NautilusT
 | recorded cycle from another version of our package, or for another product | live refused |
 | two runs at two venues, -6 and -4 USD, daily limit 10 | both HALTED, entries cancelled, all stops stay |
 | summed P&L falls by `max_drawdown` over three days, each day under `max_daily_loss` | HALTED, entries cancelled, stops stay |
-| realised and simulated P&L differ by more than `max_live_vs_sim` | `HALT` written with its cause, entries cancelled, stops stay |
+| realised and simulated P&L differ by more than `max_live_vs_sim`: in live; in paper and demo | `HALT` written with its cause, entries cancelled, stops stay; one alert, no `HALT` file, state unchanged |
 | order limit 25, position 75, count and cost limits used up: exit of 75; stop; entry of 26 | sent; sent; DENIED |
 | reference stale: entry; exit | DENIED; sent as a market order |
 | each limit of 11.3 exceeded alone by an entry | DENIED, each with its own reason |
@@ -1799,7 +1852,7 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | On a breach | cancel entries, keep positions with their stops, alert by Telegram, e-mail and ntfy |
 | KyberSwap | public API now, at own risk, with a warning to users |
 | Second source for USDC/USD | Chainlink on Polygon if its terms allow it; Kraken dropped |
-| Data terms | Deribit (recorder, volatility index, two years of trades) and Coin Metrics accepted for local use; Yahoo always refused (2026-12-25); no Alpaca |
+| Data terms | Deribit (recorder, volatility index, two years of trades) and Coin Metrics may be used, for local use only; each stays off until the author has read its terms and typed the date; Yahoo always refused (2026-12-25); no Alpaca |
 | Paid data | up to 50 USD a month; I compare, the author buys |
 | Brazilian studies | in; B3 rows only if allowed (they are not: 15.3) |
 | Name | PyCryptoQuant |
@@ -1811,7 +1864,7 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | Recording Deribit although its terms ban "systematic or automated data collection" | yes, at the author's own risk, for personal use; nothing is asked before the author types the date |
 | KyberSwap address | both, with and without a key (12.1) |
 | Momentum rule of M2, fixed before any result | 14 days; each Monday buys the best fifth and sells the worst fifth, equal weights, half of the capital on each side |
-| Specs of M5c to M8 | written now, for approval; no code of them before that |
+| Specs of M5c to M8 | approved on 2026-12-25 with all their recommendations; their code comes after M5b, but for what is recorded early (17) |
 | Keys and accounts | all code is built and tested without them; what never ran against the real service is labelled `experimental` |
 | Heartbeat, stop distance | Healthchecks.io; 10 % |
 | Numbers of the personal file (16.2, row 10) | given by the author and kept in that file, not here |
@@ -1822,7 +1875,32 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | Wallet for KyberSwap | a new one, apart from other funds, in its own browser profile |
 | CME history at Databento | not bought: in the author's edition the CME part of notebook 07 has no real rows |
 
+Third round, 2026-12-25. "Changes" are those of this document that a spec lists; they are accepted and their text stays there.
+
+| Topic | Answer |
+|---|---|
+| Recorded early | all four: Deribit options in USDC, two years of Deribit option trades, notices of OKX and Bybit, liquidations of Bybit and Binance; each off until the user has read the terms, and typed the date where one is asked for (7.3) |
+| Six guards | `price_collar`, `reference_max_age_s`, `clock_warn_ms`, `clock_block_ms`, `clock_max_age_min`, `peer_max_age_s`: stricter allowed, looser refused (13.1) |
+| OKX as a source | public data, by name only, off until the date is typed; off for good if its terms forbid automated access (7.2) |
+| Additions from the plans of M3a and M4 | the options of 13.4, the module `premium.py` (5.1), the optional table `[fees.<venue>]` (13.1) |
+| Difference to the simulation | halts in live, only alerts in paper and demo (10) |
+| Strategy of the 14 days of M4 | `trend` (17) |
+| Hyperliquid | the package may read an agent key under the seven conditions of the spec of M5c, with a new wallet that holds only the money of that run; the author makes the real deposit that the testnet asks for when that part is finished |
+| Deribit | one sub-account per run in place of isolated margin |
+| Bybit | the author asks its support in writing whether trading by API is allowed for the account; no live there before the answer |
+| Option prices for the study of the seller | month starts of Tardis first, after the user's date; files of optionsDX when the author has fetched them |
+| Quoting models and `on_event` | research only; paper, demo and live refuse them |
+| Data of M7 | Binance delisting notices typed by hand by the author; chain endpoint: dRPC with an account of the author, caps 0; the list of hacks is public, projects only and no persons; no unlock data are bought |
+| Decay monitor of M8 | only warns |
+| Changes from M5c | the sub-account at Deribit; the conditions of the agent key, and its own wallet in place of an IP list; a stop that fired and did not fill; an id leaves only once; the stop comes before the liquidation; a wider `AccountReader`; the cycle of Bybit only on its testnet; warning and refusal near the end of a key; three event codes; new keys and `test execution --environment` |
+| Changes from M6 | modules and commands for options, quoting and the loss of a pool; `TapeSource`; books from Binance, then Bybit, none from OKX; delivery prices; two fields of `FeeSchedule`; a coin option is linear in its coin price; `EventStrategy`; two more refusals; notebooks 18 to 21; no machine learning on the book |
+| Changes from M7 | modules and commands for events, pools and loans; tables `notices`, `events` and `chain_state` with two protocols; contracts to read as data; the recorder item `notices`; intervals at 99 % in its studies; the source `own:events`; notebooks 22 to 27 |
+| Changes from M8 | `record --stream` as a second process with its own store; two columns of `liquidations`; a third check of `monitor`, which only warns; two event codes; the commands `model` and `liquidations`; the extra `stream`; notebooks 28 to 34; four rows of the brief taken out, each with its reason |
+| Order of work | M0c; M1 with M7-0 beside it; M8-0; M2; M3a; M4; M3b; M5a; M5b; M5c; M6; M7; M8 (17) |
+
 ### 16.2 Open, with the default used until the author says otherwise
+
+The numbers stay as they were; 6 (distance of the stop) and 13 (collar and age of its reference) are answered in 16.1.
 
 | # | Point | Default |
 |---|---|---|
@@ -1831,14 +1909,12 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | 3 | IBKR | no live; demo on the IBKR paper login |
 | 4 | A short time without a stop after each entry, during a spot exit, and on spot each time the stop is renewed after another fill | accepted at the present small limits, repaired at start |
 | 5 | Heartbeat service: needs an account that only the author can open | Healthchecks.io; unattended live refuses to start without a heartbeat |
-| 6 | Distance of the protective stop | 10 %, or what the strategy says; at most 20 % |
 | 7 | Paid connectors in v1 | Databento and Tardis, labelled `experimental` |
 | 8 | Limits: 100 USD gross and 10 USD daily loss are read as **totals** over all venues and the wallet | totals; a breach halts every run |
 | 9 | A coin bought through KyberSwap has no stop, and while halted `wallet swap` does not sell it either; after a daily loss breach that lasts at least until 00:00 UTC | accepted: a warning before each buy states both, size bounded by `max_position_notional`; the user can still sell outside the package |
-| 10 | Numbers that only the user can give (the author gave theirs on 2026-12-24): `max_drawdown` (total loss, so that small daily losses cannot add up without end), `max_position_notional`, `max_open_orders`, `max_orders_per_minute`, `max_daily_cost`, `max_live_vs_sim` (a breach halts every run) and `capital` per run; since 2026-12-25 also `max_gas_usd` and `[chains.base] max_notional_usd`, not given yet | the keys exist; demo and live refuse to start until the author types them, and the run of M4 needs the limits |
+| 10 | Numbers that only the user can give (the author gave theirs on 2026-12-24): `max_drawdown` (total loss, so that small daily losses cannot add up without end), `max_position_notional`, `max_open_orders`, `max_orders_per_minute`, `max_daily_cost`, `max_live_vs_sim` (in live a breach halts every run) and `capital` per run; since 2026-12-25 also `max_gas_usd` and `[chains.base] max_notional_usd`, not given yet | the keys exist; demo and live refuse to start until the author types them, and the run of M4 needs the limits |
 | 11 | HALTED, and the venue refuses the missing stop | nothing is sold; repeated alert; the operator closes that run with `trade halt --flatten --run <name>` (without `--run` it closes the positions of **every** run) |
 | 12 | May a run enter again after its stop fired? | only after the target was 0 or changed sign, or the operator clears it |
-| 13 | Width of the price collar and age of its reference | 1 % and 10 s |
 | 14 | A first release sooner: M3 split into 0.1 and 0.1.1 | split |
 | 15 | Coins that are in an account before the first run, or deposited later | they are the user's: never sold, no stop; only settlement cash up to `capital` is used |
 | 16 | `trade run --live` without `unattended` | one pass with a typed confirmation, then it ends |
@@ -1849,18 +1925,31 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | 21 | Dollar value of an exchange account in live | one of Bitstamp or Chainlink is enough; a swap needs both |
 | 22 | Taxes: rate for weekends, place of self-custody, regime at Binance | recorded, not decided; ask an accountant |
 
+**Decided, and waiting for an act of the author.** Nothing here stops the building; until the act, the source or venue stays off.
+
+| Act | Opens | Until then |
+|---|---|---|
+| read the terms and type the date for Deribit, start the back-fill once | option chains, option trades | nothing of Deribit is read; the oldest day of the trades is lost every day |
+| read the terms of Bybit and OKX, type the date for OKX, switch on `notices` | notices (M7-0), paper at OKX (M4b) | that venue is not read |
+| read the terms of Bybit and Binance, switch on the stream | liquidations (M8-0) | not recorded |
+| ask the support of Bybit in writing | live at Bybit | code, testnet and demo |
+| make the wallet and the agent key, and the deposit when that part is finished | testnet and later live at Hyperliquid | data, backtest and paper |
+| make the sub-account at Deribit | its test site and later live | data, backtest and paper |
+| type the date for Tardis; fetch the files of optionsDX | study of the seller (M6) | it runs on invented data |
+| type the Binance delisting notices; open the account at dRPC | the studies of delistings and of real pools (M7) | the first does not run; the second runs on an invented pool |
+
 ## 17. Milestones
 
 Each milestone gets its own plan, built test first, and ends with `make check` green, docs in sync and its notebooks executed.
 
 | M | Content | Done when |
 |---|---|---|
-| **M0** Foundations | skeleton, tooling, CI, errors; **configuration, profiles, `.env`, `init`, `doctor`**; time and instrument model, storage, synthetic world, `crypto_quant.testing`; Binance `InstrumentSource`, Deribit option chain and trades, `record`, `schedule`; chart template and licence-aware `show`; tests of `tools/gpu_remote.py` | contract suites run on the synthetic provider; the recorder runs on the server, writes, and reports its gaps; its disk use per day is known |
-| **M1** Data | free providers of 7.2, except Bitstamp and Chainlink (M5b) and the order-book and trade archives (M6); `as_of`, calendars, quality, universe, licence enforcement, seed, `csv` profiles for Databento, optionsDX and B3 | each dataset builds with Binance disabled and names what is lost; nb 02 |
+| **M0** Foundations | skeleton, tooling, CI, errors; **configuration, profiles, `.env`, `init`, `doctor`**; time and instrument model, storage, synthetic world, `crypto_quant.testing`; Binance `InstrumentSource`, Deribit option chain (settled in the coin and in USDC) and trades with their back-fill, `record`, `schedule`; chart template and licence-aware `show`; tests of `tools/gpu_remote.py` | contract suites run on the synthetic provider; the recorder runs on the server, writes, and reports its gaps; its disk use per day is known |
+| **M1** Data | free providers of 7.2, except OKX (M4b), Bitstamp and Chainlink (M5b) and the order-book and trade archives (M6); `as_of`, the monthly merge of 6.3, calendars, quality, universe, licence enforcement, seed, `csv` profiles for Databento, optionsDX and B3 | each dataset builds with Binance disabled and names what is lost; nb 02 |
 | **M2** Accounting and the event engine | ledger, funding, margin, panel engine, the types of 11.1, `Strategy`, `Context`, `Targets`, the planner, the passive runner, the executor with its one path (check, journal, `fsync`, send) and the checks that need no venue, **`engine_nt` for backtests** with simulated stops, one frozen momentum rule, performance, validation with CPCV, study protocol | the 1e-12 tests; the known answers of the event engine on Windows and Linux; nb 03 to 06 |
 | **M3a** Research core | trend, carry on crypto venues, volatility and its target, tail risk, chart gallery, pipelines, the `strategy` commands, `test strategy`, `test pipeline`, README | nb 01, 07 (without the CME part), 08 to 11, 16; **release 0.1** |
 | **M3b** Research, rest | index, factors, portfolio, dated futures with rolls and the CME basis, paid connectors, API | nb 07 (CME part, local), 12, 13, 17; **release 0.1.1** |
-| **M4** Execution core | recovery from the journal, the full gate of 11.3, limit store, protection, reconcile, **paper** on the live public data of Binance and OKX (`VenueEntry` with `exec_factory = None`), order schedule, TCA, the runner in a live node, monitor, counterparty, alerts, heartbeat, clock, service recipes, records | fault injection and the replay test pass; paper runs 14 days on the server without a person; nb 14 |
+| **M4** Execution core | recovery from the journal, the full gate of 11.3, limit store, protection, reconcile, the provider `okx` (its notices come with M7-0), **paper** on the live public data of Binance and OKX (`VenueEntry` with `exec_factory = None`), order schedule, TCA, the runner in a live node, monitor, counterparty, alerts, heartbeat, clock, service recipes, records | fault injection and the replay test pass; paper runs 14 days on the server without a person; nb 14 |
 | **M5a** Exchanges | execution factory, `AccountReader` and protection plan of Binance and OKX, spot in demo; IBKR on a fake client and, when the user has one, on its paper login in demo | fake-venue suites; then, per venue, the demo cycle of 11.3 and 14 days of demo on the server, or it keeps the label `experimental` |
 | **M5b** Wallet | chains, guard, `QuoteSource` for USDC/USD, paper quotes, page, tunnel; then, with the author at the PC, a small trade, USDC to ETH on Base, then USDC to POL on Polygon, within the author's `max_order_notional` | guard and page tests; the fork test passed on each chain before the first real trade there; nb 15; **release 0.2** |
 
@@ -1868,7 +1957,19 @@ Each milestone gets its own plan, built test first, and ends with `make check` g
 event, no HALTED without a planned cause, no time without a stop beyond the windows of 11.3, and every alert received. A failure
 starts the count again. The author opens the Telegram, ntfy, e-mail and Healthchecks.io accounts before the run of M4; until then M4
 stays open and only M3a and M3b can go on. The run of M4 has every limit filled, although paper does not demand it, and includes one
-planned breach of the daily loss.
+planned breach of the daily loss. Its strategy is `trend`, and a difference to the simulation above `max_live_vs_sim` only alerts
+in it. [author] It runs at OKX once the date for OKX is typed.
+
+**Order of work** [author, 2026-12-25]: M0c; M1 with M7-0 beside it; M8-0; M2; M3a; M4; M3b; M5a; M5b; M5c; M6; M7; M8.
+
+| Part | Is |
+|---|---|
+| M0c | the last part of M0: the recorder and the first real data, the options settled in USDC and the back-fill of option trades included |
+| M4b | the second part of M4: paper and operations; it gives the provider `okx` its bars, funding, instruments and status |
+| M7-0 | the part of M7 that starts early: the notices of OKX and Bybit. It needs M0c, and brings the file and the table of `okx` for the notices alone |
+| M8-0 | the part of M8 that starts early: the liquidations of Bybit and Binance. It needs M1 |
+
+M0c, M7-0 and M8-0 change `[recorder]` and `schedule`, so they are built one after the other.
 
 M3a and M4 are independent after M2, M3b follows M3a, and M5a and M5b follow M4. Research-only users can stop at 0.1.
 
@@ -1878,10 +1979,15 @@ the upgrade gate, the demo cycles repeated on it, and the author's own file with
 **No real order on any venue** before M4 is complete, the replay test is green, the two monitors run and the author has typed
 the limits. The first real trade is made by the author, never by an agent.
 
-**Outline of what follows**, one spec each: **M5c** Bybit (0.2.1), Hyperliquid (0.2.2), Deribit (0.2.3), one `VenueEntry` each.
-**M6** options (Black-76, SVI, model-free variance, variance premium), quoting models, LVR, queue replay: release 0.3. **M7** event
-studies, AMM and lending, venue notices; the unlock study is labelled "not point in time". **M8** Kalman and OU residuals, regimes,
-macro gate, labels and sizing, decay monitor, price discovery and liquidations: release 0.4.
+**What follows**, one approved spec each; the code comes after M5b, except M7-0 and M8-0. [author]
+
+- [**M5c**](2026-12-25-m5c-more-venues-design.md): Bybit (0.2.1), Hyperliquid (0.2.2), Deribit (0.2.3), one `VenueEntry` each.
+- [**M6**](2026-12-25-m6-options-and-quoting-design.md): options (Black-76, SVI, model-free variance, variance premium), quoting models,
+  LVR, queue replay: release 0.3.
+- [**M7**](2026-12-25-m7-events-and-defi-design.md): event studies, AMM and lending, venue notices; the unlock study is labelled "not
+  point in time": release 0.3.1.
+- [**M8**](2026-12-25-m8-advanced-models-design.md): Kalman and OU residuals, regimes, macro gate, labels and sizing, decay monitor,
+  price discovery and liquidations: release 0.4.
 
 Coverage of the author's brief: rows A1 to C9 of the Gemini digest and D1 to D7 are mapped to module, data and milestone in
 synthesis section 3.2; D8 is the study protocol of section 9. Several rows have a module and no notebook. Claims that the

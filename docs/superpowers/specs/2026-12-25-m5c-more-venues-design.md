@@ -1,12 +1,12 @@
 # M5c: Bybit, Hyperliquid and Deribit (releases 0.2.1 to 0.2.3): design
 
-Status: Draft for approval, 2026-12-25. No code before the author approves it.
+Status: Approved by the author on 2026-12-25, with all its recommendations and the changes of section 9. Its code comes after M5b.
 
 It continues the [approved design](2026-12-24-crypto-quant-design.md), called "the design" here; numbers such as 11.3 are its
 sections. All its rules hold, and where this text is silent, the design speaks. The few places where it needs a change of the design
 stand in section 9.
 
-**[author]** marks what the author decided. **[default]**, and everything without a mark, is my call and is approved with this text.
+**[author]** marks what the author decided. **[default]**, and everything without a mark, is my call, approved with this text.
 
 How sure a statement is, in tables: **doc** = read in the documentation of the venue or of NautilusTrader; **code** = read in the public source
 of the adapter at tag `v2.0.0rc11`; **note** = our research notes; **open** = nobody has shown it yet, and a gate below must. **Nothing in this
@@ -67,7 +67,7 @@ patch the source of NautilusTrader.
 | `engine_nt/venues/bybit.py`, `hyperliquid.py`, `deribit.py` | factory settings, `Capabilities`, `ProtectionPlan`, `AccountReader`, `quirks` |
 | `engine_nt/venues/base.py` (exists after M5a) | the additions of 4.2 |
 | `brokers/protection.py`, `brokers/risk_gate.py` (exist) | the two rules of 4.3 and 4.4 |
-| `testing/loopback/` | a scripted server for each venue on `127.0.0.1` (section 7.1). M8-0, the recorder of liquidations, may be built earlier and then brings the common part of the server; else part 0 writes it |
+| `testing/loopback/` | a scripted server for each venue on `127.0.0.1` (section 7.1). M8-0, the recorder of liquidations, is built earlier and brings the common part of the server; part 0 adds these venues |
 | `config/schema.py`, `config/doctor.py` | the tables and keys of 4.6 |
 
 No new table in the store. Funding, fees and events go to the journal and the ledger that exist.
@@ -258,12 +258,12 @@ price. The only real limit is the money in that account.
 
 | | Option | Judgement |
 |---|---|---|
-| **a** | agent key from the environment, proved to be an agent before its first use, on a wallet made for this and nothing else | **recommended** |
+| **a** | agent key from the environment, proved to be an agent before its first use, on a wallet made for this and nothing else | **chosen** [author] |
 | b | a separate signer (hardware wallet, browser wallet, own process) that the package only asks | not possible now: the adapter takes a key and has no place for a foreign signer [code]; a click per order would also end unattended stops |
-| c | data, backtest and paper only | the fallback, and the state until the author answers point 1 of section 11 |
+| c | data, backtest and paper only | the fallback, and the state while no agent key is there |
 
 The design already allows option a in one sentence (section 2: "One exception, from 0.2.2: a Hyperliquid agent key"). This document
-fills it with conditions, and asks the author to confirm it knowingly.
+fills it with conditions, and the author confirmed it knowingly on 2026-12-25.
 
 **Conditions of option a.** All are checked at each start, before the execution client exists and before anything is signed. The questions
 go to the public address `/info`, which needs no key. Tests use random bytes made inside the test, never a stored key.
@@ -345,7 +345,8 @@ nothing that I could find, and our docs name it.
 - **Funding, margin, liquidation**: none on spot without a loan.
 - **Brazil** [note]: Bybit moves residents to a local entity since 2026-09. The press lists bots, derivatives and margin as closed there.
   The guide of the API names an address for the "Brazil international account" and says nothing about API keys of the local entity.
-  Whether "bots" covers trading by API is **open**. Point 4 of section 11.
+  Whether "bots" covers trading by API is **open**. The author asks the support of the venue in writing; no live there before the
+  answer [author].
 
 ### 5.4 Hyperliquid, perpetuals (0.2.2)
 
@@ -394,7 +395,7 @@ nothing that I could find, and our docs name it.
   the position and its margin [doc, through a search result; the page itself refused to open]. So, at Deribit, "isolated" means here: one
   sub-account per run, `margin_model = segregated_sm`, no other position, only the money of that run. If a position goes wrong, the most it can
   take is that sub-account. This bounds a loss by **margin**, not a stolen key: the venue has a call that turns the login of one sub-account into
-  that of another [doc], and whether a key made inside a sub-account may use it is **open**. Change 1 of section 9.
+  that of another [doc], and whether a key made inside a sub-account may use it is **open**. Accepted [author]: change 1 of section 9.
 - The start refuses `cross_sm`, `cross_pm`, `segregated_pm`, a true `cross_collateral_enabled`, and an account of type `main`.
 - **Leverage** cannot be set through the adapter. The gate bounds it: the sum of notional divided by the equity of the sub-account stays at or
   below `max_leverage`. Then the rule of 4.4 with **all** positions of the sub-account.
@@ -537,11 +538,11 @@ account; no agent makes one.**
 
 | Step | Bybit | Hyperliquid | Deribit |
 |---|---|---|---|
-| test account | testnet (own account; new users may wait 48 hours for a key [guide of the adapter]) and demo (inside the real account) | testnet. The free test money needs an **earlier real deposit** with the same wallet [doc] | test site: a separate account, and a sub-account in it |
+| test account | testnet (own account; new users may wait 48 hours for a key [guide of the adapter]) and demo (inside the real account) | testnet. The free test money needs an **earlier real deposit** with the same wallet [doc]; the author makes it when part 2 is finished [author] | test site: a separate account, and a sub-account in it |
 | demo cycle of 11.3 | testnet, because it uses the live path | testnet | testnet |
 | 14 days of 17 | demo, with real prices, if it takes spot stops [open]; else testnet | testnet | testnet |
 | questions that the cycle must answer and record | rests the stop as `StopOrder`? does it lock coins? is an ended id refused again? does the venue enforce `recv_window` on the WebSocket path (the adapter sends it)? | does the stop use the worst price as we think? which price counts for the 10 USD? are ended ids found? can a user set the standard mode on the page? | does the adapter follow the second number of a stop? is `wallet:none` enough? how does a log row split cash and funding? is a stop beyond the price band refused or moved? can a key of a sub-account reach another one? |
-| before live | written answer of the venue on API trading for this kind of account | point 1 of section 11 confirmed | sub-account made, `accept_terms` typed |
+| before live | written answer of the venue on API trading for this kind of account | the seven conditions of 5.1 hold, on the new wallet that holds only the money of this run | sub-account made, `accept_terms` typed |
 
 Then, for each venue on its own: a final 2.x of NautilusTrader through the upgrade gate and the cycle repeated on it (17); the author's file with
 all limits; **the first live pass is attended** (`trade run --live` without `unattended`) and is the author's act. An attended pass may happen
@@ -556,11 +557,11 @@ while the label is `experimental`; an unattended one may not (check 6).
 
 ## 9. What changes in the approved design
 
-These go back to the author (section 18 of the design). Approving this document approves them.
+The author accepted all of them on 2026-12-25 (section 18 of the design). Each is built with its part; until then the design holds as written.
 
 | # | Section | Change | Why |
 |---|---|---|---|
-| 1 | 11.3, margin settings | "isolated margin" at **Deribit** means one dedicated sub-account per run with `segregated_sm`, and leverage is bounded by the gate | the adapter cannot send the isolated orders of the venue. **Without this, Deribit perpetuals cannot trade until it can** |
+| 1 | 11.3, margin settings | "isolated margin" at **Deribit** means one dedicated sub-account per run with `segregated_sm`, and leverage is bounded by the gate | the adapter cannot send the isolated orders of the venue. Without this, Deribit perpetuals could not trade until it can |
 | 2 | 2, exception for the agent key | the seven conditions of 5.1 are part of the exception; in live the key comes only from the real environment | the exception was one sentence |
 | 3 | 11.3, keys | "IP allowlist" does not apply to a Hyperliquid agent, which cannot be bound; a wallet of its own takes its place | does not exist at the venue |
 | 4 | 11.3, after a stop fires; 11.2 | the rule of 4.3 for a stop that fired and did not fill; the executor refuses an id that stands in the journal as sent (`id_already_sent`, 5.5) | the design did not say it. Both hold at **every** venue, Binance and OKX too |
@@ -581,15 +582,15 @@ result of a cycle is shown as passed or not, with date and versions.
 **Docs.** One page per venue: what it can do, how to create the key, what it refuses and why, the list of open questions with its state. The
 README table of venues says `experimental` until the gate is passed.
 
-**Order.** M5a must be complete: it writes `base.py`, the first readers and the fake venue. The code of the three venues can then be written at
+**Order.** M5c follows M5b [author]. M5a must be complete: it writes `base.py`, the first readers and the fake venue. The code of the three venues can then be written at
 the same time in separate worktrees; the releases come one after another.
 
 | Part | Content | Gate |
 |---|---|---|
 | 0 | loopback server; do the adapters accept it?; does a stop leave without a known position?; `KeyReport`, `OrderEvidence`; rules 4.3, 4.4, 4.5; check `id_already_sent` | tests 9, 9a and 9b; behaviour tests green for Binance and OKX as well; no change in their known answers |
 | 1 | Bybit | tests 13 to 15 and its rows of 7.3; `make check`; **0.2.1**, `experimental` |
-| 2 | Hyperliquid, first the proof of the key, then the rest | point 1 answered yes, else data and paper only; tests 1 to 8, 10 to 12, 21, and its rows of 7.3; **0.2.2**, `experimental` |
-| 3 | Deribit | change 1 accepted; tests 16 to 20a and its rows of 7.3; **0.2.3**, `experimental` |
+| 2 | Hyperliquid, first the proof of the key, then the rest | the proof of the key refuses every wrong key of 7.3; tests 1 to 8, 10 to 12, 21, and its rows of 7.3; **0.2.2**, `experimental` |
+| 3 | Deribit | tests 16 to 20a and its rows of 7.3; **0.2.3**, `experimental` |
 | 4 | per venue, when the user has the account: cycle, 14 days, then the label goes | section 8 |
 
 Parts 0 to 3 need no key. Part 4 can start for one venue while another is still being built. Each part is one pull request.
@@ -598,16 +599,22 @@ Parts 0 to 3 need no key. Part 4 can start for one venue while another is still 
 its price; an adapter that sends an order twice; a second number of a Deribit stop that the engine books as a foreign order. Each one closes live
 at that venue until it is solved.
 
-## 11. Open points for the author
+## 11. Answered on 2026-12-25
 
-No data are lost while these wait. Point 4 comes early all the same: Bybit is the first release, and only the venue can answer.
+1. **Hyperliquid, key**: the package may read an agent key, under the seven conditions of 5.1 and with a new wallet that holds only the
+   money of that run.
+2. **Deribit, margin**: one sub-account per run, with its own money, takes the place of isolated margin (change 1).
+3. **Hyperliquid, testnet**: the author makes the real deposit that it asks for, with the new wallet, when part 2 is finished.
+4. **Bybit**: the author asks its support in writing which kind of account they have, whether it can create API keys, and whether the closure of
+   "bots" covers trading by API. No live at Bybit before the answer.
 
-| # | Question | Recommendation | Until then |
-|---|---|---|---|
-| 1 | **Hyperliquid**: may the package read an agent key, a private key that can trade the account to zero but cannot withdraw? The design allows it in one sentence; section 5.1 shows what it means | Yes, with the seven conditions of 5.1 and a new wallet that holds only the money of this run | data, backtest and paper; `exec_factory = None` |
-| 2 | **Deribit**: is a sub-account with its own money enough in place of isolated margin (change 1)? | Yes. The alternative is to wait until the adapter can use the isolated margin of the venue; no date is known | no demo, no live |
-| 3 | **Hyperliquid testnet** needs a real deposit first. Do you want to make one, when, with the new wallet? | Yes, but only when part 2 is finished. It is your act and your amount | the venue stays `experimental`, live locked |
-| 4 | **Bybit**: is your account the international or the local one, can it create API keys, and does the closure of "bots" cover trading by API? Only the venue can answer | Ask the support in writing before part 4. I can prepare the text; you send it | code, testnet and demo go on; no live |
+**What waits for an act of the author, and what works meanwhile.** The package makes none of these steps, and none of them stops parts 0 to 3.
+
+| Act | Opens | Meanwhile |
+|---|---|---|
+| the letter to the support of Bybit, and its answer; best sent early, since Bybit is the first release | live at Bybit | code, testnet and demo |
+| a new wallet and its agent key, the date in `accept_terms`, then the deposit | demo cycle and 14 days at Hyperliquid, later live | data, backtest and paper; the venue stays `experimental` |
+| the sub-account at Deribit, and the date in its `accept_terms` | demo cycle and 14 days at Deribit, later live | data, backtest and paper; the venue stays `experimental` |
 
 ## 12. Sources
 
