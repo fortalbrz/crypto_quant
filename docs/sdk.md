@@ -1688,7 +1688,7 @@ USDC.
   is read from the main host. After a refusal (`geo`, `rate_limit`) nothing else is asked. Pages that stop short leave one gap from
   the last stamp read to the end. Rows that cannot be read leave a gap for each stretch in which they may lie. The part of a
   window after the clock is a gap `empty` and is not asked for. When the time in the answer is more than `[http] clock_warn_s` behind our
-  clock, the part from 8 hours before the time of the venue on is a gap `empty` too, because later trades can still come. Its rows are kept. A window that was read less than 8 hours after its end can gain
+  clock, the part from 8 hours before the time of the venue on is a gap `empty` too, because later trades can still come. Its rows are kept, and a failure in it stays a gap of its own. A window that was read less than 8 hours after its end can gain
   block trades later; read it again before you call it final.
 
 Whether the history host answers for USDC, and from which day, is not known yet: an empty answer is a gap `empty` and a failure a

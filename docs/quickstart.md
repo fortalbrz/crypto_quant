@@ -435,7 +435,7 @@ ETH_USDC: the data begins on 2026-01-07; the venue gave no trade before it
 gaps: 3; `crypto-quant data gaps` lists them, those that touch as one
 ```
 
-After the first 7 days that were loaded whole and have data, the program says how much the whole needs, and stops when the disk would have
+After the first 7 days that were loaded whole and have data, the program says how much this run needs, and stops when the disk would have
 less than 5 GB free. Both numbers are in `[recorder]` of your file, with the coins to load.
 
 A part that did not come is a gap, and the exit code is then 4. The same command with `--resume` asks for the gaps again.

@@ -27,6 +27,7 @@ from typing import Any, Literal, NamedTuple, cast
 import pandas as pd
 
 from crypto_quant._redact import clean
+from crypto_quant.coverage import subtract
 from crypto_quant.errors import DataNotFoundError, SchemaError
 from crypto_quant.instruments import InstrumentSpec, make_id
 from crypto_quant.licence import Licence
@@ -201,7 +202,10 @@ class _Call:
         # A failure in the last hours stays one; that nothing traded in them is not known yet.
         ends = [(gap, settled if gap.reason == "empty" else venue) for gap in self.gaps]
         kept = [replace(gap, end=min(gap.end, end)) for gap, end in ends if gap.start < end]
-        self.gaps = [*kept, Gap(max(low, settled), high, "empty", detail)]
+        rest = subtract(
+            (max(low, settled), high), ((gap.start, gap.end) for gap in kept)
+        )  # one reason for each stretch
+        self.gaps = [*kept, *(Gap(start, end, "empty", detail) for start, end in rest)]
 
     def warn(self) -> None:
         """One line for each cause, whatever the number of rows and requests."""

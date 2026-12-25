@@ -792,13 +792,19 @@ def test_a_failure_is_cut_at_the_time_of_the_venue():
     ]
 
 
-def test_a_failure_in_the_hours_that_can_still_change_stays_a_failure():
+def test_a_failure_in_the_hours_that_can_still_change_stays_a_failure(tmp_path):
     made = ahead()
     made.fail[WWW_HOST, TRADE_METHOD] = lambda query: (500, {}) if int(query["start_timestamp"]) > at(20) else None
     made.trades = [option_trade(n, millis(NOON - 3 * HOUR) - n) for n in range(1500)]
     batch = provider(made).trades("BTC", BEGIN, START)
-    assert [(gap.end, gap.reason) for gap in batch.gaps] == [(NOON, "error"), (START, "empty")]
-    assert SETTLED < batch.gaps[0].start < NOON - 3 * HOUR
+    failed = batch.gaps[0].start
+    assert SETTLED < failed < NOON - 3 * HOUR
+    around = [(SETTLED, failed, "empty"), (failed, NOON, "error"), (NOON, START, "empty")]
+    assert sorted((gap.start, gap.end, gap.reason) for gap in batch.gaps) == around
+    store = Store(tmp_path / "store")
+    store_window(store, "deribit", "BTC", (BEGIN, START), batch, settled=START, now=START)
+    listed = Coverage(store).gaps("option_trades")  # what `data gaps` shows: one reason for each stretch
+    assert list(zip(listed.start, listed.end, listed.reason, strict=True)) == around
 
 
 def fetched(source, store, now):

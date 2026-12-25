@@ -45,7 +45,7 @@ type _Day = dict[str, list[Interval]]  # by scope, what is missing of one UTC da
 
 @dataclass(frozen=True)
 class Estimate:
-    """How much of the disk a download needs, measured on its first days."""
+    """How much of the disk a download needs, measured on the first days that it loaded whole."""
 
     bytes_expected: int  # of the whole, what is stored already included
     bytes_free_after: int
