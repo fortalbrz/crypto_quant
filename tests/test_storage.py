@@ -711,6 +711,22 @@ def test_a_failed_sync_is_an_error_and_the_file_is_there(store, bars, monkeypatc
     pd.testing.assert_frame_equal(store.read("bars"), conform("bars", bars))
 
 
+@pytest.mark.parametrize(
+    "number", [errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP], ids=["inval", "notsup", "opnotsupp"]
+)
+def test_a_folder_sync_that_is_not_supported_warns_once_per_store(tmp_path, bars, monkeypatch, caplog, number):
+    monkeypatch.setattr(storage, "_SYNC_FOLDERS", True)
+    monkeypatch.setattr(storage, "_sync_folder", raising(OSError(number, "not supported")))
+    store = Store(tmp_path / "store")
+    store.append("bars", bars)
+    store.append("bars", bars)
+    (line,) = warnings_of(caplog)
+    assert str(store.root) in line
+    Store(tmp_path / "store").append("bars", bars)
+    assert len(warnings_of(caplog)) == 2
+    pd.testing.assert_frame_equal(store.read("bars"), conform("bars", bars))
+
+
 def test_a_folder_is_opened_synced_and_closed(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(os, "open", lambda path, flags: calls.append((path, flags)) or 99)
@@ -1107,3 +1123,22 @@ def test_open_store_takes_both_paths_from_the_file(tmp_path, bars):
     store = open_store(load_settings(tmp_path / "config.toml"))
     assert store.root == tmp_path / "data" / "store"
     assert len(store.read("bars")) == len(bars)
+
+
+def test_a_folder_named_like_a_file_is_no_reason_to_warn(store, bars, caplog):
+    store.append("bars", bars)
+    month = store.root / "bars" / "venue=binance" / "month=2026-01"
+    (month / "empty.parquet").mkdir()
+    (month.parent / "notes" / "old.parquet").mkdir(parents=True)
+    store.read("bars")
+    assert warnings_of(caplog) == []
+
+
+def test_a_damaged_file_that_was_deleted_is_not_listed(store, bars):
+    january, february = store.append("bars", bars)
+    january.write_bytes(b"damaged")
+    february.write_bytes(b"damaged")
+    store.read("bars")
+    assert store.unreadable() == (january, february)
+    january.unlink()
+    assert store.unreadable() == (february,)

@@ -257,6 +257,7 @@ PriceRule = Tick(size) | SignificantFigures(n, max_decimals)
 FundingSchedule(interval_h, cap, floor, interest, payment_price "mark" | "oracle")     FeeSchedule(maker, taker, read_on)
 Tier(up_to, rate, amount)
 make_id(venue, kind, symbol, listing=1)     parse_id(instrument_id) -> (venue, kind, symbol, listing)
+  The venue of an id is a venue of the store without "-": not starting with "_", not "none", no Windows device name.
 canonical(Decimal) -> the one text of a number: "0.01000000" -> "0.01", "1E+2" -> "100", every zero "0"
 to_rows(specs, source=, basis="venue" | "first_seen", now=) -> rows of the table instruments, pit "seen"
 A stored row is a version: "seen at retrieved_at: from valid_from until valid_to, these values".
@@ -314,7 +315,8 @@ open_store(settings) -> Store  paths.store, read with paths.extra_stores
   a table without venue uses venue=none. Files are only added, never rewritten. Every file is written and synced under a temporary
   name before the first rename: atomic per file, not per call; a repeated append is read once, so a retry is safe.
   Outside Windows the month, venue, table and root folders (and the parents of new ones) are synced after the renames; a failed
-  sync is a StorageError with the files there.
+  sync is a StorageError with the files there. A file system that cannot sync a folder (errno EINVAL, ENOTSUP, EOPNOTSUPP)
+  gives one warning per Store and no error.
   A venue: [a-z0-9][a-z0-9_-]*, not "none" and no Windows device name; else SchemaError. venue= on a table without that column,
   an unknown table or column, columns given as one text, a naive stamp: SchemaError. A root that is not a folder: ConfigError.
   Duplicates of a key are resolved when reading: a final bar, then pit "seen", then the latest retrieved_at, then own store first
@@ -323,8 +325,9 @@ open_store(settings) -> Store  paths.store, read with paths.extra_stores
   and return every version: pick one with as_of, or Specs.at. Two contents under one version: one is kept, with a warning that
   names one key.
   In trades, whose key does not hold the time column, only the rows inside [start, end) compete.
-  A file that is damaged, empty or does not fit the table (also a bad sector) is skipped, logged and listed by unreadable(),
-  until it reads well again. A file is decoded whole before its first use by a Store, and again when its size or time changed,
+  A file that is damaged, empty or does not fit the table is skipped, logged and listed by unreadable(), until it reads well
+  again or is gone. A bad sector counts as damage only outside Windows; Windows reports it as errno 13 or 22, so there it is a
+  StorageError that names the file, which has to be moved by hand. A file is decoded whole before its first use by a Store, and again when its size or time changed,
   so columns never decides whether it counts. A file or folder that cannot be read now (no permission or held by another program
   after about 0.4 s of retries, too many open files, gone or a link without target) is a StorageError; a memory error passes through.
   A folder that does not fit the layout but holds .parquet files is warned about once; an extra store without any table folder too.

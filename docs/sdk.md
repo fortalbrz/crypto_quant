@@ -892,7 +892,8 @@ specifications yourself.
 **`make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str`**
 
 Builds an `instrument_id`: venue, kind and symbol. A second listing of the same symbol for another coin gets `#2`. Raises `SchemaError`
-for a part that an id cannot hold.
+for a part that an id cannot hold. The venue is one that the [store](#crypto_quantstorage) accepts, without `-`: lower-case
+letters, digits and `_`, not starting with `_`, not `none` and no Windows device name.
 
 **`parse_id(instrument_id: str) -> tuple[str, Kind, str, int]`**
 
@@ -1199,7 +1200,7 @@ folder, and for a folder of `extra` that does not exist. An extra store without 
   so calling again after a failure is safe. A frame without rows writes nothing. Raises `SchemaError` for rows that do not fit or a
   venue that cannot name a folder (lower-case letters, digits, `_` and `-`; not `none` or a Windows device name), and
   `StorageError` when the disk refuses. Outside Windows the folders are synced too; if that fails, the files are there, the call
-  raises `StorageError`, and calling again is safe.
+  raises `StorageError`, and calling again is safe. A file system that cannot sync a folder gives one warning and no error.
 - `.append_batch(table: str, batch: Batch) -> tuple[Path, ...]` appends the frame of a [`Batch`](#crypto_quantmodels) and then its
   downloads, also when the frame is empty. Errors as `append`.
 - `.read(table: str, *, venue: str | None = None, start: datetime | None = None, end: datetime | None = None, columns: Sequence[str] | None = None) -> pd.DataFrame`
@@ -1213,7 +1214,7 @@ folder, and for a folder of `extra` that does not exist. An extra store without 
   the same call can give the rows later.
 - `.unreadable() -> tuple[Path, ...]` lists the damaged files that the reads of this object skipped. Each is logged once, and the
   other files are read. A file that reads well again leaves the list. A file is decoded whole before its first use, and again
-  after it changed, so the choice of `columns` never decides whether it counts. A folder that does not fit the layout of the
+  after it changed, so the choice of `columns` never decides whether it counts. A file that was deleted leaves the list. A folder that does not fit the layout of the
   store but holds `.parquet` files is logged too.
 - `.size(table: str | None = None) -> int` gives the bytes of the files under `root`, without the extra stores. Raises
   `SchemaError` for an unknown table and `StorageError` for a folder that cannot be read.

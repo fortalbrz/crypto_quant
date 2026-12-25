@@ -33,19 +33,21 @@ import pyarrow.parquet as pq
 
 from crypto_quant.config.loader import Settings
 from crypto_quant.errors import ConfigError, SchemaError, StorageError
-from crypto_quant.models import TABLES, Batch, TableSchema, conform, empty_frame, utc
+from crypto_quant.models import TABLES, Batch, TableSchema, _is_venue, conform, empty_frame, utc
 
 __all__ = ["Store", "open_store"]
 
 logger = logging.getLogger(__name__)
 
-# A venue is the name of a folder. Windows keeps the device names, and "none" is the folder of tables without a venue.
-_VENUE = re.compile(r"(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|none)\Z)[a-z0-9][a-z0-9_-]*")
 _MONTH = re.compile(r"month=([0-9]{4})-(0[1-9]|1[0-2])")
 # A file that another program holds for a moment is tried again: 0.38 seconds in all.
 _DELAYS = (0.01, 0.02, 0.05, 0.1, 0.2)
-# What the number of an OSError says of the content of a file, and not of the machine: a bad sector.
+# What the number of an OSError says of the content of a file, and not of the machine: a bad sector. Only outside
+# Windows: Windows reports one as errno 13 or 22, so there it is a StorageError that names the file, which has to be
+# moved by hand.
 _DAMAGE = (errno.EIO,)
+# What a file system says that cannot sync a folder, such as some network shares.
+_NO_FOLDER_SYNC = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
 _SYNC_FOLDERS = os.name != "nt"  # Windows opens no folder; there the file system keeps the names
 
 
@@ -77,6 +79,7 @@ class Store:
         self._unreadable: set[Path] = set()
         self._verified: dict[Path, tuple[int, int]] = {}  # size and mtime_ns of a file that was decoded whole
         self._named: set[Path] = set()  # skipped folders that were reported
+        self._unsynced = False  # whether it was said that folders cannot be synced here
 
     def append(self, table: str, frame: pd.DataFrame) -> tuple[Path, ...]:
         """Add rows: one new file for each venue and month.
@@ -90,7 +93,7 @@ class Store:
 
         Outside Windows the folders are synced after the last file got its name, so that the names survive a power
         loss. When that fails, the call raises ``StorageError`` although the files are there: call again, the rows are
-        read once.
+        read once. A file system that cannot sync a folder at all gives one warning for each object and no error.
 
         Args:
             table: A name of ``TABLES``.
@@ -124,13 +127,24 @@ class Store:
                 _retried(partial(temporary.replace, final))
             if _SYNC_FOLDERS:
                 for folder in sorted(changed, key=lambda path: (-len(path.parts), path)):  # the deepest first
-                    _sync_folder(folder)
+                    self._sync(folder)
         except (OSError, pa.ArrowException) as error:
             raise StorageError(f"cannot write table {table} under {self.root}: {error}") from error
         finally:
             for temporary, _ in written:
                 _discard(temporary)
         return tuple(final for _, final in written)
+
+    def _sync(self, folder: Path) -> None:
+        """Sync a folder; where the file system cannot do that, warn once."""
+        try:
+            _sync_folder(folder)
+        except OSError as error:
+            if error.errno not in _NO_FOLDER_SYNC:
+                raise
+            if not self._unsynced:
+                self._unsynced = True
+                logger.warning("%s cannot sync folders, so a power loss can lose new files: %s", self.root, error)
 
     def append_batch(self, table: str, batch: Batch) -> tuple[Path, ...]:
         """Add the frame of a batch and then its downloads, also when the frame is empty.
@@ -229,7 +243,17 @@ class Store:
         return _resolve(table, rows, key, preference)[names]
 
     def unreadable(self) -> tuple[Path, ...]:
-        """The damaged files that the reads of this object skipped and did not read well since, sorted."""
+        """The damaged files that the reads of this object skipped and did not read well since, sorted.
+
+        A file that is gone is not listed.
+        """
+        for path in tuple(self._unreadable):
+            try:
+                path.lstat()
+            except FileNotFoundError:
+                self._unreadable.discard(path)
+            except OSError:  # it cannot be looked at now, which is not gone
+                pass
         return tuple(sorted(self._unreadable))
 
     def size(self, table: str | None = None) -> int:
@@ -277,7 +301,7 @@ class Store:
         for path in skipped:
             loose = not path.is_dir()
             folder = path.parent if loose else path
-            if folder not in self._named and (loose or any(path.rglob("*.parquet"))):
+            if folder not in self._named and (loose or any(found.is_file() for found in path.rglob("*.parquet"))):
                 self._named.add(folder)
                 what = "the file is not where the store looks" if loose else "the folder does not fit the layout"
                 logger.warning("not read, %s: %s: move what belongs to the store", what, path)
@@ -384,7 +408,7 @@ def open_store(settings: Settings) -> Store:
 
 
 def _check_venue(venue: str) -> None:
-    if not isinstance(venue, str) or not _VENUE.fullmatch(venue):
+    if not isinstance(venue, str) or not _is_venue(venue):
         raise SchemaError(f"not a venue: {venue!r}; use lower-case letters, digits, '_' and '-'")
 
 
@@ -467,7 +491,7 @@ def _layout(
         return []  # a table without rows
     for outer in outers:
         label, _, held = outer.name.partition("=")
-        if label != "venue" or not (held == "none" or _VENUE.fullmatch(held)):
+        if label != "venue" or not (held == "none" or _is_venue(held)):
             if _is_stray(outer):
                 skipped.append(Path(outer.path))
             continue

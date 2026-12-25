@@ -6,6 +6,7 @@ stamps (missing is NaT), ``float64`` (NaN), ``Int64`` and ``boolean`` (NA), and 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -69,6 +70,15 @@ def utc(value: datetime) -> datetime:
         return value.astimezone(UTC)
     except (OverflowError, ValueError):
         raise SchemaError(f"a stamp out of range in UTC: {value!r}") from None
+
+
+# A venue is the name of a folder. Windows keeps the device names, and "none" is the folder of tables without a venue.
+_VENUE = re.compile(r"(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|none)\Z)[a-z0-9][a-z0-9_-]*")
+
+
+def _is_venue(name: str) -> bool:
+    """Whether a text can name a venue, in the store and in an ``instrument_id``."""
+    return _VENUE.fullmatch(name) is not None
 
 
 @dataclass(frozen=True)
