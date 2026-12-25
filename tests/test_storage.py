@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
+import sys
+import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,6 +17,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
+from crypto_quant import storage
 from crypto_quant.config.loader import load_settings, profile_text
 from crypto_quant.errors import ConfigError, SchemaError, StorageError
 from crypto_quant.models import TABLES, Batch, Download, conform, empty_frame
@@ -50,6 +54,36 @@ def raise_oserror(*args, **kwargs):
 
 def snapshot(folder):
     return {p.relative_to(folder).as_posix(): p.read_bytes() if p.is_file() else None for p in folder.rglob("*")}
+
+
+def at_venue(frame, venue):
+    """The rows as rows of another venue."""
+    if "instrument_id" not in frame:
+        return frame.assign(venue=venue)
+    return frame.assign(venue=venue, instrument_id=venue + ":" + frame.instrument_id.str.split(":", n=1).str[1])
+
+
+def warnings_of(caplog):
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+def on_open(monkeypatch, target, action):
+    """Call ``action`` before each opening of one file for reading; it may raise."""
+    real = Path.open
+
+    def opening(self, mode="r", *args, **options):
+        if self == target and mode == "rb":
+            action()
+        return real(self, mode, *args, **options)
+
+    monkeypatch.setattr(Path, "open", opening)
+
+
+def raising(error):
+    def action(*args, **kwargs):
+        raise error
+
+    return action
 
 
 def files(folder):
@@ -192,6 +226,15 @@ def test_an_existing_file_is_never_replaced(store, bars, monkeypatch):
     assert second.stem.endswith("11111111")
 
 
+@pytest.mark.parametrize("column", ["period_start", "period_end", "retrieved_at"])
+@pytest.mark.parametrize("seconds", [1_767_225_600_000, -70_000_000_000], ids=["year 57971", "a negative year"])
+def test_a_far_year_is_never_stored(store, bars, column, seconds):
+    far = pd.to_datetime([seconds] * len(bars), unit="s", utc=True)
+    with pytest.raises(SchemaError, match=f"column {column}.*years 1 to 9999"):
+        store.append("bars", bars.assign(**{column: far}))
+    assert not store.root.exists()
+
+
 # --- duplicates and versions ---
 
 
@@ -246,6 +289,7 @@ def test_two_contents_of_one_version_keep_one_and_warn(tmp_path, series, caplog)
     assert store.read("series").value.tolist() == [1.0]  # the own store first
     assert "series" in caplog.text
     assert "1 row" in caplog.text
+    assert series.series_id[0] in caplog.text  # one key as an example
     assert store.read("series", columns=["value"]).value.tolist() == [1.0]
 
 
@@ -310,7 +354,7 @@ def test_the_order_of_the_appends_does_not_change_the_result(tmp_path, table, se
     rng = np.random.default_rng(seed)
     versions = [
         {
-            "name": ["a", "b"][rng.integers(2)],
+            "name": ["binance:perp:a", "binance:perp:b"][rng.integers(2)],
             "hour": [0, 1, 800][rng.integers(3)],
             "value": float(number),
             "pit": ["seen", "rule"][rng.integers(2)],
@@ -347,6 +391,31 @@ def test_read_one_venue(store, bars):
     pd.testing.assert_frame_equal(store.read("bars", venue="okx"), empty_frame("bars"))
 
 
+@pytest.mark.parametrize("table", [name for name, schema in TABLES.items() if "venue" in schema.columns])
+def test_one_venue_is_the_whole_read_filtered(store, table):
+    row = filled_row(table)
+    store.append(table, pd.concat([at_venue(row, "bybit"), at_venue(row, "binance")], ignore_index=True))
+    every = store.read(table)
+    assert sorted(every.venue) == ["binance", "bybit"]
+    for venue in ("binance", "bybit"):
+        pd.testing.assert_frame_equal(
+            store.read(table, venue=venue), every[every.venue == venue].reset_index(drop=True)
+        )
+
+
+@pytest.mark.parametrize("table", ["series", "asset_daily"])
+def test_two_venues_under_one_key_stay_two_series(store, table, caplog):
+    store.append(table, at_venue(filled_row(table), "binance"))
+    store.append(table, at_venue(filled_row(table), "bybit"))
+    assert store.read(table).venue.tolist() == ["binance", "bybit"]
+    assert not caplog.records
+
+
+def test_columns_given_as_one_text_are_refused(store):
+    with pytest.raises(SchemaError, match="list of names"):
+        store.read("bars", columns="close")
+
+
 def test_venue_on_a_table_without_that_column_is_an_error(store):
     with pytest.raises(SchemaError, match="venue"):
         store.read("downloads", venue="binance")
@@ -354,15 +423,15 @@ def test_venue_on_a_table_without_that_column_is_an_error(store):
 
 @pytest.mark.parametrize("venue", ["../x", "a/b", "", "CON", "con", "lpt9", "com1", "none", "Binance", "a\n", "_a"])
 def test_a_venue_is_never_a_path(store, bars, venue):
-    with pytest.raises(SchemaError):
-        store.append("bars", bars.assign(venue=venue))
-    with pytest.raises(SchemaError):
+    with pytest.raises(SchemaError, match="not a venue"):
+        store.append("bars", at_venue(bars, venue))
+    with pytest.raises(SchemaError, match="not a venue"):
         store.read("bars", venue=venue)
     assert not store.root.exists()
 
 
 def test_venues_with_digits_dashes_and_underscores_are_fine(store, bars):
-    store.append("bars", bars.assign(venue="0x_a-b"))
+    store.append("bars", at_venue(bars, "0x_a-b"))
     assert len(store.read("bars", venue="0x_a-b")) == len(bars)
 
 
@@ -411,19 +480,58 @@ def test_columns_are_those_asked_and_change_no_result(store, bars):
     assert list(store.read("downloads", columns=["rows", "url"]).columns) == ["rows", "url"]
 
 
-def test_columns_that_nobody_needs_are_not_decoded(store, bars, monkeypatch):
-    store.append("bars", bars)
+def record_decoding(monkeypatch):
+    """The columns that each pass over a file asks for; None is every column."""
     asked = []
-    real = pq.ParquetFile.read
+    for name in ("read", "iter_batches"):
+        real = getattr(pq.ParquetFile, name)
 
-    def read(self, columns=None, **options):
-        asked.append(set(columns or ()))
-        return real(self, columns=columns, **options)
+        def decode(self, *args, columns=None, real=real, **options):
+            asked.append(columns)
+            return real(self, *args, columns=columns, **options)
 
-    monkeypatch.setattr(pq.ParquetFile, "read", read)
+        monkeypatch.setattr(pq.ParquetFile, name, decode)
+    return asked
+
+
+def test_a_file_is_verified_once_and_then_only_what_is_asked_is_decoded(store, bars, monkeypatch):
+    (path,) = store.append("bars", one_month(bars))
+    asked = record_decoding(monkeypatch)
     store.read("bars", columns=["close"])
-    assert asked
-    assert all("close" in names and "open" not in names for names in asked)
+    assert asked == [None]  # one pass over every column: nothing is decoded twice
+    store.read("bars", columns=["close"])
+    assert "close" in (asked[1] or ())
+    assert "open" not in (asked[1] or ())
+    stamp = path.stat().st_mtime_ns + 10**9
+    os.utime(path, ns=(stamp, stamp))  # a file that changed is verified again
+    store.read("bars", columns=["close"])
+    assert asked[2:] == [None]
+
+
+def test_a_read_of_every_column_is_one_plain_read_that_verifies(store, bars, monkeypatch):
+    store.append("bars", one_month(bars))
+    asked = record_decoding(monkeypatch)
+    batches = []
+    monkeypatch.setattr(pq.ParquetFile, "iter_batches", lambda *args, **options: batches.append(1))
+    store.read("bars")
+    store.read("bars", columns=["close"])
+    assert batches == []  # batches would cost memory, and the file is verified already
+    assert [len(columns or ()) == len(TABLES["bars"].columns) for columns in asked] == [True, False]
+
+
+def test_columns_do_not_change_the_winner_beside_a_damaged_file(store, bars):
+    store.append("bars", seen(one_month(bars), T0, close=1.0))
+    (second,) = store.append("bars", seen(one_month(bars), T1, close=2.0, open=123.25))
+    column = pq.ParquetFile(second).metadata.row_group(0).column(list(TABLES["bars"].columns).index("open"))
+    assert column.path_in_schema == "open"
+    content = bytearray(second.read_bytes())
+    content[(column.dictionary_page_offset or column.data_page_offset) + column.total_compressed_size - 3] ^= 0xFF
+    second.write_bytes(bytes(content))
+    every = store.read("bars")
+    narrow = Store(store.root)
+    assert set(every.close) == {1.0}
+    pd.testing.assert_frame_equal(narrow.read("bars", columns=["close"]), every[["close"]])
+    assert narrow.unreadable() == store.unreadable() == (second,)
 
 
 def test_unknown_names_are_errors(store, bars):
@@ -455,6 +563,177 @@ def test_strange_names_in_the_root_are_ignored(store, bars):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(b"junk")
     pd.testing.assert_frame_equal(store.read("bars"), conform("bars", bars))
+    assert store.unreadable() == ()
+
+
+def test_a_skipped_folder_with_parquet_files_is_named_once(store, bars, caplog):
+    store.append("bars", bars)
+    table = store.root / "bars"
+    # Each folder that must be named, and the file that lies below it.
+    odd = {
+        "venue=Bybit": "month=2026-01/x.parquet",
+        "venue=binance/month=2026-1": "x.parquet",
+        "venue=binance/month=2026-02/old": "x.parquet",
+        "venue=okx": "x.parquet",
+    }
+    for folder, name in odd.items():
+        (table / folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (table / folder / name).write_bytes(b"junk")
+    (table / "other").mkdir()
+    (table / "other" / "notes.txt").write_bytes(b"junk")
+    for _ in range(2):
+        pd.testing.assert_frame_equal(store.read("bars"), conform("bars", bars))
+    found = warnings_of(caplog)
+    assert len(found) == len(odd)
+    for folder in odd:
+        assert sum(f"{table / folder}:" in line for line in found) == 1
+    assert not [line for line in found if "other" in line]
+
+
+def test_a_folder_that_is_gone_after_the_listing_is_an_error(store, bars, monkeypatch):
+    store.append("bars", bars)
+    real = os.scandir
+
+    def gone(path):
+        if Path(path).name == "month=2026-01":
+            raise FileNotFoundError(errno.ENOENT, "gone", str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", gone)
+    with pytest.raises(StorageError, match="month=2026-01"):
+        store.read("bars")
+
+
+def link(at, target):
+    """A link to a folder that needs no privilege."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(at))
+    else:
+        at.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize("place", ["bars", "bars/venue=okx", "bars/venue=binance/month=2025-01"])
+def test_a_link_without_target_is_an_error(tmp_path, bars, place):
+    store = Store(tmp_path / "own")
+    if place != "bars":
+        store.append("bars", bars)
+    at, target = store.root / place, tmp_path / "target"
+    at.parent.mkdir(parents=True, exist_ok=True)
+    target.mkdir()
+    link(at, target)
+    target.rmdir()
+    with pytest.raises(StorageError):
+        store.read("bars")
+
+
+def test_a_root_that_is_a_file_is_refused(tmp_path):
+    (tmp_path / "file").write_bytes(b"")
+    with pytest.raises(ConfigError, match=r"paths\.store"):
+        Store(tmp_path / "file")
+
+
+def test_an_extra_store_without_a_table_warns_once(tmp_path, bars, caplog):
+    Store(tmp_path / "deep" / "store").append("bars", bars)
+    Store(tmp_path / "copy").append("bars", bars)
+    store = Store(tmp_path / "own", [tmp_path / "deep", tmp_path / "copy"])
+    store.read("bars")
+    store.read("bars")
+    (line,) = warnings_of(caplog)
+    assert str(tmp_path / "deep") in line
+
+
+# --- durability ---
+
+
+@pytest.fixture
+def synced(monkeypatch):
+    calls = []
+    monkeypatch.setattr(storage, "_SYNC_FOLDERS", True)
+    monkeypatch.setattr(storage, "_sync_folder", calls.append)
+    return calls
+
+
+def test_every_folder_on_the_way_is_synced_after_the_renames(tmp_path, bars, synced, monkeypatch):
+    store = Store(tmp_path / "new" / "store")
+    real = os.replace
+
+    def replace(source, target):
+        assert synced == []
+        real(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+    store.append("bars", bars)
+    venue = store.root / "bars" / "venue=binance"
+    months = [venue / "month=2026-01", venue / "month=2026-02"]
+    assert synced == [*months, venue, store.root / "bars", store.root, tmp_path / "new", tmp_path]
+    synced.clear()
+    store.append("bars", bars)  # the folders exist: another writer may not have synced them yet
+    assert synced == [*months, venue, store.root / "bars", store.root]
+    synced.clear()
+    store.append("bars", empty_frame("bars"))
+    assert synced == []
+
+
+def test_no_folder_is_synced_on_windows():
+    assert storage._SYNC_FOLDERS is (os.name != "nt")
+
+
+def test_a_failed_sync_is_an_error_and_the_file_is_there(store, bars, monkeypatch):
+    monkeypatch.setattr(storage, "_SYNC_FOLDERS", True)
+    monkeypatch.setattr(storage, "_sync_folder", raise_oserror)
+    with pytest.raises(StorageError):
+        store.append("bars", bars)
+    assert [p.suffix for p in files(store.root)] == [".parquet", ".parquet"]
+    monkeypatch.undo()
+    store.append("bars", bars)
+    pd.testing.assert_frame_equal(store.read("bars"), conform("bars", bars))
+
+
+def test_a_folder_is_opened_synced_and_closed(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(os, "open", lambda path, flags: calls.append((path, flags)) or 99)
+    monkeypatch.setattr(os, "fsync", raising(OSError(errno.EIO, "bad")))
+    monkeypatch.setattr(os, "close", calls.append)
+    with pytest.raises(OSError, match="bad"):
+        storage._sync_folder(tmp_path)
+    assert calls == [(tmp_path, os.O_RDONLY), 99]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows opens no folder")
+def test_a_folder_can_be_synced(tmp_path):
+    storage._sync_folder(tmp_path)
+
+
+@pytest.mark.parametrize(("failures", "stored"), [(3, True), (1000, False)], ids=["for a moment", "for good"])
+def test_a_rename_held_by_a_scanner_is_tried_again(store, bars, monkeypatch, failures, stored):
+    real, left, slept = os.replace, [failures], []
+
+    def replace(source, target):
+        if left[0]:
+            left[0] -= 1
+            raise PermissionError(errno.EACCES, "held by a scanner")
+        real(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(time, "sleep", slept.append)
+    if stored:
+        store.append("bars", bars)
+        assert len(files(store.root)) == 2
+    else:
+        with pytest.raises(StorageError):
+            store.append("bars", bars)
+        assert files(store.root) == []
+    assert 0 < sum(slept) < 0.5
+
+
+def test_an_extra_store_that_goes_away_between_listing_and_loading_is_an_error(tmp_path, bars, monkeypatch):
+    (january, _) = Store(tmp_path / "copy").append("bars", bars)
+    store = Store(tmp_path / "own", [tmp_path / "copy"])
+    on_open(monkeypatch, january.resolve(), lambda: (tmp_path / "copy").rename(tmp_path / "moved"))
+    with pytest.raises(StorageError):
+        store.read("bars")
     assert store.unreadable() == ()
 
 
@@ -517,18 +796,33 @@ def test_a_damaged_file_is_reported_and_the_rest_is_read(store, bars, caplog, da
     assert bad.name in caplog.text
 
 
-def test_a_file_that_gives_fewer_rows_than_it_says_is_unreadable(store, bars, monkeypatch):
+@pytest.mark.parametrize(("method", "columns"), [("read", None), ("iter_batches", ["close", "period_start"])])
+def test_a_file_that_gives_fewer_rows_than_it_says_is_unreadable(store, bars, monkeypatch, method, columns):
     january, _ = store.append("bars", bars)
-    real = pq.ParquetFile.read
+    real = getattr(pq.ParquetFile, method)
 
     def short(self, *args, **options):
-        table = real(self, *args, **options)
-        return table.slice(0, 0) if self.metadata.num_rows and table["period_start"][0].as_py().month == 1 else table
+        found = real(self, *args, **options)
+        if method == "iter_batches":
+            found = list(found)
+            return found[:0] if found[0]["period_start"][0].as_py().month == 1 else found
+        return found.slice(0, 0) if found["period_start"][0].as_py().month == 1 else found
 
     # A footer with a damaged row count of a row group reads so, without any error.
-    monkeypatch.setattr(pq.ParquetFile, "read", short)
-    assert len(store.read("bars")) == 2
+    monkeypatch.setattr(pq.ParquetFile, method, short)
+    assert len(store.read("bars", columns=columns)) == 2
     assert store.unreadable() == (january,)
+
+
+def test_damage_that_keeps_size_and_time_counts_for_every_read_once_seen(store, bars):
+    (path,) = store.append("bars", one_month(bars))
+    store.read("bars")
+    stamp = path.stat().st_mtime_ns
+    _flipped_byte(path)  # in the first column, venue
+    os.utime(path, ns=(stamp, stamp))
+    assert store.read("bars").empty
+    assert store.read("bars", columns=["close"]).empty
+    assert store.unreadable() == (path,)
 
 
 def test_unreadable_files_are_sorted(store, bars):
@@ -539,18 +833,77 @@ def test_unreadable_files_are_sorted(store, bars):
     assert store.unreadable() == tuple(sorted(paths))
 
 
-def test_a_file_without_permission_is_unreadable(store, bars, monkeypatch):
+@pytest.mark.parametrize(
+    "error",
+    [
+        PermissionError(errno.EACCES, "held by another program"),
+        OSError(errno.EMFILE, "too many open files"),
+        FileNotFoundError(errno.ENOENT, "gone"),
+    ],
+    ids=["locked", "too many open files", "gone"],
+)
+def test_a_passing_problem_is_an_error_and_no_damaged_file(store, bars, monkeypatch, error):
     january, _ = store.append("bars", bars)
-    real = pq.ParquetFile.__init__
+    on_open(monkeypatch, january, raising(error))
+    with pytest.raises(StorageError, match=january.name):
+        store.read("bars")
+    assert store.unreadable() == ()
 
-    def refuse(self, source, *args, **options):
-        if Path(source) == january:
-            raise PermissionError("no")
-        real(self, source, *args, **options)
 
-    monkeypatch.setattr(pq.ParquetFile, "__init__", refuse)
+@pytest.mark.parametrize("error", [MemoryError("no memory"), pa.ArrowMemoryError("malloc failed")])
+def test_a_memory_error_passes_through(store, bars, monkeypatch, error):
+    store.append("bars", bars)
+    monkeypatch.setattr(pq.ParquetFile, "read", raising(error))
+    monkeypatch.setattr(pq.ParquetFile, "iter_batches", raising(error))
+    for columns in (None, ["close"]):
+        with pytest.raises(MemoryError):
+            store.read("bars", columns=columns)
+    assert store.unreadable() == ()
+
+
+def test_a_bad_sector_is_damage(store, bars, monkeypatch):
+    january, _ = store.append("bars", bars)
+    on_open(monkeypatch, january, raising(OSError(errno.EIO, "bad sector")))
     assert len(store.read("bars")) == 2
     assert store.unreadable() == (january,)
+
+
+def test_a_file_held_for_a_moment_is_tried_again(store, bars, monkeypatch):
+    january, _ = store.append("bars", bars)
+    left, slept = [PermissionError(errno.EACCES, "held")] * 3, []
+
+    def held():
+        if left:
+            raise left.pop()
+
+    on_open(monkeypatch, january, held)
+    monkeypatch.setattr(time, "sleep", slept.append)
+    assert len(store.read("bars")) == len(bars)
+    assert len(slept) == 3
+
+
+def test_the_retries_end_well_under_a_second(store, bars, monkeypatch):
+    january, _ = store.append("bars", bars)
+    slept = []
+    on_open(monkeypatch, january, raising(PermissionError(errno.EACCES, "held")))
+    monkeypatch.setattr(time, "sleep", slept.append)
+    with pytest.raises(StorageError):
+        store.read("bars")
+    assert 0 < sum(slept) < 0.5
+    assert len(slept) >= 3
+
+
+def test_a_file_that_reads_well_again_is_no_longer_unreadable(store, bars, caplog):
+    (path,) = store.append("bars", one_month(bars))
+    content = path.read_bytes()
+    for _ in range(2):
+        path.write_bytes(content[:100])
+        assert store.read("bars").empty
+        assert store.unreadable() == (path,)
+        path.write_bytes(content)
+        assert len(store.read("bars")) == len(one_month(bars))
+        assert store.unreadable() == ()
+    assert len(warnings_of(caplog)) == 2
 
 
 def test_a_folder_that_cannot_be_listed_is_an_error(store, bars, monkeypatch):

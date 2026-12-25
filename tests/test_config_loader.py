@@ -365,3 +365,9 @@ def test_what_is_no_list_of_paths_is_refused(tmp_path, key, text):
     settings = load_settings(write(tmp_path / "config.toml", profile))
     with pytest.raises(ConfigError, match="no list of paths"):
         settings.paths(key)
+
+
+def test_an_empty_path_is_refused(tmp_path):
+    settings = load_settings(write(tmp_path / "config.toml", profile_text().replace("data/store", "")))
+    with pytest.raises(ConfigError, match=r"no path paths\.store"):
+        settings.path("paths.store")

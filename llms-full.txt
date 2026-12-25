@@ -94,8 +94,8 @@ CryptoQuantError: base of everything the package raises.
   ConfigInvalidError(ConfigError), in config/loader.py: .source, .issues (all at once); the text lists each with its line and points to
     `crypto-quant doctor`
   SchemaError: wrong column or type, missing value, duplicate key, stamp without a time zone, a wrong record or set of sources
-  StorageError: the disk refused: a write failed (no temporary file left), a folder of the store cannot be listed, or an extra
-    store is gone
+  StorageError: the disk refused: a write or a folder sync failed (no temporary file left), a file or folder of the store
+    cannot be read now, or an extra store is gone
   AmbiguousSpecError: a specification read without a date although the instrument has several
 
 # --- more errors --- [planned: M0b]
@@ -137,7 +137,7 @@ read_document(source) -> (text, data)     no schema check; UTF-8, byte order mar
 parse_text(text) -> data | Issue          the same check of a text
 profile_text(name="paper-free") -> str     a shipped profile; an unknown name: ConfigError
 Settings (frozen): source, values (read-only, lists are tuples), env, digest (sha256 of the values; no comment, no variable),
-  .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path,
+  .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path (empty text: ConfigError),
   .paths("paths.extra_stores") -> tuple of absolute Paths (no list of texts, or an empty text: ConfigError)
   Relative paths start at the folder of the TOML file, never at the working folder.
 read_env(folder, environ) -> Env     only folder/.env; no expansion; not UTF-8: ConfigError; CRYPTO_QUANT_LIVE_ACCOUNT in it is ignored
@@ -208,7 +208,8 @@ empty_frame(table) -> frame without rows, with the types of the table
 conform(table, frame) -> new frame: columns of the schema, sorted by the key (versioned: then retrieved_at), fresh index.
   Stamps datetime64[us, UTC]; prices, sizes, rates, greeks float64; counts, levels, sequences Int64; flags boolean; the rest str.
   It never guesses or changes a value. SchemaError (table, column, number of rows, first position): a missing or unknown column,
-  a wrong type, a text that is not valid Unicode, a naive stamp, one finer than a microsecond or out of range, a missing value in the key, a common column or the time column, a pit
+  a wrong type, a text that is not valid Unicode, a naive stamp, one finer than a microsecond or outside the years 1 to 9999, a
+  missing value in the key, a common column or the time column, an instrument_id that does not begin with "<venue>:", a pit
   other than seen and rule, a duplicate key (versioned: key + retrieved_at). Converted only when exact: integer -> float64, whole
   float up to 2**53 -> Int64, aware stamp of another zone or resolution. A column without any value is accepted.
 Batch(frame, gaps=(), downloads=()): what a provider returns; the frame is not checked.
@@ -232,13 +233,14 @@ Tables (key | other columns). Common, except in downloads and coverage: venue, i
                    oi_period_end, delta, gamma, vega, theta, greeks_source
   trades           instrument_id, venue_trade_id | ts_raw, period_end, price, price_unit, qty_base, raw_qty, raw_unit, side, iv, mark,
                    index_price, is_block, is_liquidation
-  series           series_id, period_end | period_start, value, unit
+  series           venue, series_id, period_end | period_start, value, unit
   venue_status     venue, period_end, item | state, detail
   downloads        url, retrieved_at | bytes, sha256, terms_version, rows
   coverage         item, venue, scope, start, end, retrieved_at | state (done, gap), reason, detail, rows, bytes
-  asset_daily      asset_id, period_end | price_usd, cap_usd, cap_kind, supply, volume_usd
+  asset_daily      venue, asset_id, period_end | price_usd, cap_usd, cap_kind, supply, volume_usd
   book_snapshots   instrument_id, period_end, side, level | sequence, price, size_base
   series, asset_daily and instruments keep every version.     [planned: later milestones] liquidations, ptax, tax_events
+  The design (6.3) does not list venue in the keys of series and asset_daily; this difference is open for the author.
 Conventions: prices and sizes float64; missing is NaN, never 0; volatility and rates are fractions; funding above zero means longs pay;
   a year has 365 days; two venues are never spliced into one series.
 
@@ -306,18 +308,26 @@ open_store(settings) -> Store  paths.store, read with paths.extra_stores
   .append_batch(table, batch) -> paths      the frame, then its downloads (table downloads), also when the frame is empty
   .read(table, venue=None, start=None, end=None, columns=None) -> DataFrame    types and order of conform; [start, end) on the
     time column of the table; columns change no row
-  .unreadable() -> paths             damaged files that the reads of this object skipped, sorted
+  .unreadable() -> paths             damaged files that the reads of this object skipped and did not read well since, sorted
   .size(table=None) -> int           bytes of the own root
   <root>/<table>/venue=<venue>/month=<YYYY-MM>/<latest retrieved_at, YYYYMMDDTHHMMSS>-<8 hex>.parquet (zstd, page checksums);
   a table without venue uses venue=none. Files are only added, never rewritten. Every file is written and synced under a temporary
   name before the first rename: atomic per file, not per call; a repeated append is read once, so a retry is safe.
+  Outside Windows the month, venue, table and root folders (and the parents of new ones) are synced after the renames; a failed
+  sync is a StorageError with the files there.
   A venue: [a-z0-9][a-z0-9_-]*, not "none" and no Windows device name; else SchemaError. venue= on a table without that column,
-  an unknown table or column, a naive stamp: SchemaError. A folder that cannot be listed, an extra store that is gone: StorageError.
+  an unknown table or column, columns given as one text, a naive stamp: SchemaError. A root that is not a folder: ConfigError.
   Duplicates of a key are resolved when reading: a final bar, then pit "seen", then the latest retrieved_at, then own store first
-  and file name; first_seen_at is the earliest. Versioned tables (instruments, series, asset_daily) are unique on key + retrieved_at
-  and return every version: pick one with as_of, or Specs.at. Two contents under one version: one is kept, with a warning.
+  and file name; first_seen_at is the earliest: it dates the key, not the value, and an earlier value of a changed row stays on
+  disk but is not returned. Versioned tables (instruments, series, asset_daily) are unique on key + retrieved_at
+  and return every version: pick one with as_of, or Specs.at. Two contents under one version: one is kept, with a warning that
+  names one key.
   In trades, whose key does not hold the time column, only the rows inside [start, end) compete.
-  A file that is damaged, empty, without permission or does not fit the table is skipped, logged once and listed by unreadable().
+  A file that is damaged, empty or does not fit the table (also a bad sector) is skipped, logged and listed by unreadable(),
+  until it reads well again. A file is decoded whole before its first use by a Store, and again when its size or time changed,
+  so columns never decides whether it counts. A file or folder that cannot be read now (no permission or held by another program
+  after about 0.4 s of retries, too many open files, gone or a link without target) is a StorageError; a memory error passes through.
+  A folder that does not fit the layout but holds .parquet files is warned about once; an extra store without any table folder too.
 
 # --- coverage (coverage.py) --- [planned: M0b]
 Coverage(store).mark / mark_gaps / missing(item, venue, scope, interval) / gaps() / last_end()

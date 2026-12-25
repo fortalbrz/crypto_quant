@@ -176,7 +176,7 @@ The error classes. They take a message, like every Python exception.
 | `DataArgumentError` | `CryptoQuantError`, `TypeError` | data whose sources cannot be kept, see [licences](#crypto_quantlicence) |
 | `DataNotFoundError` | `CryptoQuantError` | the data that you named does not exist |
 | `SchemaError` | `CryptoQuantError` | a row, an id, a stamp or a record has the wrong form |
-| `StorageError` | `CryptoQuantError` | the disk refused the [store](#crypto_quantstorage): a failed write, a folder or an extra store that cannot be read |
+| `StorageError` | `CryptoQuantError` | the disk refused the [store](#crypto_quantstorage): a failed write, a file, folder or extra store that cannot be read now |
 | `AmbiguousSpecError` | `CryptoQuantError` | an instrument has several specifications and you gave no date |
 
 One more class lives beside the loader: [`ConfigInvalidError`](#crypto_quantconfigloader), a `ConfigError` with the list of what is wrong.
@@ -234,7 +234,7 @@ The checked configuration. You get it from `load_settings` and do not build it y
 - `env` is an [`Env`](#crypto_quantconfigsecrets). `digest` is the SHA-256 of the values. A comment does not change it.
 - `.table(name: str) -> Mapping[str, Any]` returns one table. A table that is absent is a `ConfigError`.
 - `.path(name: str) -> Path` returns a path of the file as an absolute path. A relative path starts at the folder of the TOML file,
-  not at the working folder. An absent key, or a value that is not a text, is a `ConfigError`.
+  not at the working folder. An absent key, a value that is not a text, or an empty text is a `ConfigError`.
 - `.paths(name: str) -> tuple[Path, ...]` returns a list of paths, such as `paths.extra_stores`, each with the rule of `.path`.
   An absent key, a value that is no list of texts, or an empty text is a `ConfigError`.
 
@@ -803,7 +803,8 @@ A table without rows, with the right columns and types. An unknown name is a `Sc
 
 Checks rows and returns them with the types of the table, sorted by the key. It converts a value only when that is exact. Everything
 else is a `SchemaError` that names the table, the column and the first wrong row: a missing or unknown column, a wrong type, a stamp
-without a zone, a missing value in the key, a duplicate key.
+without a zone or outside the years 1 to 9999, a missing value in the key, an `instrument_id` that does not begin with the
+venue of its row and `:`, a duplicate key.
 
 ```python
 import pandas as pd
@@ -1190,23 +1191,30 @@ command and no provider fills it yet, so you append the rows yourself.
 **`Store(root: Path, extra: Iterable[Path] = ())`**
 
 The store of the folder `root`, which the first `append` makes; until then it reads as empty. `extra` are copies, for example from a
-recording machine: they are read with it and never written. Raises `ConfigError` for a folder of `extra` that does not exist.
+recording machine: they are read with it and never written. Raises `ConfigError` for a `root` that is something else than a
+folder, and for a folder of `extra` that does not exist. An extra store without any table folder is logged as a warning.
 
 - `.append(table: str, frame: pd.DataFrame) -> tuple[Path, ...]` checks the rows with `conform` and writes one file for each venue
   and month. Each file is there complete or not at all, but the call as a whole is not atomic. Rows appended twice are read once,
   so calling again after a failure is safe. A frame without rows writes nothing. Raises `SchemaError` for rows that do not fit or a
   venue that cannot name a folder (lower-case letters, digits, `_` and `-`; not `none` or a Windows device name), and
-  `StorageError` when the disk refuses.
+  `StorageError` when the disk refuses. Outside Windows the folders are synced too; if that fails, the files are there, the call
+  raises `StorageError`, and calling again is safe.
 - `.append_batch(table: str, batch: Batch) -> tuple[Path, ...]` appends the frame of a [`Batch`](#crypto_quantmodels) and then its
   downloads, also when the frame is empty. Errors as `append`.
 - `.read(table: str, *, venue: str | None = None, start: datetime | None = None, end: datetime | None = None, columns: Sequence[str] | None = None) -> pd.DataFrame`
   returns the rows with the types and order of `conform`, from `start` (included) to `end` (excluded) on the time column of the
   table. Duplicates of a key are resolved: a final bar first, then `pit = "seen"`, then the latest download; `first_seen_at` is the
-  earliest. The tables `instruments`, `series` and `asset_daily` keep every version. In `trades` only the rows inside the range
+  earliest. It says since when the key is known, not the value: an earlier value of a row that changed stays on disk and is not
+  returned. The tables `instruments`, `series` and `asset_daily` keep every version. In `trades` only the rows inside the range
   compete. `columns` changes no row. Raises `SchemaError` for an unknown table or column, a wrong venue, `venue` on a table
-  without one, or a stamp without a time zone, and `StorageError` for a folder that cannot be listed or an extra store that is gone.
+  without one, `columns` given as one text, or a stamp without a time zone. Raises `StorageError` for a file or folder that
+  cannot be read now (no permission, held by another program, too many open files, gone) and for an extra store that is gone:
+  the same call can give the rows later.
 - `.unreadable() -> tuple[Path, ...]` lists the damaged files that the reads of this object skipped. Each is logged once, and the
-  other files are read.
+  other files are read. A file that reads well again leaves the list. A file is decoded whole before its first use, and again
+  after it changed, so the choice of `columns` never decides whether it counts. A folder that does not fit the layout of the
+  store but holds `.parquet` files is logged too.
 - `.size(table: str | None = None) -> int` gives the bytes of the files under `root`, without the extra stores. Raises
   `SchemaError` for an unknown table and `StorageError` for a folder that cannot be read.
 

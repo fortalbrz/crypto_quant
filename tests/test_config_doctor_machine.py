@@ -765,3 +765,10 @@ def test_json_with_a_problem_of_the_machine(repository):
     assert result.exit_code == 1
     assert [f["status"] for f in json.loads(result.stdout)["findings"] if f["name"] == "git"] == ["problem"]
     assert "hunter2" not in result.output
+
+
+def test_an_empty_store_path_is_named(project):
+    edit(project, 'store = "data/store"', 'store = ""')
+    finding = one(load_settings(), "store")
+    assert finding.status == "problem"
+    assert "paths.store" in finding.detail

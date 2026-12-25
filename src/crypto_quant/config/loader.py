@@ -80,10 +80,10 @@ class Settings:
         A relative path starts at the folder of the file, never at the working folder; ``~`` is the home folder.
 
         Raises:
-            ConfigError: The file has no such key, or its value is not a text.
+            ConfigError: The file has no such key, or its value is not a text or is empty.
         """
         value = self._value(name)
-        if not isinstance(value, str):
+        if not isinstance(value, str) or not value:
             raise ConfigError(f"{self.source} has no path {name}.")
         return self._absolute(value, name)
 
