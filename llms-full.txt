@@ -36,7 +36,7 @@ src/crypto_quant/ [implemented: skeleton, backend, special functions, configurat
   (config/loader.py), .env (config/secrets.py), the answers of init (config/wizard.py), the repair and the checks of the machine
   (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
   profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py, registry.py and synthetic.py, testing/data.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
-  (console output) and providers/_http.py (the HTTP client of the providers: every failed request is a reason, never an exception).
+  (console output) and providers/_http.py (the HTTP client of the providers: every failed request is a reason, never an exception) with providers/_limit.py (cuts the connections of a try that takes too long).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
 </implemented>
