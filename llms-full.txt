@@ -78,7 +78,7 @@ Live trading at exchanges is locked until NautilusTrader 2.0.0 is final (2.0.0rc
 <install>
 [implemented] from a source checkout: git clone https://github.com/fortalbrz/crypto_quant, cd crypto_quant, uv sync, then
   uv run crypto-quant init. An extra: uv sync --inexact --extra NAME.
-  Core today: numpy, pandas, pyarrow, python-dotenv, rich, tomlkit, typer.
+  Core today: numpy, pandas, pyarrow, python-dotenv, requests, rich, tomlkit, typer, urllib3.
   Extras today: stats (arch, statsmodels), api (fastapi, uvicorn), viz (plotly), gpu (cupy), all (stats, api, viz).
 [planned: M3a] from PyPI, distribution PyCryptoQuant; until a release exists, the name is not ours on the index.
 [planned: with each milestone] core: requests. Extras: trade (nautilus_trader, exact pin, a pre-release today),
