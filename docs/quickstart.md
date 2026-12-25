@@ -50,9 +50,9 @@ You need **no account, no key and no money**.
 
 | You can today | You cannot yet |
 |---|---|
-| write, show, compare and repair the configuration file | download or store market data |
+| write, show, compare and repair the configuration file | download market data |
 | check your machine with `doctor` | run a backtest or a study |
-| use the instrument, fee, table and configuration functions from Python | trade on paper, in a demo system or for real |
+| use the instrument, fee, table, store and configuration functions from Python | trade on paper, in a demo system or for real |
 
 **Real orders are impossible today.** This version accepts only the mode `paper`, and it holds no code that sends an order.
 
@@ -730,8 +730,9 @@ Do not add the tables of a later milestone to your file now: this version refuse
 
 #### M0b: store, licences and a synthetic market
 
-A store for dated data and an invented market to test with, without the network. The record of what each source allows
-[exists already](sdk.md#crypto_quantlicence).
+An invented market to test with, without the network, and a record of the data that was asked for. The
+[store for dated data](sdk.md#crypto_quantstorage) and the [record of what each source allows](sdk.md#crypto_quantlicence)
+exist already.
 
 ```text
 planned: M0b - not available yet

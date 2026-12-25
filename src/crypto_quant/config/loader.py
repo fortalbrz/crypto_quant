@@ -82,10 +82,27 @@ class Settings:
         Raises:
             ConfigError: The file has no such key, or its value is not a text.
         """
-        table, _, key = name.rpartition(".")
-        value = self.table(table).get(key)
+        value = self._value(name)
         if not isinstance(value, str):
             raise ConfigError(f"{self.source} has no path {name}.")
+        return self._absolute(value, name)
+
+    def paths(self, name: str) -> tuple[Path, ...]:
+        """Return a list of paths of the file, such as ``paths.extra_stores``, each as ``path`` returns one.
+
+        Raises:
+            ConfigError: The file has no such key, or its value is not a list of texts that are not empty.
+        """
+        value = self._value(name)
+        if not isinstance(value, tuple) or not all(isinstance(item, str) and item for item in value):
+            raise ConfigError(f"{self.source} has no list of paths {name}.")
+        return tuple(self._absolute(item, name) for item in value)
+
+    def _value(self, name: str) -> Any:
+        table, _, key = name.rpartition(".")
+        return self.table(table).get(key)
+
+    def _absolute(self, value: str, name: str) -> Path:
         return self.source.parent / _expand(value, f"{name} of {self.source}")
 
 

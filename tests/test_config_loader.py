@@ -343,3 +343,25 @@ def test_a_name_with_a_null_character_is_a_configuration_error():
         read_document(Path("a\0b"))
     assert caught.value.__context__ is None
     assert caught.value.__cause__ is None
+
+
+def test_a_list_of_paths_follows_the_rule_of_one_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    text = profile_text().replace("extra_stores = []", 'extra_stores = ["copy", "~/other"]')
+    settings = load_settings(write(tmp_path / "config.toml", text))
+    monkeypatch.chdir(tmp_path.parent)
+    assert settings.paths("paths.extra_stores") == (tmp_path / "copy", tmp_path / "home" / "other")
+    assert load_settings(write(tmp_path / "config.toml")).paths("paths.extra_stores") == ()
+
+
+@pytest.mark.parametrize(
+    ("key", "text"),
+    [("paths.extra_stores", 'extra_stores = ["a", ""]'), ("paths.store", ""), ("paths.no_such", "")],
+    ids=["empty text", "no list", "no key"],
+)
+def test_what_is_no_list_of_paths_is_refused(tmp_path, key, text):
+    profile = profile_text().replace("extra_stores = []", text) if text else profile_text()
+    settings = load_settings(write(tmp_path / "config.toml", profile))
+    with pytest.raises(ConfigError, match="no list of paths"):
+        settings.paths(key)

@@ -9,8 +9,9 @@ STATUS, 2026-12-24: MILESTONE M0a IS COMPLETE; M0b IS NEXT.
   What exists: the version, the error classes, the compute backend, the normal distribution functions, the configuration (schema,
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
   `config show | diff | profile` and `doctor`; the time vocabulary and the table schemas (models.py); the dated specifications of instruments
-  (instruments.py); licences and values that keep their sources (licence.py); the tooling and the tests.
-  No data is fetched or stored yet; no backtest or order code. No release on PyPI.
+  (instruments.py); licences and values that keep their sources (licence.py); the append-only store of the tables (storage.py);
+  the tooling and the tests.
+  No data is fetched yet and no command stores any; no backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
@@ -84,7 +85,7 @@ A missing extra raises DependencyError with the command that adds it.
 </install>
 
 <python_api>
-# --- errors (errors.py, config/loader.py) --- [implemented: the classes; no code raises StorageError yet]
+# --- errors (errors.py, config/loader.py) --- [implemented: the classes]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
   DataArgumentError (also TypeError): data whose sources derive or from_frame cannot keep
@@ -93,7 +94,8 @@ CryptoQuantError: base of everything the package raises.
   ConfigInvalidError(ConfigError), in config/loader.py: .source, .issues (all at once); the text lists each with its line and points to
     `crypto-quant doctor`
   SchemaError: wrong column or type, missing value, duplicate key, stamp without a time zone, a wrong record or set of sources
-  StorageError: a write failed, nothing was left behind (nothing raises it yet)
+  StorageError: the disk refused: a write failed (no temporary file left), a folder of the store cannot be listed, or an extra
+    store is gone
   AmbiguousSpecError: a specification read without a date although the instrument has several
 
 # --- more errors --- [planned: M0b]
@@ -135,7 +137,8 @@ read_document(source) -> (text, data)     no schema check; UTF-8, byte order mar
 parse_text(text) -> data | Issue          the same check of a text
 profile_text(name="paper-free") -> str     a shipped profile; an unknown name: ConfigError
 Settings (frozen): source, values (read-only, lists are tuples), env, digest (sha256 of the values; no comment, no variable),
-  .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path
+  .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path,
+  .paths("paths.extra_stores") -> tuple of absolute Paths (no list of texts, or an empty text: ConfigError)
   Relative paths start at the folder of the TOML file, never at the working folder.
 read_env(folder, environ) -> Env     only folder/.env; no expansion; not UTF-8: ConfigError; CRYPTO_QUANT_LIVE_ACCOUNT in it is ignored
 Env.get(name) -> Secret | None; .origin(name) -> "environment" | "file" | None; .names() of the file (none whose value starts with "=": a padded key). Empty = not set.
@@ -216,7 +219,7 @@ Gap(start, end, reason, detail="")     Download(url, retrieved_at, bytes, sha256
 as_of(frame, t, latency, max_age): among rows with available_at + latency <= t the latest period_end, then the latest
   version with retrieved_at <= t (skipped for pit = "rule"); returns the value and its age; NaN beyond max_age.
 
-# --- tables (models.py) --- [implemented: the schemas; nothing stores them yet; only instruments.py makes rows]
+# --- tables (models.py) --- [implemented: the schemas; only instruments.py makes rows]
 Tables (key | other columns). Common, except in downloads and coverage: venue, instrument_id (not in series, venue_status and
   asset_daily), source, available_at, first_seen_at, retrieved_at, pit.
   instruments      instrument_id, valid_from | the fields of InstrumentSpec, valid_from_basis (venue, first_seen)
@@ -293,14 +296,30 @@ derive(function, *inputs, **options) -> Sourced with the union of the sources; n
   that cannot be copied. It does not see data that the function reaches by itself, or a number computed from private data.
 output_class(sources, licences) -> OutputClass = "open" (every source redistribute and publish_charts) | "chart-only" (every
   source publish_charts) | "local" (anything else, a source without a licence or with storage "none", the empty set).
-  sources that are no set: SchemaError.
+  sources that are no set, or licences that are no mapping: SchemaError.
 
-# --- store (storage.py, coverage.py) --- [planned: M0b]
-Store(root, extra=()).append(table, frame) -> paths     .append_batch(table, batch)
-  .read(table, venue=, start=, end=, columns=)  [start, end)     .unreadable()     .size()
-  data/store/<table>/venue=<venue>/month=<YYYY-MM>/*.parquet; files are only added, never rewritten; duplicates of a key are resolved when
-  reading, except in versioned tables (instruments, series, asset_daily), which return every version: pick one with as_of, or Specs.at;
-  a damaged file is skipped and reported; extra stores are read-only copies.
+# --- store (storage.py) --- [implemented: no command and no provider fills it yet]
+Store(root, extra=())          extra: read-only copies, never written; the root itself and a repeated path are read once;
+                               a folder of extra that does not exist: ConfigError. .root is the own folder; absent: reads as empty.
+open_store(settings) -> Store  paths.store, read with paths.extra_stores
+  .append(table, frame) -> paths     rows that conform accepts; one new file per venue and month; no rows: ()
+  .append_batch(table, batch) -> paths      the frame, then its downloads (table downloads), also when the frame is empty
+  .read(table, venue=None, start=None, end=None, columns=None) -> DataFrame    types and order of conform; [start, end) on the
+    time column of the table; columns change no row
+  .unreadable() -> paths             damaged files that the reads of this object skipped, sorted
+  .size(table=None) -> int           bytes of the own root
+  <root>/<table>/venue=<venue>/month=<YYYY-MM>/<latest retrieved_at, YYYYMMDDTHHMMSS>-<8 hex>.parquet (zstd, page checksums);
+  a table without venue uses venue=none. Files are only added, never rewritten. Every file is written and synced under a temporary
+  name before the first rename: atomic per file, not per call; a repeated append is read once, so a retry is safe.
+  A venue: [a-z0-9][a-z0-9_-]*, not "none" and no Windows device name; else SchemaError. venue= on a table without that column,
+  an unknown table or column, a naive stamp: SchemaError. A folder that cannot be listed, an extra store that is gone: StorageError.
+  Duplicates of a key are resolved when reading: a final bar, then pit "seen", then the latest retrieved_at, then own store first
+  and file name; first_seen_at is the earliest. Versioned tables (instruments, series, asset_daily) are unique on key + retrieved_at
+  and return every version: pick one with as_of, or Specs.at. Two contents under one version: one is kept, with a warning.
+  In trades, whose key does not hold the time column, only the rows inside [start, end) compete.
+  A file that is damaged, empty, without permission or does not fit the table is skipped, logged once and listed by unreadable().
+
+# --- coverage (coverage.py) --- [planned: M0b]
 Coverage(store).mark / mark_gaps / missing(item, venue, scope, interval) / gaps() / last_end()
 
 # --- providers (providers/) --- [planned: base, registry, synthetic M0b; binance, deribit M0c; others M1; databento, tardis M3b;

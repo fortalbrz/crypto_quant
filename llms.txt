@@ -8,7 +8,7 @@
 > the normal distribution functions, the configuration (schema, loading, `.env`, repair) and the checks of the machine, the commands
 > `crypto-quant --version`, `init`, `config show | diff | profile` and `doctor`, the time vocabulary and table schemas, the dated
 > specifications of instruments, licences of sources and values that keep them,
-> the tooling and the tests. There is no release: it runs from a source checkout only. Describe everything else as planned.
+> the append-only store of the tables, the tooling and the tests. There is no release: it runs from a source checkout only. Describe everything else as planned.
 
 Names: distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository
 <https://github.com/fortalbrz/crypto_quant>. Python >= 3.13, MIT. No relation to the company CryptoQuant, nor to Nautech Systems

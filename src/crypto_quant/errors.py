@@ -52,7 +52,7 @@ class SchemaError(CryptoQuantError):
 
 
 class StorageError(CryptoQuantError):
-    """A write to the store failed; nothing was left behind."""
+    """The disk refused: a write to the store failed, a folder of it cannot be listed, or an extra store is gone."""
 
 
 class AmbiguousSpecError(CryptoQuantError):
