@@ -96,11 +96,12 @@ class Server:
 
 
 @pytest.fixture
-def serve() -> Iterator[Callable[..., Server]]:
+def serve(local_ports) -> Iterator[Callable[..., Server]]:
     servers: list[Server] = []
 
     def start(*replies: Reply) -> Server:
         servers.append(Server(*replies))
+        local_ports.add(servers[-1].listener.getsockname()[1])
         return servers[-1]
 
     yield start
@@ -330,7 +331,13 @@ def test_a_slow_proxy_is_cut(serve, monkeypatch, replies):
 
 def test_only_the_loopback_is_open_to_tests(blocked_requests):
     proxy = {"https": "http://proxy.invalid:3128"}  # a loopback address through it would leave the machine
-    for url, proxies in [("https://api.example.invalid/v1", None), ("https://127.0.0.1:1/v1", proxy)]:
+    local = {"https": "http://127.0.0.1:9"}  # a proxy of this machine leads anywhere
+    for url, proxies in [
+        ("https://api.example.invalid/v1", None),
+        ("https://127.0.0.1:1/v1", proxy),
+        ("https://api.example.invalid/v1", local),
+        ("https://127.0.0.1:9/v1", None),  # no server of this test
+    ]:
         with pytest.raises(AssertionError, match="without the mark live"):
             requests.get(url, timeout=1, proxies=proxies)
     blocked_requests.clear()

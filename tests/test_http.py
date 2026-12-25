@@ -486,6 +486,13 @@ def test_a_redirect_elsewhere_is_not_followed(target):
     assert (fetched.reason, fetched.status, len(client.calls)) == ("error", 302, 1)
 
 
+def test_redirects_count_within_one_try_of_an_adapter_that_cannot_be_cut():
+    client = scripted(Answer(302, headers={"Location": "/v2"}, before=lambda: client.clock.advance(241)), Answer())
+    assert client.get().payload == OK_JSON
+    assert (len(client.calls), client.slept) == (2, [1])  # the second hop was not sent in the first try
+    assert client.calls[1].url == URL
+
+
 def test_a_fourth_redirect_is_not_followed():
     client = scripted(Answer(302, headers={"Location": "/again"}))
     assert client.get().reason == "error"
