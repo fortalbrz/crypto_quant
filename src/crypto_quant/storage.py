@@ -294,7 +294,8 @@ class Store:
     def summary(self, table: str) -> Summary:
         """Say what is stored of a table without reading its rows: only the end of each file is looked at.
 
-        A sound end does not say that the rows before it are sound; ``read`` finds that.
+        A sound end does not say that the rows before it are sound; ``read`` finds that. A row that was stored twice
+        counts twice here, and is read once.
 
         Args:
             table: A name of ``TABLES``.

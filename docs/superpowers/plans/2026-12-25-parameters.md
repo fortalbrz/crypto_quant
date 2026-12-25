@@ -29,7 +29,7 @@ Order of the author, 2026-12-25. The rule stands in design 13.1, with the extrac
 | `recorder.read_back_days` | int | days | `7` | at least 1 | 7.3 | M0c |
 | `recorder.first_read_h` | int | h | `24` | 1 to 24 | 7.3 | M0c |
 | `recorder.estimate_days` | int | days | `7` | at least 1 | 7.3 | M0c |
-| `recorder.max_failed_days` | int | days in a row without an answer after which `data fetch` stops | `3` | at least 1 | 7.3 | M0c |
+| `recorder.max_failed_days` | int | days | `3` | at least 1 | 7.3 | M0c |
 | `recorder.start_minute` | int | minute | `2` | 0 to 59 | 7.3 | M0c |
 | `quality.funding_offset_s` | number | s | `60` | 0 to 3600 | 6.3 | M1 |
 | `quality.reference_venues` | int | venues | `2` | at least 2 | 6.4 | M1 |
