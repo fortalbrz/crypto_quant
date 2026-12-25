@@ -14,7 +14,7 @@ from importlib.metadata import entry_points
 from types import MappingProxyType
 from typing import Any, cast
 
-from crypto_quant._redact import redact_urls
+from crypto_quant._redact import clean
 from crypto_quant.config.loader import Settings
 from crypto_quant.config.schema import SCHEMA, Key, Schema, _is_past_date, join_path
 from crypto_quant.config.secrets import Env
@@ -108,7 +108,8 @@ def _plugins(
     """The entries of the installed plugins; with ``wanted``, only the code of these names is loaded.
 
     Why a plugin gives no entry goes to ``failed``, by name, for a caller that says it itself; without it, to the log.
-    The reason holds no user, password or query of a URL, and with ``env`` none of its values.
+    In the log it holds no secret of a URL and, with ``env``, none of its values; in ``failed`` it is as raised, for
+    the caller to pass through ``clean``.
     """
     found: dict[str, ProviderEntry] = {}
     for point in entry_points(group=_GROUP):
@@ -127,10 +128,8 @@ def _plugins(
                 found[name] = entry
                 continue
             why = "it gives no ProviderEntry"
-        why = redact_urls(why)  # the text of somebody else
-        why = env.redact(why) if env else why
         if failed is None:
-            logger.warning("plugin %r is skipped: %s", name, why)
+            logger.warning("plugin %r is skipped: %s", name, clean(why, env))
         else:
             failed[name] = why
     return found

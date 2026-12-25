@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import random
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from types import MappingProxyType
 from urllib.parse import quote, quote_plus
 
 import pytest
 
+from crypto_quant._redact import clean as clean_text
 from crypto_quant.config.loader import load_settings, profile_text
 from crypto_quant.config.schema import Key
 from crypto_quant.config.secrets import Env
@@ -47,6 +51,9 @@ URLS = {
     "password with a mark": f"cannot reach wss://me:pa?{SECRET}@api.example.invalid/v1",
     "fragment": f"see http://api.example.invalid/page#token={SECRET}",
     "percent-encoded": f"GET https://api.example.invalid/v1?signature={quote(SECRET, safe='')}",
+    "a password without a mark": "cannot reach https://me:pw-4815162342@api.example.invalid/v1",
+    "a password that starts like a port": "cannot reach https://me:12/Xy4815162342@api.example.invalid/v1",
+    "a password with at and slash": "cannot reach https://me:pa@Qz4815162342/more@api.example.invalid/v1",
     "no scheme": f"Max retries exceeded with url: /v1/klines?apikey={SECRET} (Caused by X)",
 }
 
@@ -114,6 +121,29 @@ def test_foreign_text_beside_the_error_is_cleaned_too(where):
     for result in failed:
         clean(result.detail)
         assert "p" * 20 not in result.detail
+
+
+def test_a_reason_that_comes_from_foreign_keys_is_cleaned(empty_folder, monkeypatch, caplog):
+    class Keys(Mapping):
+        def __getitem__(self, name):
+            raise OSError(f"https://me:pw-4815162342@host.invalid/x?k={SECRET}")
+
+        def __iter__(self):
+            return iter(["enabled"])
+
+        def __len__(self):
+            return 1
+
+    made = entry(raising_factory)
+    install(monkeypatch, ProviderEntry(made.factory, made.licences, False, (), Keys(), made.probe))
+    text = profile_text() + "\n[providers.bad]\nenabled = true\n"
+    (empty_folder / "config.toml").write_text(text, encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        settings = load_settings(empty_folder / "config.toml")
+    assert "host.invalid" in caplog.text
+    for said in (caplog.text, str(settings.unchecked)):
+        clean(said)
+        assert "4815" not in said
 
 
 def test_the_env_replaces_its_values_and_those_that_were_asked_for():
@@ -259,6 +289,7 @@ def test_the_output_of_pytest_shows_no_key(tmp_path):
     (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
     (tmp_path / "test_source.py").write_text(
         """import os
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from crypto_quant.providers import registry
@@ -282,7 +313,7 @@ def test_bars():
         encoding="utf-8",
     )
     done = subprocess.run(
-        [sys.executable, "-m", "pytest", "-c", "pytest.ini", "-p", "no:cacheprovider", "-vv", "--tb=long"],
+        [sys.executable, "-m", "pytest", "-c", "pytest.ini", "-p", "no:cacheprovider", "-vv", "-l", "--tb=long"],
         cwd=tmp_path,
         env=os.environ | {"MY_KEY": SECRET},
         capture_output=True,
@@ -293,3 +324,99 @@ def test_bars():
     assert "1 failed" in output, output
     assert "api.example.invalid" in output
     clean(output)
+
+
+# The values of the Env go first, on the text as it is; the URLs are cut after.
+
+SHORT_PARTS = "ab1/cd2?ef3gh4ij"  # no part of it has 6 characters, and a cut leaves 7 of them
+
+
+@pytest.mark.parametrize("how", ["a factory", "a plugin that fails to import"])
+def test_the_values_are_replaced_before_the_urls_are_cut(how, empty_folder, monkeypatch, caplog):
+    table = "\n[providers.bad]\nenabled = true\n"
+    (empty_folder / "config.toml").write_text(profile_text() + table, encoding="utf-8")
+    (empty_folder / ".env").write_text(f'MY_KEY="{SHORT_PARTS}"\n', encoding="utf-8")
+    message = f"cannot reach https://api.example.invalid/{SHORT_PARTS}/klines"
+
+    def factory(table, env):
+        raise OSError(message)
+
+    install(monkeypatch, entry(factory) if how == "a factory" else ImportError(message))
+    with caplog.at_level(logging.WARNING):
+        result = run("providers", "test", "bad")
+    said = result.output + caplog.text
+    assert "api.example.invalid/***/klines" in said, said
+    assert "ab1/cd2" not in said
+
+
+def test_a_part_of_a_value_that_a_cut_leaves_is_replaced():
+    env = Env({}, {"KEY": "first-part-481?second-part-516@third-part-234/x\nsecond-line-108"})
+    text = env.redact("first-part-481 second-part-516 third-part-234 second-line-108")
+    assert text == "*** *** *** ***"
+
+
+@pytest.mark.parametrize("gaps", ["a tuple of texts", "a list"])
+def test_what_is_no_gap_is_named_by_its_type(gaps):
+    text = "x" * 170 + SECRET
+
+    class Telling(SyntheticProvider):
+        def status(self):
+            found = (text,) if gaps == "a tuple of texts" else [text]
+            return Batch(super().status().frame, found)  # pyrefly: ignore[bad-argument-type]
+
+    (result, *_) = run_checks([named(Telling(WORLD, CLOCK), "venue_status.schema")])
+    assert "a tuple of Gap" in result.detail
+    assert "str" in result.detail or "list" in result.detail
+    assert "xxxx" not in result.detail
+
+
+ESCAPED = 'Qa7\\wd-K\u00e9y"19\nZu4'
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        repr(ESCAPED),
+        repr(OSError(ESCAPED)),
+        repr(ESCAPED + "'"),
+        json.dumps(ESCAPED),
+        json.dumps(ESCAPED, ensure_ascii=False),
+        repr(repr(ESCAPED)),
+        json.dumps(json.dumps(ESCAPED)),
+        repr(json.dumps(ESCAPED)),
+    ],
+    ids=["repr", "repr of an error", "repr with a quote", "json", "json as text", "twice", "json twice", "both"],
+)
+def test_a_value_in_an_escaped_form_is_replaced(written):
+    said = Env({}, {"KEY": ESCAPED}).redact(written)
+    assert "***" in said
+    for part in ("Qa7", "Zu4", "wd-K"):
+        assert part not in said, said
+
+
+AWKWARD = "?#@/:%&=\"'\\\n\u00e9"
+
+
+def invented(count):
+    """Values of awkward characters between a few plain ones; the same every time."""
+    chance = random.Random(20261225)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - seeded, not a key
+    for _ in range(count):
+        signs = chance.choices(AWKWARD * 3 + "abcdefgh0123456789", k=chance.randint(6, 24))
+        yield "K" + "".join(signs) + "Z"  # an .env value has no quote and no blank at its ends
+
+
+def test_no_run_of_a_value_is_left_in_any_form():
+    for value in invented(400):
+        env = Env({"KEY": value}, {})
+        assert env.get("KEY") is not None
+        urls = [
+            f"https://{value}@host.invalid/p",
+            f"https://me:{value}@host.invalid/p",
+            f"https://host.invalid/{value}/p",
+            f"https://host.invalid/p?key={value}&n=1",
+        ]
+        texts = [text for url in urls for text in (url, repr(url), repr(OSError(url)), json.dumps({"detail": url}))]
+        runs = {value[at : at + 6] for at in range(len(value) - 5)}
+        for text in texts:
+            said = clean_text(text, env)  # as the commands and the registry do it
+            assert not [run for run in runs if run in said], (value, text, said)

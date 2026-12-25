@@ -14,7 +14,7 @@ import pandas as pd
 import typer
 
 from crypto_quant import _ui
-from crypto_quant._redact import redact_urls
+from crypto_quant._redact import clean
 from crypto_quant.cli import config_cmds
 from crypto_quant.cli._app import ConfigOption, JsonOption, app, guard, print_json
 from crypto_quant.config.loader import Settings, load_settings
@@ -53,7 +53,7 @@ def list_providers(config: ConfigOption = None, as_json: JsonOption = False) -> 
     rows |= {name: unknown for name in failed if name not in rows}
     for name, why in failed.items():
         if name not in unchecked:
-            _ui.error(f"plugin {name!r}: {_clean(why, settings)}")
+            _ui.error(f"plugin {name!r}: {clean(why, settings.env)}")
     if as_json:
         print_json(rows)
         return
@@ -157,15 +157,10 @@ def _test(name: str | None, config: Path | None, as_json: bool) -> tuple[dict[st
             left_out.append(refusal)
     # Last, when every factory has asked for its variables.
     results = {
-        provider: tuple(replace(result, detail=_clean(result.detail, settings)) for result in found)
+        provider: tuple(replace(result, detail=clean(result.detail, settings.env)) for result in found)
         for provider, found in results.items()
     }
     return results, left_out
-
-
-def _clean(text: str, settings: Settings) -> str:
-    """The text of a provider as it may leave: without the parts of URLs that hold keys, and the values of the Env."""
-    return settings.env.redact(redact_urls(text))
 
 
 def _unasked(entry: registry.ProviderEntry, checks: tuple[Check, ...]) -> tuple[CheckResult, ...]:

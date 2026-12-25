@@ -104,7 +104,11 @@ class _Ask:
         if not isinstance(batch.frame, pd.DataFrame):
             _fail(asked, f"a {type(batch.frame).__name__} as frame", "a DataFrame")
         if not (isinstance(batch.gaps, tuple) and all(isinstance(gap, Gap) for gap in batch.gaps)):
-            _fail(asked, f"the gaps {redact_urls(repr(batch.gaps))[:200]}", "a tuple of Gap")
+            # The types only: the content is foreign, and a text cut short can leave the first part of a key.
+            found = f"a {type(batch.gaps).__name__} as gaps"
+            if isinstance(batch.gaps, tuple):
+                found = f"gaps of the types {sorted({type(gap).__name__ for gap in batch.gaps})}"
+            _fail(asked, found, "a tuple of Gap")
         return batch
 
     def rows(self, batch: Batch, *window: datetime) -> pd.DataFrame:
@@ -522,10 +526,11 @@ def _guarded(check: Callable[[], None]) -> Callable[[], None]:
         try:
             check()
         except Exception as error:
-            said = str(error) if isinstance(error, ContractFailure) else f"{type(error).__name__}: {error}"
+            # Cleaned at once: `pytest -l` prints the variables of this frame.
+            said = redact_urls(str(error) if isinstance(error, ContractFailure) else f"{type(error).__name__}: {error}")
         else:
             return
-        raise ContractFailure(redact_urls(said))
+        raise ContractFailure(said)
 
     return run
 

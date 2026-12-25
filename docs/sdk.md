@@ -365,8 +365,9 @@ The variables of both places. The real environment wins. An empty variable count
 - `.origin(name: str)` returns `"environment"`, `"file"` or `None`.
 - `.names() -> tuple[str, ...]` returns the names in the file, never a value.
 - `.redact(text: str) -> str` returns the text with `***` for every value of the file and every value that `.get` has handed out,
-  also percent-encoded. A value shorter than 6 characters is left alone. The commands and the registry pass the error text of a
-  provider through it, so read a key with `settings.env.get`, not from `os.environ`.
+  also percent-encoded and as `repr` or JSON write it, once or twice. So is each part of a value between `?`, `#`, `@`, `/` and
+  line breaks. What is shorter than 6 characters is left alone. The commands and the registry pass the error text of a provider
+  through it, before they cut its URLs, so read a key with `settings.env.get`, not from `os.environ`.
 
 **`Secret(value: str)`**
 
@@ -1624,7 +1625,8 @@ Runs every check. It never raises for what a check or the source raises: that be
 `run()` returns when the source passes, and raises `ContractFailure` when not. `ContractFailure` is a `CryptoQuantError` and an
 `AssertionError`; its message says what was asked, what was found and what is expected. An error of the source can name a key in
 a URL, so the message of a check of `data_checks` holds no user, password, query or fragment of any URL, and the failure has no
-chain to the original error, which pytest would print.
+chain to the original error, which pytest would print. Where an `@` could end a password or stand in the query, the host
+goes too and the URL shows as `scheme://***`.
 
 **`CheckResult(name: str, passed: bool, detail: str)`**
 

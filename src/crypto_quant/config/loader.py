@@ -18,6 +18,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from crypto_quant._redact import clean
 from crypto_quant.config.schema import SCHEMA, Issue, Schema, validate
 from crypto_quant.config.secrets import Env, read_env
 from crypto_quant.errors import ConfigError, ConfigMissingError
@@ -230,7 +231,7 @@ def load_settings(path: str | Path | None = None, *, schema: Schema = SCHEMA) ->
         raise ConfigInvalidError(source, (issue,))
     digest = hashlib.sha256(canonical.encode()).hexdigest()
     env = read_env(source.parent, os.environ)
-    unchecked = tuple((name, env.redact(why)) for name, why in unusable.items())
+    unchecked = tuple((name, clean(why, env)) for name, why in unusable.items())
     for name, why in unchecked:
         logger.warning("plugin %r cannot be used, so its table is not checked: %s", name, why)
     return Settings(source, _freeze(data), env, digest, unchecked)

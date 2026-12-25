@@ -143,8 +143,8 @@ Settings (frozen): source, values (read-only, lists are tuples), env, digest (sh
   Relative paths start at the folder of the TOML file, never at the working folder.
 read_env(folder, environ) -> Env     only folder/.env; no expansion; not UTF-8: ConfigError; CRYPTO_QUANT_LIVE_ACCOUNT in it is ignored
 Env.get(name) -> Secret | None; .origin(name) -> "environment" | "file" | None; .names() of the file (none whose value starts with "=": a padded key). Empty = not set.
-Env.redact(text) -> str: "***" for each value of the file and each value handed out by get, also percent-encoded; values under 6
-  characters stay.
+Env.redact(text) -> str: "***" for each value of the file and each value handed out by get, also percent-encoded and as repr or
+  JSON write it (once or twice), and each part of a value between ? # @ / and line breaks; under 6 characters stays.
   A variable of the real environment that is empty does not hide the value of the file.
 Secret.reveal() -> str; repr and str of Secret and Env hide every value.
 
@@ -414,7 +414,8 @@ data_checks(source, probe, *, now) -> tuple[Check, ...]     by the protocols tha
 run_checks(checks) -> tuple[CheckResult, ...]     never raises; an Exception is a failed result "Type: message"
 Check(name, run)     name "<table>.<check>"; run() raises ContractFailure(CryptoQuantError, AssertionError): asked, found, expected
   Messages of these checks, results of providers test and plugin warnings drop user, password, query and fragment of every URL
-  (the commands and the registry also pass them through Env.redact); no chained error.
+  (the commands and the registry pass them through Env.redact first, on the uncut text); no chained error. An "@" that could end
+  a password or stand in a query: the URL shows as scheme://***.
 CheckResult(name, passed, detail)
 Checks: schema (conform), has_rows (a row for the window of the probe; gaps in the failure), as_asked (instrument_id, price_type,
   interval, series_id, asset_id as asked; bars: period_end = period_start + interval), order_of_times (period_end <= available_at for bars and pit="rule"; available_at <= retrieved_at for
