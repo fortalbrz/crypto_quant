@@ -650,6 +650,23 @@ def test_a_link_without_target_is_an_error(tmp_path, bars, place):
         store.read("bars")
 
 
+def test_a_table_whose_folder_appears_while_it_is_listed_is_still_empty(tmp_path, bars, monkeypatch):
+    store = Store(tmp_path / "own")
+    Store(tmp_path / "writer").append("bars", bars)
+    real = storage._entries
+
+    def appears(folder):
+        if folder == store.root / "bars" and not folder.exists():
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / "writer" / "bars").rename(folder)  # the first writer, right after the listing failed
+            raise FileNotFoundError(folder)
+        return real(folder)
+
+    monkeypatch.setattr(storage, "_entries", appears)
+    assert len(store.read("bars")) == 0
+    assert len(store.read("bars")) == len(bars)
+
+
 def test_a_root_that_is_a_file_is_refused(tmp_path):
     (tmp_path / "file").write_bytes(b"")
     with pytest.raises(ConfigError, match=r"paths\.store"):

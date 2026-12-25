@@ -490,7 +490,8 @@ def _layout(
     try:
         outers = _entries(folder)
     except FileNotFoundError:
-        if folder.exists(follow_symlinks=False):  # a link without a target
+        # Only a link can be there and still not listable. Another folder was made since, by the first writer.
+        if folder.is_symlink() or folder.is_junction():
             raise
         return []  # a table without rows
     for outer in outers:
