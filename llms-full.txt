@@ -30,11 +30,11 @@ tools/gpu_remote.py [implemented; not yet run on the server from this repository
   arguments after -- go to pytest.
   Exit codes: the payload's own; 21 local build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout, 26 service not paused, 143 SIGTERM.
 src/crypto_quant/ [implemented: skeleton, backend, special functions, configuration, first commands, table schemas, instruments, provider
-  protocols and registry, internal helpers]
+  protocols, registry and synthetic market, internal helpers]
   The version, the error classes, backend.py, special.py and the configuration: schema and validation (config/schema.py), loading
   (config/loader.py), .env (config/secrets.py), the answers of init (config/wizard.py), the repair and the checks of the machine
   (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
-  profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py and registry.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
+  profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py, registry.py and synthetic.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
   (console output).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
@@ -355,7 +355,7 @@ Coverage(store)                    the table coverage; reads no clock: now is th
   interval, a stamp without a time zone, and in mark, mark_gaps, missing and last_end an item or scope that is blank or no
   text: SchemaError.
 
-# --- protocols and registry (providers/base.py, providers/registry.py) --- [implemented: no provider ships yet]
+# --- protocols and registry (providers/base.py, providers/registry.py) --- [implemented]
 Protocols, all runtime_checkable (isinstance looks at names only); each method returns a Batch and does not raise on a recoverable failure:
   Source: name, licences (one per endpoint family, "archive", "rest", ...)
   BarSource.bars(spec, price_type, interval, start, end)      FundingSource.funding(spec, start, end)
@@ -368,7 +368,7 @@ Protocols, all runtime_checkable (isinstance looks at names only); each method r
   [planned] QuoteSource.quote(base, quote) -> Quote (live only, not stored), LiquidationStream.liquidations(specs) -> Iterator[Batch]
 Probe(start, end, interval, spec, asset_id, series_id, open_interest_interval)    frozen; None: the provider has none
 ProviderEntry(factory(table, env), licences, needs_terms, tables, keys, probe, network=True)    frozen
-providers() -> Mapping[name, ProviderEntry]     built in (none yet) and entry points of group "crypto_quant.providers"; a plugin
+providers() -> Mapping[name, ProviderEntry]     built in (synthetic) and entry points of group "crypto_quant.providers"; a plugin
   that fails to load, is no ProviderEntry, takes a taken name or is named "*" is skipped with a warning
 build(name, settings, entries=None) -> Source    a provider with network, terms or keys needs [providers.<name>], enabled = true,
   with needs_terms a date in accept_terms (typed by the user, never by a tool), then a Licence for every family. Not allowed:
@@ -380,9 +380,20 @@ To add one: a class with name, licences and one or more protocols, wrapped in a 
   "crypto_quant.providers" that gives it; a plugin is code that runs on the user's machine. It must pass `crypto-quant test providers
   NAME` [planned: M0b].
 
-# --- providers (providers/) --- [planned: synthetic M0b; binance, deribit M0c; others M1; databento, tardis M3b;
-#     bitstamp, chainlink M5b]
-synthetic: an invented market without network, to test with. The others fetch from venues and public sources (design 7.2).
+# --- synthetic market (providers/synthetic.py) --- [implemented]
+World(seed, start=2024-01-01 UTC, days=90)      an invented market, drawn once from SeedSequence(seed), one child per asset;
+  .seed .start .end .days; start is a midnight in UTC; else SchemaError
+SyntheticProvider(world, clock)     venue synthetic, source synthetic:world (every permission True); InstrumentSource, BarSource,
+  FundingSource, OpenInterestSource, OptionChainSource, TradeSource, SeriesSource, StatusSource. Serves only what was available at the time
+  of its clock. Registry entry "synthetic": seed 20260101, clock at the end of day 80, no table needed, no network.
+  Instruments synthetic:spot|perp:AAAUSDX, BBBUSDX; future:AAAUSDX-240331; perp:CCCUSDX (ends day 60); spot:DDDUSDX (ends day 20,
+  "#2" from day 35, another coin); 54 options AAA (days 60, 90, 120; strikes 60..140), id synthetic:option:AAA-240301-60-C.
+  USDX 0.90 USD on day 45; BBB funding 8 h -> 4 h on day 30; outage day 10 05:00-08:00 (gap in bars, open interest, trades).
+  bars "1h" only, "trade" | "mark" | "index" (spot: trade only); series "USDX-USD"; windows [start, end); unknown instrument,
+  asset or series: DataNotFoundError; no such data for an instrument: no row and a gap "empty"; after its end: gap "retired".
+
+# --- providers (providers/) --- [planned: binance, deribit M0c; others M1; databento, tardis M3b; bitstamp, chainlink M5b]
+They fetch from venues and public sources (design 7.2).
 
 # --- contract suites (testing/) --- [planned: M0b data, M4 broker]
 data_checks(source, probe, now=) -> tuple[Check]     run_checks(checks) -> tuple[CheckResult]     no pytest needed

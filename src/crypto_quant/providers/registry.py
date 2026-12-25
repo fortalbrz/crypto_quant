@@ -9,17 +9,19 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Set as AbstractSet
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from importlib.metadata import entry_points
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 from crypto_quant.config.loader import Settings
 from crypto_quant.config.schema import SCHEMA, Key, Schema, join_path
 from crypto_quant.config.secrets import Env
 from crypto_quant.errors import ConfigError, ProviderDisabledError
+from crypto_quant.instruments import Specs
 from crypto_quant.licence import Licence
-from crypto_quant.providers.base import Probe, Source
+from crypto_quant.providers.base import InstrumentSource, Probe, Source
+from crypto_quant.providers.synthetic import SyntheticProvider, World
 
 __all__ = [
     "ProviderEntry",
@@ -48,7 +50,53 @@ class ProviderEntry:
     network: bool = True
 
 
-_BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType({})
+@dataclass(frozen=True)
+class _At:
+    """A clock that stands still."""
+
+    instant: datetime
+
+    def now(self) -> datetime:
+        return self.instant
+
+
+def _synthetic(table: Mapping[str, Any], env: Env) -> Source:  # ruff: ignore[unused-function-parameter] - it has no key and no secret
+    """The synthetic market as of the end of its day 80, so that it says the same on every day."""
+    world = World(20260101)
+    return SyntheticProvider(world, _At(world.start + timedelta(days=81)))
+
+
+def _synthetic_probe(source: Source) -> Probe:
+    """Days 8 to 12 of the perpetual of AAA; they hold the outage."""
+    frame = cast("InstrumentSource", source).instruments().frame
+    start = datetime(2024, 1, 9, tzinfo=UTC)  # day 8 of a world that starts on the default day
+    spec = Specs(frame).at("synthetic:perp:AAAUSDX", start).spec
+    hour = timedelta(hours=1)
+    return Probe(start, start + timedelta(days=4), "1h", spec, "AAA", "USDX-USD", hour)
+
+
+_BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType(
+    {
+        "synthetic": ProviderEntry(
+            _synthetic,
+            SyntheticProvider.licences,
+            needs_terms=False,
+            tables=(
+                "instruments",
+                "bars",
+                "funding",
+                "open_interest",
+                "option_quotes",
+                "trades",
+                "series",
+                "venue_status",
+            ),
+            keys=MappingProxyType({}),
+            probe=_synthetic_probe,
+            network=False,
+        )
+    }
+)
 
 
 def _plugins(wanted: AbstractSet[str] | None = None) -> dict[str, ProviderEntry]:

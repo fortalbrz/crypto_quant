@@ -730,9 +730,9 @@ Do not add the tables of a later milestone to your file now: this version refuse
 
 #### M0b: store, licences and a synthetic market
 
-An invented market to test with, without the network, and a record of the data that was asked for. The
-[store for dated data](sdk.md#crypto_quantstorage) and the [record of what each source allows](sdk.md#crypto_quantlicence)
-exist already.
+Commands to list and test data providers. The [store for dated data](sdk.md#crypto_quantstorage), the
+[record of what each source allows](sdk.md#crypto_quantlicence) and an [invented market](sdk.md#crypto_quantproviderssynthetic) to
+test with, without the network, exist already in Python.
 
 ```text
 planned: M0b - not available yet

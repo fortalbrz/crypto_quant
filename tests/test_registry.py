@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from collections.abc import Mapping
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
 from typing import cast
@@ -318,3 +318,47 @@ def test_the_protocols_can_be_asked_with_isinstance():
 def test_a_disabled_provider_is_a_configuration_error():
     assert issubclass(ProviderDisabledError, ConfigError)
     assert crypto_quant.ProviderDisabledError is ProviderDisabledError
+
+
+TABLE_OF = {
+    base.InstrumentSource: "instruments",
+    base.BarSource: "bars",
+    base.FundingSource: "funding",
+    base.OpenInterestSource: "open_interest",
+    base.OptionChainSource: "option_quotes",
+    base.TradeSource: "trades",
+    base.SeriesSource: "series",
+    base.StatusSource: "venue_status",
+}
+
+
+def test_the_tables_of_an_entry_are_those_of_its_source():  # every built-in entry that can be built without network
+    for name, found in providers().items():
+        if not found.network:
+            source = build(name, settings_with(None))
+            assert set(found.tables) == {table for protocol, table in TABLE_OF.items() if isinstance(source, protocol)}
+            assert dict(source.licences) == dict(found.licences)
+    assert "synthetic" in providers()
+
+
+def test_the_registered_synthetic_provider_needs_nothing(monkeypatch):
+    plugins(monkeypatch)
+    found = providers()["synthetic"]
+    assert (found.network, found.needs_terms, dict(found.keys)) == (False, False, {})
+    source = build("synthetic", settings_with(None))
+    window = found.probe(source)
+    day = datetime(2024, 1, 1, tzinfo=UTC)
+    assert (window.start, window.end) == (day + timedelta(days=8), day + timedelta(days=12))
+    assert (window.interval, window.open_interest_interval) == ("1h", timedelta(hours=1))
+    assert (window.asset_id, window.series_id) == ("AAA", "USDX-USD")
+    assert window.spec is not None
+    assert window.spec.instrument_id == "synthetic:perp:AAAUSDX"
+    batch = cast("base.InstrumentSource", source).instruments()
+    assert set(batch.frame["retrieved_at"]) == {day + timedelta(days=81)}
+
+
+def test_a_plugin_cannot_replace_a_built_in_name(monkeypatch, caplog):
+    before = providers()["synthetic"]
+    plugins(monkeypatch, synthetic=entry())
+    assert providers()["synthetic"] is before
+    assert "synthetic" in caplog.text

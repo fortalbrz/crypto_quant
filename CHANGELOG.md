@@ -33,6 +33,8 @@ All notable changes to this project are documented here. The format follows
 - **Providers** (`crypto_quant.providers`): the protocols of every kind of data, and a registry that builds a provider
   only when the user allows it, with plugins of the entry-point group `crypto_quant.providers`; `load_settings` and
   `doctor` accept the table of a plugin that the file names; and `ProviderDisabledError`.
+- **Synthetic market** (`crypto_quant.providers.synthetic`): an invented market (`World`, `SyntheticProvider`), the
+  provider `synthetic`, to test everything with and without the network.
 - **Documents**: README, architecture and roadmap, and tests that keep the documents in step with the code.
 - **Guides**: [quickstart](docs/quickstart.md), [Python SDK](docs/sdk.md) and [command line](docs/cli.md). Each keeps what works
   today apart from what is planned, and tests run their examples and compare output, options, exit codes and signatures.

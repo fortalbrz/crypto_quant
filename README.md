@@ -50,7 +50,8 @@ uv run crypto-quant doctor --check    # change nothing; exit code 1 or 3 for a p
 
 From Python, you can also [store dated tables](docs/sdk.md#crypto_quantstorage) on your disk and
 [record what was fetched and what is missing](docs/sdk.md#crypto_quantcoverage). You can
-[write a data provider of your own](docs/sdk.md#write-a-provider-of-your-own); none ships yet, and no command fills the tables.
+[write a data provider of your own](docs/sdk.md#write-a-provider-of-your-own); one provider ships, an
+[invented market](docs/sdk.md#crypto_quantproviderssynthetic) to test with, and no command fills the tables.
 
 **What does not work yet:** market data, backtests, studies, charts, the API, paper trading and every kind of order.
 Only the mode `paper` is accepted, and this version cannot send any order.

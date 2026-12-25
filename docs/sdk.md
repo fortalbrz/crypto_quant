@@ -91,8 +91,7 @@ Missing market data will not be an error. A provider will return the rows that i
 | [Store](#crypto_quantstorage): append and read the dated tables | `storage` | works today |
 | [Coverage](#crypto_quantcoverage): what was fetched and what is missing | `coverage` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
-| [Providers](#crypto_quantproviders): protocols and the registry | `providers` | works today |
-| [Synthetic market](#synthetic-market): an invented market as a provider | `providers` | planned, M0b |
+| [Providers](#crypto_quantproviders): protocols, registry, synthetic market | `providers` | works today |
 | [Tests for a data provider](#tests-for-a-data-provider) | `testing` | planned, M0b |
 | [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
 | [Recorder](#recorder) | `recorder` | planned, M0c |
@@ -1316,8 +1315,9 @@ assert 'mode = "paper"' in profile_text("paper-free")
 
 ### crypto_quant.providers
 
-The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base` and `registry`. No provider of
-real or invented data ships yet, so today you [write one](#write-a-provider-of-your-own).
+The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base`, `registry` and `synthetic`. One
+provider ships, an [invented market](#crypto_quantproviderssynthetic); no provider of real data does yet. You can
+[write one](#write-a-provider-of-your-own).
 
 ```python
 import crypto_quant.providers
@@ -1375,7 +1375,7 @@ What the registry knows of a provider without building it.
 
 **`providers() -> Mapping[str, ProviderEntry]`**
 
-The built-in providers (none yet) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
+The built-in providers (`synthetic`) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
 a name that is taken is skipped with a warning.
 
 **`build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None) -> Source`**
@@ -1461,6 +1461,53 @@ mine = "my_package.provider:ENTRY"
 
 A plugin is code that runs on your machine, with your rights and with the variables of your `.env`. Install only one that you trust.
 
+### crypto_quant.providers.synthetic
+
+An invented market to test with: no network, no account, and the same numbers for the same seed. The registry holds it as `synthetic`,
+with the seed 20260101 and a clock that stands at the end of day 80, so that it needs no table in your file.
+
+```python
+from crypto_quant.instruments import Specs
+from crypto_quant.providers.registry import build
+from crypto_quant.providers.synthetic import SyntheticProvider, World
+
+source = build("synthetic", load_settings("config.toml"))
+specs = Specs(source.instruments().frame)
+day = datetime(2024, 1, 11, tzinfo=UTC)  # day 10
+spec = specs.at("synthetic:spot:AAAUSDX", day).spec
+batch = source.bars(spec, "trade", "1h", day, datetime(2024, 1, 12, tzinfo=UTC))
+print(len(batch.frame))  # 21
+print([(gap.start.hour, gap.end.hour, gap.reason) for gap in batch.gaps])  # [(5, 8, 'empty')]
+```
+
+**`World`**: `World(seed, start=2024-01-01 UTC, days=90)` draws every path once, over its whole length, and nothing in it changes
+afterwards. `start` is a midnight in UTC. `end`, `seed`, `start` and `days` are attributes. A seed, start or length that no world can
+have is a `SchemaError`.
+
+**`SyntheticProvider(world: World, clock: Clock)`**
+
+The world as a provider of the venue `synthetic`, with the source `synthetic:world`, whose licence allows everything. It serves only
+what was available at `clock.now()`; give it a clock of your own. It has the methods of `InstrumentSource`, `BarSource`,
+`FundingSource`, `OpenInterestSource`, `OptionChainSource`, `TradeSource`, `SeriesSource` and `StatusSource`.
+
+What the world holds. Days are counted from the start, from 0, and every number is invented.
+
+| Thing | Content |
+|---|---|
+| Instruments | spot and perpetual of `AAA` and `BBB` against the stable coin `USDX`; a future of `AAA` that expires on day 90; 54 options of `AAA` (days 60, 90 and 120, 9 strikes), ids such as `synthetic:option:AAA-240301-60-C` |
+| Ends and reuse | the perpetual of `CCC` ends on day 60; the spot of `DDD` ends on day 20 and its symbol is another coin from day 35 (`#2`) |
+| Events | `USDX` falls to 0.90 dollars on day 45, so every price in `USDX` jumps; `BBB` pays funding every 4 h from day 30 instead of 8 h; the venue is down from 05:00 to 08:00 on day 10 |
+| Bars | `1h` only; "trade", and for perpetuals and the future also "mark" and "index" |
+| Funding, open interest | one rate at the end of each interval; open interest every hour, of perpetuals and the future |
+| Trades | quiet hours are no gap; a block trade is known 8 hours late; `trades("AAA", ...)` gives those of all options |
+| Series | `USDX-USD`, the dollar price of `USDX` |
+| Options | `option_chain("AAA")` quotes the options that are alive, with prices in coin, Black-76 with a smile and its Greeks |
+
+A window is `[start, end)` on `period_start` of bars and `period_end` of the other tables. A window without a time zone or reversed is
+a `SchemaError`; an instrument, asset or series that the world does not have is a `DataNotFoundError`. Stretches without rows are
+gaps: `empty` before the listing, after the clock and during the outage, `retired` after the end of an instrument. A call for something
+that an instrument does not have, such as the funding of a spot, gives no row and a gap `empty`.
+
 ## Planned
 
 **Nothing below this line can be run or imported today.** It is taken from the
@@ -1473,21 +1520,7 @@ A plugin is code that runs on your machine, with your rights and with the variab
 - [Only you accept the terms](quickstart.md#accounts-at-the-providers) of a source or a venue.
 - The studies are measurements, each with an interval and the number of trials. None of them promises a gain.
 
-### M0b: store, licences and a synthetic market
-
-#### Synthetic market
-
-M0b brings one provider, `synthetic`: an invented market that needs no network and no account, to test everything with. The
-[protocols and the registry](#crypto_quantproviders) work today.
-
-```python
-# planned: M0b - does not run yet
-from crypto_quant.providers.registry import build
-
-source = build("synthetic", settings)
-batch = source.bars(spec, "trade", "1h", start, end)  # spec: an InstrumentSpec
-batch.frame, batch.gaps
-```
+### M0b: tests for a data provider
 
 #### Tests for a data provider
 
