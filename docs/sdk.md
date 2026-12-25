@@ -365,10 +365,11 @@ The variables of both places. The real environment wins. An empty variable count
 - `.origin(name: str)` returns `"environment"`, `"file"` or `None`.
 - `.names() -> tuple[str, ...]` returns the names in the file, never a value.
 - `.redact(text: str) -> str` returns the text with `***` for every value of the file, every value that `.get` has handed out and
-  every variable of the environment with the name of a secret,
-  also when each of its characters is written plain, percent-encoded (a blank also as `+`) or as `repr` or JSON write it, once or
-  twice, in any mix. A value shorter than 6 characters is left alone. The commands and the registry clean the error text of a
-  provider of these values, so read a key with `settings.env.get`, not from `os.environ`.
+  every variable of the environment with the name of a secret, however often it is percent-encoded or escaped as `repr`, JSON or
+  HTML do, in any mix. A value shorter than 6 characters is left alone. Of a longer text only the first 4,000 characters come back,
+  with a note of how many are missing. It never raises: a text that cannot be searched is replaced by a sentence that says so. The
+  commands and the registry clean the error text of a provider of these values, so read a key with `settings.env.get`, not from
+  `os.environ`.
 
 **`Secret(value: str)`**
 
@@ -1627,7 +1628,8 @@ Runs every check. It never raises for what a check or the source raises: that be
 `AssertionError`; its message says what was asked, what was found and what is expected. An error of the source can name a key in
 a URL, so the message of a check of `data_checks` holds no user, password, query or fragment of any URL, and the failure has no
 chain to the original error, which pytest would print. Where an `@` could end a password or stand in the query, the host
-goes too and the URL shows as `scheme://***`.
+goes too and the URL shows as `scheme://***`. A URL in quotes `'` ends at the closing quote, so the text after it stays. Of a long
+message only the first 4,000 characters are shown, with a note of how many are missing.
 
 Two rules say what else counts as a value of the `Env`:
 
@@ -1646,8 +1648,10 @@ What the filter cannot do:
   follows a blank in a query that is not percent-encoded.
 - A value of the `Env` shorter than 6 characters is left alone.
 - A secret of the real environment under another name that nobody asked for with `get` is not known.
-- Every other value of `.env` is hidden wherever it stands, also an ordinary word or a host name.
+- Every other value of `.env` is hidden wherever it stands, also an ordinary word or a host name. A value is found by its letters
+  and digits, whatever signs stand between them: the value `100000` also hides `10:00:00`.
 - Beyond the two rules only a value as a whole is found: a message that holds another part of a key shows that part.
+- A secret in another coding, such as the base64 of `user:password` or a hash, is not found.
 
 **`CheckResult(name: str, passed: bool, detail: str)`**
 

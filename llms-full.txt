@@ -146,8 +146,9 @@ Env.get(name) -> Secret | None; .origin(name) -> "environment" | "file" | None; 
 Env.redact(text) -> str: "***" for each value of the file, each value handed out by get and each real variable with the name of a
   secret (a part between "_" is or ends in KEY SECRET TOKEN PASSWORD PASSWD PASSPHRASE CREDENTIAL CREDENTIALS MNEMONIC PRIVATE
   AUTH; a path in one is hidden too, no value is looked up as a file). A URL value also counts with user, password, path segments and query
-  values (raw and decoded, never scheme or host), a multi-line value with each line except -----BEGIN/END. Each character plain,
-  percent-encoded (blank also "+") or as repr or JSON write it (once or twice), in any mix; only whole values; under 6 stays.
+  values (raw and decoded, never scheme or host), a multi-line value with each line except -----BEGIN/END. Found
+  however often percent-encoded or escaped by repr, JSON or HTML, in any mix, also by its letters and digits alone (6 or more);
+  only whole values; under 6 stays. Shows at most 4,000 characters of a text and how many are missing; never raises (a fixed text).
   A variable of the real environment that is empty does not hide the value of the file.
 Secret.reveal() -> str; repr and str of Secret and Env hide every value.
 
@@ -420,7 +421,8 @@ Check(name, run)     name "<table>.<check>"; run() raises ContractFailure(Crypto
   (the commands and the registry also remove the values of Env, both found in the text as raised, once); no chained error. An
   "@" that could end a password or stand in a query: the URL shows as scheme://***. Limits: without an Env (data_checks in own
   tests) a key in a path is not found, nor what follows a blank in an unencoded query; values under 6 characters and other parts of
-  values stay; a real secret under another name that nobody asked for is not known; every value of .env is hidden, also a word.
+  values stay; a real secret under another name that nobody asked for is not known; every value of .env is hidden, also a word;
+  base64 or a hash of a secret is not found. A URL in quotes "'" ends at the closing one. At most 4,000 characters are shown.
 CheckResult(name, passed, detail)
 Checks: schema (conform), has_rows (a row for the window of the probe; gaps in the failure), as_asked (instrument_id, price_type,
   interval, series_id, asset_id as asked; bars: period_end = period_start + interval), order_of_times (period_end <= available_at for bars and pit="rule"; available_at <= retrieved_at for

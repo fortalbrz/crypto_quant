@@ -15,7 +15,7 @@ from urllib.parse import unquote, unquote_plus
 
 from dotenv import dotenv_values
 
-from crypto_quant._redact import value_spans, without
+from crypto_quant._redact import Needles, clean, needles
 from crypto_quant.errors import ConfigError
 
 __all__ = [
@@ -54,12 +54,13 @@ class Secret:
 class Env:
     """The variables of the real environment and of one ``.env`` file; the real environment wins."""
 
-    __slots__ = ("_asked", "_environ", "_file")
+    __slots__ = ("_asked", "_environ", "_file", "_known")
 
     def __init__(self, environ: Mapping[str, str], file: Mapping[str, str]) -> None:
         self._environ = dict(environ)
         self._file = dict(file)
         self._asked: set[str] = set()  # what `get` handed out
+        self._known: tuple[int, Needles] | None = None  # how many were asked for, and what to search then
 
     def __repr__(self) -> str:
         """Show names, never a value; a name with an empty value is left out too, as it may be a pasted key."""
@@ -78,10 +79,17 @@ class Env:
         These are the values of the ``.env`` file, those that ``get`` has handed out and those of the variables of the
         environment with the name of a secret; of a URL also its parts, and of several lines each line.
 
-        A value is found as a whole, each of its characters plain, percent-encoded or as ``repr`` or JSON write it, once
-        or twice. A value shorter than 6 characters stays.
+        A value is found as a whole, however often it is percent-encoded or escaped as ``repr``, JSON or HTML do. One
+        shorter than 6 characters stays. Of a long text only the first 4,000 characters are given back.
         """
-        return without(text, value_spans(text, self._values()))
+        return clean(text, self, urls=False)
+
+    def _needles(self) -> Needles:
+        """What to search for the values, made again only when `get` has handed out one more."""
+        asked = len(self._asked)
+        if self._known is None or self._known[0] != asked:
+            self._known = asked, needles(self._values())
+        return self._known[1]
 
     def _values(self) -> set[str]:
         """What a text of somebody else must not show."""

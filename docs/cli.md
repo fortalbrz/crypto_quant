@@ -786,7 +786,7 @@ synthetic: all 64 checks passed
   the check `source.tables`.
 - The text of an error of a provider is shown without the user, password, query and fragment of its URLs, and with `***` for each
   value of `.env`, of each variable that the provider asked for and of each variable with the name of a secret
-  ([the rules](sdk.md#crypto_quanttesting)).
+  ([the rules and their limits](sdk.md#crypto_quanttesting)). Of a long text the first 4,000 characters are shown.
 - A provider that uses the network is asked over the network, and the output says so before the first request; a provider that cannot be built is not announced. With `--json` these notes, and the providers
   that were left out, go to standard error, so that standard output holds one JSON document and nothing else.
 

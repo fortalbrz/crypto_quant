@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import errno
+import html
 import json
 import logging
 import os
 import random
+import re
+import string
 import subprocess
 import sys
+import time
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from types import MappingProxyType
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 import pytest
 
+from crypto_quant import _redact
 from crypto_quant._redact import clean as clean_text
 from crypto_quant.cli.provider_cmds import _failed_build
 from crypto_quant.config.loader import load_settings, profile_text
@@ -496,39 +501,91 @@ def test_a_text_without_a_secret_stays_as_it_is(text):
 
 # Many values of awkward characters, through each way out.
 
-AWKWARD = "?#@/:%&=\"'\\\n\u00e9 <>|[`"
+SIGNS = "?#@/:%&=+\"'\\<>|[]{};,` \n\t\u00e9\u20ac\U0001f600"
 RPC_URL = "https://node.example/v2"
 PASSWORD, SIGNATURE = "pw12345678", "abcdef123456"
 
 
 def invented(count):
-    """Values of awkward characters between a few plain ones; the same every time."""
+    """Values of letters, digits and awkward signs, from few signs to many; the same every time."""
     chance = random.Random(20261225)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - seeded, not a key
-    for _ in range(count):
-        signs = chance.choices(AWKWARD * 3 + "abcdefgh0123456789", k=chance.randint(6, 24))
-        yield "K" + "".join(signs) + "Z"
+    for number in range(count):
+        plain = string.ascii_letters + string.digits
+        signs = plain + SIGNS * (number % 4 * 2)
+        yield "".join(chance.choices(signs, k=chance.choice([chance.randint(6, 12), chance.randint(6, 80)])))
+
+
+ESCAPES = {
+    "repr": lambda text: repr(text)[1:-1],
+    "ascii": lambda text: ascii(text)[1:-1],
+    "json": lambda text: json.dumps(text)[1:-1],
+    "json as text": lambda text: json.dumps(text, ensure_ascii=False)[1:-1],
+}
+ENCODINGS = [
+    lambda text: quote(text, safe=""),
+    lambda text: quote(text, safe="'[]"),  # as requests leaves a quote and brackets
+    quote_plus,
+]
+
+
+def coded(value, chance):
+    """A value as it can stand in a text: encoded for a URL, for HTML, sign by sign in different ways, and escaped."""
+    how = chance.randrange(5)
+    text = value
+    if how in {1, 2}:
+        for _ in range(how):
+            text = chance.choice(ENCODINGS)(text)
+    elif how == 3:
+        text = html.escape(text)
+    elif how == 4:
+        text = "".join(chance.choice([sign, quote(sign, safe=""), html.escape(sign)]) for sign in text)
+    for _ in range(chance.randint(0, 4)):
+        text = chance.choice(list(ESCAPES.values()))(text)
+    return text
 
 
 def messages(value):
-    """An error that names a value in each part of a URL, plain and as clients write it, beside other URLs."""
-    part = quote(value, safe="'[]")
+    """An error that names a value in each part of a URL and in a cell, in different ways, beside other URLs."""
+    chance = random.Random(value)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - seeded, not a key
+
+    def part():
+        return coded(value, chance)
+
     urls = [
-        f"https://{value}@host.invalid/p",
-        f"https://me:{value}@host.invalid/p",
-        f"https://host.invalid/{value}/p",
-        f"https://host.invalid/p?key={value}&n=1",
-        f"https://host.invalid/{part}/p?key={part}",
+        f"https://{part()}@host.invalid/p",
+        f"https://me:{part()}@host.invalid/p",
+        f"https://host.invalid/{part()}/p",
+        f"https://host.invalid/p?key={part()}&n=1",
+        f"'https://host.invalid/{part()}/p?key={part()}'",
+        f"https://host.invalid/{value}/p?key={value}",
     ]
+    cells = f"cell '{part()}', {{'a':'{part()}','b':1}}"
     other = f"GET https://me:{PASSWORD}@host.example/x?signature={SIGNATURE} of {RPC_URL}/block"
-    plain = " then ".join([*urls, other])
+    chance.shuffle(urls)
+    plain = " then ".join([*urls, cells, other])
     return [plain, repr(plain), repr(OSError(*urls)), json.dumps({"detail": urls, "other": other})]
 
 
+def decoded(text):
+    """What can be read out of a text by decoding it again and again, one coding at a time."""
+    escape = re.compile(r"\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|U([0-9a-f]{8})|(.))", re.DOTALL)
+
+    def sign(found):
+        code = found[1] or found[2] or found[3]
+        return chr(int(code, 16)) if code else {"n": "\n", "t": "\t"}.get(found[4], found[4])
+
+    yield text
+    for _ in range(4):
+        for step in (lambda text: escape.sub(sign, text), unquote, unquote_plus, html.unescape):
+            text = step(text)
+            yield text
+
+
 def nothing_left(value, said):
-    written = (value, quote(value, safe="'[]"), repr(value)[1:-1], json.dumps(value)[1:-1])
-    for form in (*written, PASSWORD, SIGNATURE):
-        left = [form[at : at + 6] for at in range(len(form) - 5) if form[at : at + 6] in said]
-        assert not left, (value, left, said)
+    for text in {*decoded(said)}:
+        for secret in (value, PASSWORD, SIGNATURE):
+            left = [secret[at : at + 6] for at in range(len(secret) - 5) if secret[at : at + 6] in text]
+            assert not left, (value, left, said)
 
 
 def held(value):
@@ -737,3 +794,197 @@ def test_a_plugin_that_shows_an_unasked_secret_of_the_environment(command, empty
     for said in (caplog.text, result.output):
         assert "481516" not in said, said
         assert "BAD_API_KEY" not in said
+
+
+# What is found is found however it is written: a cell that holds JSON in JSON, a sign that belongs to another escape.
+
+
+@FLAGS
+@pytest.mark.parametrize("cell", ["series_id", "source"])
+def test_a_cell_that_holds_json_in_json_shows_no_key(cell, flags, empty_folder, monkeypatch):
+    class Telling(SyntheticProvider):
+        def series(self, series_id, start, end):
+            batch = super().series(series_id, start, end)
+            inner = json.dumps({"key": ESCAPED})
+            return Batch(batch.frame.assign(**{cell: json.dumps({"body": inner})}), batch.gaps)
+
+    dotenv = f"MY_KEY='{written_to_env(ESCAPED)}'\n"
+    installed(empty_folder, monkeypatch, dotenv, factory=lambda table, env: Telling(WORLD, CLOCK))
+    result = run("providers", "test", "bad", *flags)
+    said = result.output
+    if flags:
+        said += "\n".join(found["detail"] for found in json.loads(result.stdout)["bad"])
+    assert f"the {cell}" in said, said
+    for part in ("Qa7", "wd-K", "Zu4"):
+        assert part not in said, said
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ("token481516ab", "no file C:\\keys\\token481516ab"),
+        ("nd'ab481516", "no file C:\\keys\\nd\\'ab481516"),
+        ("ab12cd34ef", "done 100%ab12cd34ef"),
+        ("ab\\ncd481516", "ab%5Cncd481516"),
+        ("ab\\u00e9cd481516", "ab%255Cu00e9cd481516"),
+        ("ab&cd481516", "ab%26amp%3Bcd481516"),
+        ("ab'cd481516", "ab&amp;#39;cd481516"),
+        ("ab&lt;cd481516", "ab%26lt%3Bcd481516"),
+        ("ab%41cd481516", "ab%252541cd481516"),
+        ("ab cd+48/1516", "ab+cd%2B48%2F1516"),
+        ("ab\ncd481516", "ab\\\\\\\\ncd481516"),
+        ("\U0001f600ab-cd", "\\\\ud83d\\\\ude00ab-cd"),
+        ("\u043f\u0430\u0440\u043e\u043b\u044c", quote(quote("\u043f\u0430\u0440\u043e\u043b\u044c"))),
+        ("ab\\c?d", "ab\\\\\\\\c%3Fd"),
+        ("?#@/:%", "%3F%23%40%2F%3A%25"),
+    ],
+)
+def test_a_value_is_found_whatever_was_escaped_around_it_and_in_it(value, text):
+    said = clean_text(text, Env({}, {"KEY": value}))
+    assert said.endswith("***"), said
+    assert "481516" not in said
+
+
+@pytest.mark.parametrize("text", ['got "Ab1""2Cd%E934"', "got Ab1 2Cd34", "got Ab1''2C\nd-34"])
+def test_a_value_is_found_when_its_signs_are_lost_or_written_in_an_unknown_way(text):
+    said = clean_text(text, Env({}, {"KEY": 'Ab1"2Cd\u00e934'}))
+    assert said.strip('"') in {"got ***", 'got "***'}
+
+
+def test_the_signs_around_a_value_go_with_it_and_no_others():
+    env = Env({}, {"KEY": "?#Ab12Cd34=="})
+    assert env.redact("got '?#Ab12Cd34==' (%3F%23Ab12Cd34%3D%3D), [?#Ab12Cd34==]") == "got '***' (***), [***]"
+
+
+# A long text of somebody else: a part is shown, and the time does not depend on the rest.
+
+SHOWN = 4000
+
+
+@pytest.mark.parametrize("env", [None, Env({}, {"KEY": SECRET})], ids=["alone", "with an Env"])
+def test_of_a_long_text_only_the_start_is_shown(env):
+    text = "word " * 1000
+    assert clean_text(text[:SHOWN], env) == text[:SHOWN]
+    assert clean_text(text, env) == text[:SHOWN] + " [1,000 more characters are not shown]"
+
+
+@pytest.mark.parametrize("value", [SECRET, "Ab1/" * 100, "Ab1/" * 3000], ids=["short", "long", "longer than the start"])
+@pytest.mark.parametrize("before", [0, 3990, 3999])
+@pytest.mark.parametrize("coded", [str, lambda value: quote(quote(value, safe=""))], ids=["plain", "percent twice"])
+def test_a_value_on_the_border_is_found_whole(value, before, coded):
+    env = Env({}, {"KEY": value})
+    text = "-" * before + coded(value) + " and more" * 1000
+    for said in (clean_text(text, env), env.redact(text)):
+        assert said.startswith("-" * before + "***"), said
+        assert "b1" not in said
+        assert "Inv3" not in said
+
+
+def test_a_user_that_is_longer_than_what_is_read_is_not_shown():
+    for text in (f"at https://{'Ab1c' * 3000}@host.invalid/x", f"at https://me:{'Ab/1' * 3000}@host.invalid/x"):
+        said = clean_text(text)
+        assert said.startswith("at https://*** ["), said
+
+
+SLOW = {
+    "names with dots": "a." * 500_000,
+    "brackets": "(/" * 500_000,
+    "backslashes": "\\" * 1_000_000,
+    "one letter": "a" * 1_000_000,
+    "percent signs": "%25" * 330_000,
+    "percent in entities": "%26amp%3B" * 110_000,
+    "ampersands": "&amp;" * 200_000,
+    "urls": "a://" * 250_000,
+    "quoted urls": "'a://b'," * 125_000,
+    "quotes": "'x" * 500_000,
+    "colons": ":\\/" * 330_000,
+    "queries": "/?" * 500_000,
+}
+KEYS = {f"KEY_{number}": f"Inv/{number * 7919:08x}\\n+{number:08x}" for number in range(600)}
+
+
+def fastest(call):
+    """The time of the best of three runs, so that a busy machine does not count."""
+
+    def once():
+        start = time.perf_counter()
+        call()
+        return time.perf_counter() - start
+
+    return min(once() for _ in range(3))
+
+
+@pytest.mark.parametrize("text", SLOW.values(), ids=SLOW)
+def test_no_text_takes_long(text):
+    env = Env({}, KEYS | {"LETTERS": "a" * 300})
+    assert fastest(lambda: clean_text(text)) < 1
+    assert fastest(lambda: clean_text(text, env)) < 1
+    assert fastest(lambda: env.redact(text)) < 1
+
+
+def test_many_texts_with_many_values_do_not_take_long():
+    env = Env({}, KEYS)
+    text = f"GET https://me:pw@host.invalid/v1?k={KEYS['KEY_7']} failed"
+    assert fastest(lambda: [clean_text(f"{text} {number}", env) for number in range(64)]) < 1
+
+
+# When the filter itself fails, nothing of the text is shown.
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",)], ids=["text", "json"])
+def test_a_filter_that_fails_hides_the_message(flags, empty_folder, monkeypatch, caplog):
+    def failing(text):
+        raise ValueError(f"cannot read {text}")
+
+    installed(empty_folder, monkeypatch, f"MY_KEY={SECRET}\n", lambda key: f"the key {key}")
+    monkeypatch.setattr(_redact, "_read", failing)
+    result = run("providers", "test", "bad", *flags)
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "message is hidden" in result.output
+    clean(result.output)
+    install(monkeypatch, ImportError(IN_PATH))
+    result = run("providers", "test", "bad", *flags)
+    assert "message is hidden" in result.output + caplog.text
+    clean(result.output + caplog.text)
+
+
+# A URL in quotes ends at its quote.
+
+
+@FLAGS
+def test_what_follows_a_quoted_url_stays(flags, empty_folder, monkeypatch):
+    def message(key):
+        return "{'url':'https://a.invalid/x?k=1','path':'/v1/y?k=2','status':429,'msg':'too many'}"
+
+    said = told(empty_folder, monkeypatch, flags, "", message)
+    assert "{'url':'https://a.invalid/x','path':'/v1/y','status':429,'msg':'too many'}" in said, said
+
+
+QUOTED = {
+    "a list": (
+        "['https://a.example/x?k=1','https://me:pw@b.example/y']",
+        "['https://a.example/x','https://b.example/y']",
+    ),
+    "brackets": ("open('https://a.example/x?k=1')", "open('https://a.example/x')"),
+    "a blank": ("GET 'https://a.example/x?k=1' failed", "GET 'https://a.example/x' failed"),
+    "the end": ("GET 'https://a.example/x#k'", "GET 'https://a.example/x'"),
+    "a quote inside": ("GET 'https://a.example/x?k=it's&n=1' failed", "GET 'https://a.example/x' failed"),
+    "no quote before": ("GET https://a.example/x?k='a','b' failed", "GET https://a.example/x failed"),
+    "a password": ("GET 'https://me:pa':Ss48@a.example/x' failed", "GET 'https://a.example/x' failed"),
+    "slashes escaped": ('{"u":"https:\\/\\/me:pw@a.example\\/x?k=1"}', '{"u":"https:\\/\\/a.example\\/x"}'),
+}
+
+
+@pytest.mark.parametrize(("text", "expected"), QUOTED.values(), ids=QUOTED)
+def test_where_a_url_ends(text, expected):
+    assert clean_text(text) == expected
+
+
+def test_a_value_that_crosses_the_quote_goes_whole_and_so_does_the_query():
+    env = Env({}, {"KEY": "AB12',CD34"})
+    said = clean_text("{'url':'https://a.invalid/x?t=Zz481516&k=AB12',CD34&n=Yy481516','status':429}", env)
+    assert "'https://a.invalid/x" in said
+    assert "'status':429}" in said
+    for part in ("481516", "AB12", "CD34"):
+        assert part not in said, said
