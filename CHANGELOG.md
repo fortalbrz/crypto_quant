@@ -38,9 +38,10 @@ All notable changes to this project are documented here. The format follows
   provider `synthetic`, to test everything with and without the network.
 - **HTTP client of the providers** (private): a failed request is a reason and never an exception; a limited pace,
   further tries, `Retry-After` (429, 418 and 503), a venue's wait held for all calls as soon as its headers are there, at
-  most five minutes a try (the TLS socket keeps the limit, whatever is sent or read; the name look-up, the TCP connect
-  and the answer of a proxy to CONNECT are not bounded by it) and 256 MB a body, redirects to the same host only, and
-  no `.netrc` password or cookie sent. `requests` and `urllib3` are now dependencies.
+  most five minutes a try (the TLS socket keeps the limit, whatever is read; the name look-up, one connect, handshake or
+  sending and the answer of a proxy to CONNECT can pass it, and through a proxy that itself speaks TLS each read has only
+  its own time-out) and 256 MB a body, redirects to the same host only, and no `.netrc` password or cookie sent.
+  `requests` and `urllib3` are now dependencies.
 - **Contract suite of data providers** (`crypto_quant.testing`): `data_checks` and `run_checks`, without pytest, and the
   commands `providers list`, `providers test [NAME]` and `test providers [NAME]`. Error text of a provider is shown without
   the secrets of its URLs and without the values of `.env` (`Env.redact`), however they are escaped, and only its first

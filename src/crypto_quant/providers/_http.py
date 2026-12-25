@@ -4,16 +4,18 @@ What it says about a request, in ``Fetched.detail`` and in the log, is the host,
 parameters, and never the message of an exception. Only for an exception that is no fault of the network, which is a
 mistake of a program, a DEBUG line holds the traceback, through ``clean``.
 
-A try takes five minutes at most, from the first request to the end of the body, with its redirects and all its waits,
-and a body has 256 MB at most. The time is that of ``timer``, which counts seconds that pass and which nobody can set,
-not that of the clock. The TLS socket keeps the limit (``_limit``), in the handshake (5 s at most in any case), the
-sending and every phase of the answer. An answer that ends early, as its time is over or its connection breaks, keeps
-its status once the first line was read.
+A try takes five minutes, from the first request to the end of the body, with its redirects and all its waits, and a
+body has 256 MB at most. The time is that of ``timer``, which counts seconds that pass and which nobody can set, not
+that of the clock. The TLS socket keeps the limit in every phase of the answer (``_limit``). An answer that ends early,
+as its time is over or its connection fails, keeps its status once the first line was read.
 
-Not bounded by the five minutes, and a try that spends more than them there ends right after: the name look-up, as long
-as the system takes; the TCP connect, 5 s for each address of the host; the answer of a proxy to CONNECT, 5 s for each
-read, unless the proxy itself speaks TLS. A session with its own adapter for https is only looked at between two reads,
-each of 60 s at most.
+A try may pass the limit by one connect (5 s for each address of the host), TLS handshake (5 s in all) or sending (5 s
+for each write), and by the name look-up, which takes as long as the system does; it ends right after. Bounded only
+for each read are the answer of a proxy to CONNECT (5 s) and, through a proxy that itself speaks TLS, the handshake
+(5 s) and the answer (60 s) of the host; the time is then looked at between two reads of the body, as with a session
+that has its own adapter for https.
+
+A certificate that is taken out of the bundle on the disk stays trusted until the process ends.
 """
 
 from __future__ import annotations
@@ -203,6 +205,7 @@ class Http:
                 # With a Location, requests reads the whole body of a redirect before it gives the answer.
                 moved.append(response.headers.pop("Location", ""))
 
+            now.in_headers = True
             response = self.session.get(
                 url,
                 params=params,
@@ -213,8 +216,10 @@ class Http:
                 stream=True,  # the status is known before the body is read
                 hooks={"response": [*([hooks] if callable(hooks) else hooks), set_aside]},
             )
+            now.in_headers = False
             location = moved[-1] if moved else ""
-            # A fault here came with the headers, which may have ended early: they are not trusted.
+            # A fault here came with the headers: they are not followed. A server that just closes the connection in the
+            # headers leaves no fault, so a Location can still be cut short; it stays on the host.
             if response.status_code not in _MOVED or not location or redirects == _REDIRECTS or now.fault:
                 return response
             try:
@@ -233,7 +238,7 @@ class Http:
             None when the answer asks for no wait.
         """
         status, asked = response.status_code, None
-        if not now.fault:  # else the header may be cut short
+        if not now.fault:  # else it may be cut short; it may be too when the server just closed, which is no fault
             asked = _retry_after(response.headers.get("Retry-After"), self.clock.now())
         if status in _RATE:
             asked, more = _WAIT if asked is None else asked, limited + 1 < _LIMITED
@@ -304,17 +309,17 @@ class Http:
     def _read(self, response: requests.Response, now: Try) -> tuple[Fetched, bool]:
         """What an answer gives, and whether it may be tried again as a fault."""
         status, url = response.status_code, response.url
-        body = bytearray()  # stays empty when it is not needed or cannot be read
+        body = bytearray()
         fault: Exception | None = now.fault
-        if status == 200 or 400 <= status < 500:  # of the others nothing is used
+        # Of other answers nothing is used. After a fault nothing is read: closed unread, the connection is not kept.
+        if not fault and (status == 200 or 400 <= status < 500):
             try:
-                body = self._body(response, now)
+                self._fill(body, response, now)
             except Exception as exc:
-                fault = now.fault or exc
-            else:
-                # An answer that says its length, and is all there, was complete before the fault.
-                framed = response.raw.chunked or response.raw.length_remaining is not None
-                fault = None if framed and body else now.fault
+                # Chunks can be all there before the fault. But a size that is cut can look like the last one, so only
+                # what would not be JSON if it were cut counts as whole.
+                whole = now.fault and response.raw.chunked and isinstance(_json(body), dict | list)
+                fault = None if whole else now.fault or exc
         if fault and status == 200:
             return self._fault(url, fault, status=status)
         received_at = self.clock.now()
@@ -340,16 +345,14 @@ class Http:
             return gap, True
         return Fetched(payload, None, "", received_at, download, status, None, False), False
 
-    def _body(self, response: requests.Response, now: Try) -> bytearray:
+    def _fill(self, body: bytearray, response: requests.Response, now: Try) -> None:
         """Read the body in pieces, its transport encoding undone, within the limits of time and size."""
-        body = bytearray()
-        limited = isinstance(getattr(response, "connection", None), Adapter)
         while True:
-            if not limited and now.left() <= 0:  # the sockets of another adapter know no limit
+            if not now.kept and now.left() <= 0:  # no socket of ours: the time is looked at here
                 raise SlowError
             piece = response.raw.read1(_PIECE, decode_content=True)  # gives what one read of the socket brings
             if not piece:
-                return body
+                return
             body += piece
             if len(body) > _LARGEST:
                 raise _LargeError
