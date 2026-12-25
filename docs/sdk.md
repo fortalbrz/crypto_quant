@@ -1574,7 +1574,7 @@ USDC.
 - `.option_chain(asset_id: str) -> Batch`: `"BTC"` or `"ETH"`. Rows of `option_quotes` as of the answer. The premium is in the coin,
   or in USDC for USDC-settled options; volatility is a fraction; `oi_base` is in coins and is 8 hours old. The venue gives no bid or
   ask volatility and no greeks here. A half that fails is a gap that names it (`BTC` or `BTC_USDC`) and the other half is kept;
-  without the index, `index_price` is empty and a gap says so.
+  without the index, `index_price` is empty and a gap that begins `index btc_usd` or `index eth_usd` says so.
 - `.trades(scope: str, start: datetime, end: datetime) -> Batch`: all options of one coin and settlement: `"BTC"`, `"ETH"`,
   `"BTC_USDC"` or `"ETH_USDC"`. Rows of `trades`; a block trade is available 8 hours after it happened. A window that starts more
   than 24 hours ago is read from the history host. What that host does not give does not cost the last day: the older part is a gap

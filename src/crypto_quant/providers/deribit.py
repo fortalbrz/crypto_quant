@@ -56,7 +56,9 @@ _TRADES = "get_last_trades_by_currency_and_time"
 _COINS = ("BTC", "ETH")  # the coins with options and an index
 _SETTLEMENTS = ("coin", "usdc")
 _ROWS = 1000  # the most that one answer holds
-_WWW_KEEPS = timedelta(hours=24)  # www keeps about 25 hours, history has the newest too (addendum of the note)
+# www keeps the trades of about 25 hours, and history has the newest ones too (addendum of the note): so a window that
+# starts before the line is read from history as a whole, also beyond the line.
+_WWW_KEEPS = timedelta(hours=24)
 _BLOCK_DELAY = timedelta(hours=8)  # a block trade may be published this late, with its own stamp (2.6)
 _OI_AGE = timedelta(hours=8)  # public open interest is that of this long ago (2.3)
 _EXPIRY_HOUR = 8  # options expire at 08:00 UTC (2.5)

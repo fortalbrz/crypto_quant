@@ -47,7 +47,8 @@ def test_deribit_answers_as_expected(caplog):
     # gave is shown in the summary of the run.
     for host, end in (("www", now), ("history", now - timedelta(days=3))):
         usdc = provider.trades("BTC_USDC", end - timedelta(hours=12), end)
-        assert [gap for gap in usdc.gaps if gap.reason not in {"empty", "retired"}] == []
+        if host == "www":  # a failure of the history host is an answer to the question too
+            assert [gap for gap in usdc.gaps if gap.reason != "empty"] == []
         said = f"BTC_USDC on {host}: {len(usdc.frame)} trades, gaps {[gap.reason for gap in usdc.gaps]}"
         warnings.warn(said, stacklevel=1)
     said = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]

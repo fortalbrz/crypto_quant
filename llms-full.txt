@@ -439,7 +439,7 @@ DeribitProvider(http: Http, history: Http)     name "deribit"; OptionChainSource
   .settling_in(("coin",) | ("usdc",) | both) -> DeribitProvider     same clients; empty or unknown: ValueError. Built with both.
   .option_chain("BTC" | "ETH")  option_quotes, pit seen, both halves (currency=<coin>, currency=USDC), index asked once. price_unit
     coin or USDC; mark_iv fraction; zero or missing bid, ask, mark_iv: NaN; no bid_iv, ask_iv or greeks; oi_base coins, 8 h old.
-    A failed or empty half is a gap whose detail names it (BTC, BTC_USDC); index failure: index_price NaN and a gap.
+    A failed or empty half is a gap whose detail names it (BTC, BTC_USDC); index failure: index_price NaN and a gap (index btc_usd: ...).
   .trades("BTC" | "ETH" | "BTC_USDC" | "ETH_USDC", start, end)  trades, pit rule, qty_base = raw_qty = amount (coins), available_at =
     period_end + 8 h for a block trade. Another scope: DataNotFoundError. A window starting over 24 h ago is read on the history host,
     pages of 1000 from the last stamp, rows told apart by trade_id. Stopped pages: gap from the last stamp to end. Unreadable rows:
