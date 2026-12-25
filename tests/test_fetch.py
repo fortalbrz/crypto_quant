@@ -94,19 +94,19 @@ def stamps(store):
 
 
 def test_estimate():
-    assert estimate([(7, WEEK, 9 * WEEK)], free=100, min_free=30) == Estimate(70, 37, True)  # the first week is stored
-    assert not estimate([(7, WEEK, 10 * WEEK)], free=100, min_free=31).allowed
+    assert estimate([(7, 7, 9 * WEEK)], 7, free=100, min_free=30) == Estimate(70, 37, True)  # the first week is stored
+    assert not estimate([(7, 7, 10 * WEEK)], 7, free=100, min_free=31).allowed
 
 
 def test_the_edge_of_the_estimate_and_its_rounding():
-    assert estimate([(7, WEEK, 9 * WEEK)], free=100, min_free=37).allowed
-    assert not estimate([(7, WEEK, 9 * WEEK)], free=100, min_free=38).allowed
-    assert estimate([(10, 3 * DAY, DAY)], free=100, min_free=0).bytes_expected == 14  # 13.3, rounded up
-    assert estimate([(10, 3 * DAY, DAY)] * 3, free=100, min_free=0).bytes_expected == 40  # once, not for each scope
+    assert estimate([(7, 7, 9 * WEEK)], 7, free=100, min_free=37).allowed
+    assert not estimate([(7, 7, 9 * WEEK)], 7, free=100, min_free=38).allowed
+    assert estimate([(10, 3, DAY)], 10, free=100, min_free=0).bytes_expected == 14  # 13.3, rounded up
+    assert estimate([(10, 3, DAY)] * 3, 30, free=100, min_free=0).bytes_expected == 40  # once, not for each scope
 
 
 def test_the_estimate_of_a_very_large_download_is_exact():
-    assert estimate([(10**15, DAY, 4999 * DAY)], free=0, min_free=0).bytes_expected == 5 * 10**18
+    assert estimate([(10**15, 1, 4999 * DAY)], 10**15, free=0, min_free=0).bytes_expected == 5 * 10**18
 
 
 def test_it_stops_after_a_week_when_it_would_not_fit(store, tape, run):
@@ -144,7 +144,8 @@ def test_empty_days_before_the_data_do_not_count_for_the_estimate(store, run, tm
     assert tape.windows() == days(*range(17))
     other, plain = Store(tmp_path / "other"), Run()
     plain(Tape({"BTC": D0 + 10 * DAY}), other, start=D0 + 10 * DAY, end=D0 + 30 * DAY, free_bytes=lambda: 5 * GB)
-    assert run.estimates == plain.estimates  # that of the days with data
+    ((found,), (other_found,)) = run.estimates, plain.estimates
+    assert found.bytes_free_after == other_found.bytes_free_after  # measured on the days with data alone
     assert recorded(store) == [("BTC", D0, D0 + 10 * DAY, "empty")]
     assert report.first_rows == {"BTC": D0 + 10 * DAY + 5 * HOUR}
 
@@ -178,7 +179,45 @@ def test_the_estimate_of_a_resume_that_begins_with_parts_of_days(store, run):
     report = run(Hourly(), store, end=last)
     (found,) = run.estimates
     assert (report.stopped, missing(store, end=last)) == ("", [])
-    assert report.bytes <= found.bytes_expected < 25 * report.bytes  # a small file holds much that is no row
+    assert 0.97 * report.bytes < found.bytes_expected < 1.03 * report.bytes
+
+
+@pytest.mark.parametrize("heals", [True, False])
+@pytest.mark.parametrize("day", [0, 3])
+def test_a_gap_of_a_millisecond_in_the_sample_says_nothing_about_the_size(store, run, heals, day):
+    hole = D0 + day * DAY + 9 * HOUR  # all else of the first week of BTC is done; of ETH nothing is
+    for done in (D0, hole), (hole + MS, D0 + WEEK):
+        Coverage(store).mark(OPTION_TRADES, "deribit", "BTC", done, rows=1, bytes=1, now=NOW)
+    tape = Hourly()
+    tape.answer = lambda scope, start, end: failure(start, end) if end - start == MS and not heals else None
+    report = run(tape, store, days=40, scopes=("BTC", "ETH"), free_bytes=lambda: GB, min_free_gb=0.9)
+    (found,) = run.estimates
+    assert (report.stopped, report.days_left) == ("", 0)
+    assert 0.97 * report.bytes < found.bytes_expected < 1.03 * report.bytes
+
+
+def test_a_day_with_rows_in_a_part_only_does_not_belong_to_the_sample(store, tape, run):
+    Coverage(store).mark(OPTION_TRADES, "deribit", "BTC", (D0, D0 + 12 * HOUR), rows=1, bytes=1, now=NOW)
+    run(tape, store, days=20, estimate_days=2, free_bytes=lambda: 5 * GB)
+    assert tape.windows() == [(D0 + 12 * HOUR, D0 + DAY), *days(1, 2)]
+
+
+def test_a_part_of_a_day_after_the_sample_needs_its_share(store, tape, run):
+    Coverage(store).mark(OPTION_TRADES, "deribit", "BTC", (D0 + DAY, D0 + DAY + 18 * HOUR), rows=1, bytes=1, now=NOW)
+    run(tape, store, days=3, estimate_days=1, free_bytes=lambda: 5 * GB)
+    taken = store.size("trades") + store.size("downloads")
+    assert run.estimates[0].bytes_expected == -(-taken * 9 // 4)  # a day, a quarter of one, and a day
+
+
+def test_without_a_whole_day_there_is_no_question(store, tape, run):
+    for n in range(9):
+        done = (D0 + n * DAY, D0 + n * DAY + HOUR)
+        Coverage(store).mark(OPTION_TRADES, "deribit", "BTC", done, rows=1, bytes=1, now=NOW)
+    assert run(tape, store, days=9, estimate_days=1, confirm=pytest.fail).rows == 18
+
+
+def test_a_part_of_a_day_that_is_missing_needs_its_share():
+    assert estimate([(240, 2, DAY + 6 * HOUR)], 300, free=1000, min_free=0) == Estimate(450, 850, True)
 
 
 def test_the_estimate_of_a_resume_that_begins_with_one_scope(store, run):
@@ -192,13 +231,11 @@ def test_the_estimate_of_a_resume_that_begins_with_one_scope(store, run):
 
 
 def test_a_scope_that_was_not_asked_takes_the_largest_rate_of_the_others():
-    parts = [(100, DAY, DAY), (100, 2 * DAY, DAY), (0, timedelta(0), 3 * DAY)]
-    assert estimate(parts, free=1000, min_free=0) == Estimate(200 + 100 + 50 + 300, 550, True)
-    assert (
-        estimate([(0, DAY, DAY), (7, DAY, DAY)], free=100, min_free=0).bytes_expected == 14
-    )  # asked, and nothing came
-    with pytest.raises(ValueError, match="nothing was asked"):
-        estimate([(0, timedelta(0), DAY)], free=100, min_free=0)
+    parts = [(100, 1, DAY), (100, 2, DAY), (0, 0, 3 * DAY)]
+    assert estimate(parts, 200, free=1000, min_free=0) == Estimate(200 + 100 + 50 + 300, 550, True)
+    assert estimate([(0, 1, DAY), (7, 1, DAY)], 7, free=100, min_free=0).bytes_expected == 14  # asked, and nothing came
+    with pytest.raises(ValueError, match="no whole day"):
+        estimate([(0, 0, DAY)], 0, free=100, min_free=0)
 
 
 def test_two_coins_have_one_estimate(store, tape, run):
@@ -344,6 +381,24 @@ def test_a_gap_is_cut_where_the_last_eight_hours_begin(store, tape, run):
     assert recorded(store) == [("BTC", edge - HOUR, edge, "empty")]
     assert missing(store, end=now) == [(edge - HOUR, now)]
     assert report.gaps == (Gap(edge - HOUR, edge, "empty", "x"),)
+
+
+@pytest.mark.parametrize(("early", "told"), [(HOUR - US, False), (HOUR, True)])
+@pytest.mark.parametrize("now", [D0 + 20 * HOUR, D0 + DAY + 8 * HOUR])  # the 8 hours begin in the window, or at its end
+def test_an_empty_end_that_begins_just_before_the_last_eight_hours_can_still_fill(store, tape, run, early, told, now):
+    low = now - SETTLE - early
+    tape.answer = lambda *window: replace(tape.usual(*window), gaps=(Gap(low, max(low, window[2]), "empty", "x"),))
+    report = run(tape, store, days=1, now=now)
+    assert bool(report.gaps) is told
+    assert recorded(store) == [("BTC", low, now - SETTLE, "empty")]
+    assert missing(store, end=min(now, D0 + DAY)) == [(low, min(now, D0 + DAY))]
+
+
+def test_an_empty_stretch_that_ends_before_the_window_is_reported(store, tape, run):
+    now = D0 + 20 * HOUR
+    hole = Gap(now - SETTLE - HOUR / 2, now - SETTLE - HOUR / 4, "empty", "x")
+    tape.answer = lambda *window: replace(tape.usual(*window), gaps=(hole,))
+    assert run(tape, store, days=1, now=now).gaps == (hole,)
 
 
 def test_a_failure_in_the_last_eight_hours_is_reported_and_not_recorded(store, tape, run):

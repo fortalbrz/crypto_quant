@@ -211,7 +211,9 @@ SCHEMA = Schema(
                 "GB (10^9 bytes) that stay free on the disk; below it nothing is recorded or fetched",
                 minimum=0,
             ),
-            estimate_days=Key("int", "Days that `data fetch` loads before it says how much the rest needs", minimum=1),
+            estimate_days=Key(
+                "int", "Whole days with data that `data fetch` loads before it says how much the rest needs", minimum=1
+            ),
             max_failed_days=Key(
                 "int", "Whole days in a row without an answer for one scope after which `data fetch` stops", minimum=1
             ),

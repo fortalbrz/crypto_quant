@@ -999,6 +999,9 @@ gaps: 3; `crypto-quant data gaps` lists them, those that touch as one
   the days. Only a day that was asked whole counts, and only neighbours in the calendar are in a row. So an old gap of a part of a day that
   the source can never fill is asked again by each `--resume`, and does not stop it. The days that were not asked for stay missing, without
   a gap. When it stops, try later, choose a later `--start`, or raise the key.
+- **Keep the clock of your machine right.** When it is ahead of that of Deribit by more than `[http] clock_warn_s`, the last 8 hours are those
+  before the time of the venue, and all after them is a gap `empty`, so nothing is called done too early. The gap is in `data gaps`; it counts
+  in the line `gaps:` when the clock is an hour or more ahead.
 - On a terminal, standard error shows how many days are done.
 - The history of Deribit holds about two years for options settled in the coin; for those in USDC it is not known yet. When the data of a
   scope begins later than `--start`, one of the last lines names the day. It is said only when the source answered for every day from
@@ -1013,15 +1016,15 @@ error: this download was begun before; to go on with it, add --resume: crypto-qu
 A download counts as begun when something is recorded for its first day. What the recorder stored on later days does not count: those
 stretches are skipped. For a period of a few days, the recorder can have recorded the first day; then write `--resume` too.
 
-**The size.** After the first `[recorder] estimate_days` days with data, the program says once how much the whole needs. When less than
-`[recorder] min_free_gb` would stay free, it stops with exit code 5, and what it loaded is kept. Each scope is measured for itself, by the
-time that was asked of it; one that was not asked yet counts like the largest of the others. After a `--resume` that begins with small parts of
-days the number can be too large, not too small:
+**The size.** After the first `[recorder] estimate_days` days that were loaded whole and have data, the program says once how much this run
+needs. When less than `[recorder] min_free_gb` would stay free, it stops with exit code 5, and what it loaded is kept. Each scope is measured
+for itself; one without a whole day yet counts like the largest of the others. Parts of days, as at the start of a `--resume`, are loaded and
+not measured. A run without that many whole days says nothing:
 
 ```
 deribit is asked over the network
 this download needs about 0.1 GB; 4.9 GB would stay free, and at least 5 GB must ([recorder] min_free_gb)
-measured on the oldest 2 days that have data: a scope whose data begins later is not in it. The free space is looked at again before each day
+measured on the oldest 2 days that were loaded whole and have data: a scope whose data begins later is not in it. The free space is looked at again before each day
 stored: 10 rows, 52447 bytes
 days: 8 asked, 8 left; a day counts once for each scope
 gaps: 3; `crypto-quant data gaps` lists them, those that touch as one

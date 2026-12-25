@@ -1356,7 +1356,8 @@ stored before the next one is asked. No value has a default: the shipped ones ar
   stored and never recorded as done, so the next run asks for it again.
 - `free_bytes` is asked before each day. Below `min_free_gb` (in 10^9 bytes) nothing is asked of the source, and what is left of each
   scope is recorded as a gap `disk`.
-- `confirm` gets one `Estimate`, after the first `estimate_days` days on which a scope gave a row, when days are left. False ends the run.
+- `confirm` gets one `Estimate`, after the first `estimate_days` days on which a scope that was asked for the whole day gave a row, when days
+  are left. False ends the run. Parts of days never measure.
 - After `max_failed_days` failed days in a row of one scope, the run ends. A failed day was asked whole, gave no row and has a gap other
   than `empty`. A day of which only a part is missing is never one, so an old gap that cannot be healed does not keep a run from the new days.
   Days are in a row when they are neighbours in the calendar. Days that were not asked for stay missing.
@@ -1379,24 +1380,25 @@ window. What lies after `settled` is stored and not recorded.
 
 **`Stored(rows: int, bytes: int, gaps: tuple[Gap, ...])`**
 
-What it wrote. After `settled`, only gaps other than `empty` are in `gaps`.
+What it wrote. After `settled`, only gaps other than `empty` are in `gaps`. An `empty` one that begins less than an hour before `settled` and
+goes on to the end of the window is recorded and not in `gaps`: it can still fill.
 
-**`estimate(parts: Iterable[tuple[int, timedelta, timedelta]], free: int, min_free: int) -> Estimate`**
+**`estimate(parts: Iterable[tuple[int, int, timedelta]], stored: int, free: int, min_free: int) -> Estimate`**
 
-How much a download needs, from its first days, which are on the disk already. `parts` has for each scope the bytes that it took so far, the
-time that was asked of it for them and the time that is still missing. Each scope goes on at its own rate, bytes for the time asked; one that
-was not asked yet takes the largest rate of the others. Raises `ValueError` when nothing was asked.
+How much a download needs, from the days that it has loaded whole. `parts` has for each scope the bytes of its whole days, how many these
+are and the time that is still missing, parts of days included. Each scope goes on at its own rate, bytes for a day; one without a whole day
+takes the largest rate of the others. `stored` is what the download took so far. Raises `ValueError` when no scope has a whole day.
 
 **`Estimate(bytes_expected: int, bytes_free_after: int, allowed: bool)`**
 
-`bytes_expected` is for the whole, the first days included, rounded up. `allowed` says whether `min_free` stays free.
+`bytes_expected` is for the whole, `stored` included, rounded up. `allowed` says whether `min_free` stays free.
 
 ```python
 from crypto_quant.fetch import OPTION_TRADES, estimate, fetch_trades, store_window
 from crypto_quant.providers.synthetic import SyntheticProvider, World
 
 week = timedelta(days=7)
-size = estimate([(7, week, 9 * week)], free=100, min_free=30)
+size = estimate([(7, 7, 9 * week)], stored=7, free=100, min_free=30)
 assert (size.bytes_expected, size.bytes_free_after, size.allowed) == (70, 37, True)
 
 
@@ -1686,7 +1688,7 @@ USDC.
   is read from the main host. After a refusal (`geo`, `rate_limit`) nothing else is asked. Pages that stop short leave one gap from
   the last stamp read to the end. Rows that cannot be read leave a gap for each stretch in which they may lie. The part of a
   window after the clock is a gap `empty` and is not asked for. When the time in the answer is more than `[http] clock_warn_s` behind our
-  clock, the part after the time of the venue is a gap `empty` too: those hours have not happened there. A window that was read less than 8 hours after its end can gain
+  clock, the part from 8 hours before the time of the venue on is a gap `empty` too, because later trades can still come. Its rows are kept. A window that was read less than 8 hours after its end can gain
   block trades later; read it again before you call it final.
 
 Whether the history host answers for USDC, and from which day, is not known yet: an empty answer is a gap `empty` and a failure a

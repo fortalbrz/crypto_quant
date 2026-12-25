@@ -20,7 +20,7 @@ from crypto_quant.config.loader import Settings, load_settings, profile_text
 from crypto_quant.config.secrets import Env
 from crypto_quant.coverage import Coverage
 from crypto_quant.errors import DataNotFoundError, ProviderDisabledError, SchemaError
-from crypto_quant.fetch import store_window
+from crypto_quant.fetch import fetch_trades, store_window
 from crypto_quant.models import Gap
 from crypto_quant.providers import registry
 from crypto_quant.providers._http import Http
@@ -380,11 +380,11 @@ def test_a_clock_that_differs_is_warned_about_once(seconds, warned, caplog):
     made = venue()
     made.clock_error = timedelta(seconds=seconds)
     provider(made).option_chain("BTC")
-    assert len([r for r in caplog.records if "clock" in r.getMessage()]) == warned
+    assert len([r for r in caplog.records if "clock of the venue differs" in r.getMessage()]) == warned
     caplog.clear()
     made.trades = [option_trade(n, at(2, n)) for n in range(1500)]
     provider(made).trades("BTC", BEGIN, END)
-    assert len([r for r in caplog.records if "clock" in r.getMessage()]) == warned
+    assert len([r for r in caplog.records if "clock of the venue differs" in r.getMessage()]) == warned
 
 
 def test_the_clock_warning_takes_its_seconds_from_the_limits(caplog):
@@ -733,8 +733,11 @@ def test_a_window_wholly_after_the_clock_asks_nothing():
     assert made.asked == []
 
 
-# Our clock is 12 hours fast: the venue has the time NOON, and nothing has traded after it.
+# Our clock is 12 hours fast: the venue has the time NOON, nothing has traded after it, and up to 8 hours before it
+# block trades can still come.
 NOON = START - 12 * HOUR
+SETTLED = NOON - BLOCK_DELAY
+AHEAD = "our clock is ahead of that of the venue; later trades can still come"
 
 
 def ahead(**parts):
@@ -750,26 +753,33 @@ def test_hours_that_have_not_happened_at_the_venue_are_never_done(tmp_path, star
     batch = provider(made).trades(scope, start, START + HOUR)
     assert {host for host, _, _ in made.asked} >= {WWW_HOST if start == BEGIN else HISTORY_HOST}
     assert batch.gaps[-2:] == (
-        Gap(NOON, START, "empty", f"{scope}: after the clock of the venue"),
+        Gap(SETTLED, START, "empty", f"{scope}: {AHEAD}"),
         Gap(START, START + HOUR, "empty", f"{scope}: after the clock"),
     )
-    assert all(gap.end <= NOON for gap in batch.gaps[:-2])
+    assert all(gap.end <= SETTLED for gap in batch.gaps[:-2])
     assert (len(batch.frame) > 0) == (scope == "BTC")
     store = Store(tmp_path / "store")
     batch = provider(ahead()).trades(scope, start, START)  # up to our now, as `data fetch` asks
     store_window(store, "deribit", scope, (start, START), batch, settled=START - 8 * HOUR, now=START)
     missing = Coverage(store).missing("option_trades", "deribit", scope, (start, START))
-    assert missing == ((NOON if scope == "BTC" else start, START),)
+    assert missing == ((SETTLED if scope == "BTC" else start, START),)
 
 
 def test_a_window_wholly_after_the_time_of_the_venue_is_one_gap():
     batch = provider(ahead()).trades("BTC", NOON + HOUR, START)
-    assert batch.gaps == (Gap(NOON + HOUR, START, "empty", "BTC: after the clock of the venue"),)
+    assert batch.gaps == (Gap(NOON + HOUR, START, "empty", f"BTC: {AHEAD}"),)
+
+
+def test_a_window_that_ends_before_the_time_of_the_venue_is_cut_where_block_trades_can_still_come():
+    batch = provider(ahead()).trades("BTC", BEGIN, NOON - HOUR)
+    assert batch.gaps == (Gap(SETTLED, NOON - HOUR, "empty", f"BTC: {AHEAD}"),)
+    assert batch.frame.period_end.max() == NOON - 2 * HOUR  # what was read is kept
+    assert provider(ahead()).trades("BTC", BEGIN, SETTLED).gaps == ()
 
 
 def test_a_window_that_ends_just_after_the_time_of_the_venue_is_cut_too():
     end = NOON + timedelta(seconds=30)  # less than clock_warn_s after it, and our clock is 12 hours fast
-    assert provider(ahead()).trades("BTC", BEGIN, end).gaps == (Gap(NOON, end, "empty", ANY),)
+    assert provider(ahead()).trades("BTC", BEGIN, end).gaps == (Gap(SETTLED, end, "empty", ANY),)
 
 
 def test_a_failure_is_cut_at_the_time_of_the_venue():
@@ -778,8 +788,63 @@ def test_a_failure_is_cut_at_the_time_of_the_venue():
     batch = provider(made).trades("BTC", START - timedelta(hours=30), START)
     assert [(gap.start, gap.end, gap.reason) for gap in batch.gaps] == [
         (START - timedelta(hours=30), CUT, "error"),
-        (NOON, START, "empty"),
+        (SETTLED, START, "empty"),
     ]
+
+
+def test_a_failure_in_the_hours_that_can_still_change_stays_a_failure():
+    made = ahead()
+    made.fail[WWW_HOST, TRADE_METHOD] = lambda query: (500, {}) if int(query["start_timestamp"]) > at(20) else None
+    made.trades = [option_trade(n, millis(NOON - 3 * HOUR) - n) for n in range(1500)]
+    batch = provider(made).trades("BTC", BEGIN, START)
+    assert [(gap.end, gap.reason) for gap in batch.gaps] == [(NOON, "error"), (START, "empty")]
+    assert SETTLED < batch.gaps[0].start < NOON - 3 * HOUR
+
+
+def fetched(source, store, now):
+    return fetch_trades(
+        source,
+        store,
+        scopes=("BTC",),
+        start=datetime(2026, 1, 4, tzinfo=UTC),
+        end=now,
+        now=now,
+        settle=BLOCK_DELAY,
+        estimate_days=7,
+        max_failed_days=1,
+        min_free_gb=0,
+        confirm=lambda found: found.allowed,
+        free_bytes=lambda: 1,
+        progress=lambda done, total: None,
+    )
+
+
+def test_a_block_trade_that_was_late_is_found_once_the_clock_is_right(tmp_path):
+    store, made = Store(tmp_path / "store"), ahead()
+    report = fetched(provider(made), store, START)
+    assert report.gaps  # these hours are on record: 12 of them are more than the clock can settle by itself
+    assert Coverage(store).last_end("option_trades", "deribit", "BTC") == SETTLED
+    late = option_trade(77, millis(SETTLED + HOUR), block_trade_id="b")
+    right = venue(trades=[*made.trades, late, *(option_trade(-n, millis(NOON + n * HOUR)) for n in range(1, 9))])
+    right.clock.sleep(-3 * 3600)  # nine hours after the first run
+    now = right.clock.now()
+    assert fetched(provider(right), store, now).gaps == ()
+    assert {query["start_timestamp"] for _, _, query in right.asked[:1]} == {str(millis(SETTLED))}
+    assert "T77" in set(store.read("trades")["venue_trade_id"])
+    assert Coverage(store).last_end("option_trades", "deribit", "BTC") == now - BLOCK_DELAY
+
+
+# With the second one, the last 8 hours by our clock begin just after midnight, and by that of the venue before it.
+@pytest.mark.parametrize("hours", [0, 20 + 1 / 60])
+def test_a_clock_two_minutes_fast_is_no_failure_and_leaves_no_gap_to_report(tmp_path, hours):
+    made = venue(trades=[option_trade(n, millis(START - n * HOUR / 2)) for n in range(-60, 72)])
+    made.clock.sleep(hours * 3600)
+    made.clock_error = timedelta(minutes=-2)
+    now, store = made.clock.now(), Store(tmp_path / "store")
+    made.trades = [trade for trade in made.trades if trade["timestamp"] < millis(now) - 120_000]
+    report = fetched(provider(made), store, now)
+    assert (report.gaps, report.stopped, report.failed_days) == ((), "", {})
+    assert Coverage(store).last_end("option_trades", "deribit", "BTC") == now - timedelta(minutes=2) - BLOCK_DELAY
 
 
 def test_the_time_of_the_venue_is_that_of_the_last_page():
@@ -790,7 +855,7 @@ def test_the_time_of_the_venue_is_that_of_the_last_page():
     second = page([option_trade(1, at(19)), option_trade(2, millis(NOON + HOUR / 2))], False, NOON + HOUR)
     batch = provider(pages(first, second)).trades("BTC", BEGIN, START)
     assert len(batch.frame) == 2
-    assert batch.gaps == (Gap(NOON + HOUR, START, "empty", ANY),)
+    assert batch.gaps == (Gap(SETTLED + HOUR, START, "empty", ANY),)
 
 
 def test_a_clock_that_is_set_right_during_the_call_leaves_no_hour_that_has_not_happened(monkeypatch):
@@ -803,7 +868,7 @@ def test_a_clock_that_is_set_right_during_the_call_leaves_no_hour_that_has_not_h
         return usual(*asked)
 
     monkeypatch.setattr(made, "answer", answer)
-    assert provider(made).trades("BTC", BEGIN, START).gaps == (Gap(NOON, START, "empty", ANY),)
+    assert provider(made).trades("BTC", BEGIN, START).gaps == (Gap(SETTLED, START, "empty", ANY),)
 
 
 @pytest.mark.parametrize("seconds", [12 * 3600, 61, 60, 0, -60])

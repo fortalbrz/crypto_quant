@@ -382,8 +382,8 @@ def _show_estimate(found: Estimate, settings: Settings) -> None:
         f"{keys['min_free_gb']} GB must ([recorder] min_free_gb)"
     )
     _ui.info(
-        f"measured on the oldest {keys['estimate_days']} days that have data: a scope whose data begins later is not "
-        "in it. The free space is looked at again before each day"
+        f"measured on the oldest {keys['estimate_days']} days that were loaded whole and have data: a scope whose data "
+        "begins later is not in it. The free space is looked at again before each day"
     )
 
 

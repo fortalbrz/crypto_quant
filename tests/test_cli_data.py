@@ -7,6 +7,7 @@ import json
 import shutil
 import sys
 from dataclasses import replace
+from datetime import timedelta
 from functools import partial
 from types import MappingProxyType, SimpleNamespace
 from typing import Any, cast
@@ -199,6 +200,19 @@ def test_a_stretch_that_was_not_asked_or_has_no_count_is_not_known_to_be_empty(s
     assert begins(D0 + 2 * DAY) == {}  # it began before the start
 
 
+@pytest.mark.parametrize(("minutes", "code"), [(2, 0), (720, 4)])
+def test_a_clock_that_is_a_little_fast_gives_no_exit_code_4(project, tape, minutes, code):
+    edge = NOW - 16 * HOUR + timedelta(minutes=480 - minutes)  # what a source says of the hours that can still change
+
+    def answer(scope, start, end):
+        return replace(
+            tape.usual(scope, start, end), gaps=(Gap(max(start, edge), end, "empty", "x"),) if end > edge else ()
+        )
+
+    tape.answer = answer
+    assert run(*WEEK).exit_code == code
+
+
 def test_a_failure_before_the_first_trade_does_not_say_that_the_data_begins(project, tape):
     tape.born = dict.fromkeys(SCOPES, D0 + 2 * DAY)
     tape.answer = lambda scope, start, end: failure(start, end) if (scope, start) == ("BTC", D0) else None
@@ -245,7 +259,7 @@ def test_an_estimate_that_does_not_fit_gives_exit_code_5(project, tape, space):
         "this download needs about 0.1 GB; 4.9 GB would stay free, and at least 5 GB must ([recorder] min_free_gb)"
     )
     assert said[2] == (
-        "measured on the oldest 2 days that have data: a scope whose data begins later is not in it. "
+        "measured on the oldest 2 days that were loaded whole and have data: a scope whose data begins later is not in it. "
         "The free space is looked at again before each day"
     )
     assert said[-2:] == [

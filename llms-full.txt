@@ -450,8 +450,8 @@ DeribitProvider(http: Http, history: Http)     name "deribit"; OptionChainSource
     one "error" gap for each stretch in which they may lie. No trade at all: gap "empty". What the history host does not give (no
     trade, or a failure other than geo and rate_limit) never costs the last day: gap up to now-24h ("empty", "retired" or the reason)
     and [now-24h, end) from www. "retired": 404, 410, method switched off, or unknown host while www answers. After geo or
-    rate_limit: one gap, nobody else asked. After the clock: gap "empty", not asked for; after usOut, when it is over
-    clock_warn_s behind our clock: gap "empty" too. Read less than 8 h after end: block trades
+    rate_limit: one gap, nobody else asked. After the clock: gap "empty", not asked for; from usOut - 8 h on, when
+    usOut is over clock_warn_s behind our clock: gap "empty" too, rows kept. Read less than 8 h after end: block trades
     can still come; read again before calling it final. Unknown name: left out and warned; other coins: silent.
     Warns once when the clock of the venue differs from ours by more than [http] clock_warn_s.
   Open: whether the history host answers for currency=USDC, and from which day.
@@ -466,16 +466,18 @@ OPTION_TRADES = "option_trades"     the item in coverage; the rows are in the ta
 fetch_trades(source, store, scopes=, start=, end=, now=, settle=, estimate_days=, max_failed_days=, min_free_gb=, confirm=, free_bytes=,
   progress=) -> FetchReport     by keyword, no default. Asks what coverage.missing gives up to min(end, now), one UTC day after the other,
   oldest first, all scopes of a day before the next; venue = source.name. free_bytes() before each day: below min_free_gb * 10**9 nothing is
-  asked, the rest is a gap "disk" per scope. confirm(Estimate) once, after estimate_days UTC days with a row (empty days before do not
-  count) when days are left; False ends. max_failed_days failed days in a row (calendar neighbours) of one scope end the run: a failed day was
-  asked whole, gave no row and has a gap other than "empty"; a part of a day never counts. Days never asked stay missing, no gap. (now - settle, now) is stored, never done, never a gap. An exception of the source passes.
+  asked, the rest is a gap "disk" per scope. confirm(Estimate) once, after estimate_days UTC days on which a scope asked whole gave a row
+  (empty days before and parts of days do not count) when days are left; False ends. max_failed_days failed days in a row (calendar
+  neighbours) of one scope end the run: a failed day was asked whole, gave no row and has a gap other than "empty"; a part of a day never
+  counts. Days never asked stay missing, no gap. (now - settle, now) is stored, never done, never a gap. An exception of the source passes.
 FetchReport(rows, bytes, gaps, days_done, days_left, stopped, first_rows, failed_days)     a day = one UTC day of one scope; stopped "" |
   "estimate" | "disk" | "failures"; first_rows: scope -> earliest period_end of this run; failed_days: after "failures", scope -> (first, last)
 store_window(store, venue, scope, window, batch, settled=, now=) -> Stored     one window: append_batch, then mark_gaps, then mark of the
   window without its gaps up to settled. Gaps are cut to the window; one without length there counts for all of it.
-Stored(rows, bytes, gaps)     bytes on the disk; after settled only gaps other than "empty"
-estimate(parts, free, min_free) -> Estimate(bytes_expected, bytes_free_after, allowed)     parts: per scope (bytes so far, time asked for
-  them, time still missing); each at its own rate, one that was not asked at the largest of the others; rounded up once
+Stored(rows, bytes, gaps)     bytes on the disk; after settled only gaps other than "empty"; an "empty" one from under 1 h before
+  settled to the end of the window is recorded, not reported
+estimate(parts, stored, free, min_free) -> Estimate(bytes_expected, bytes_free_after, allowed)     parts: per scope (bytes of its whole days,
+  how many, time still missing); each at its own rate, one without a whole day at the largest of the others; stored: all so far; rounded up once
 
 # --- providers (providers/) --- [planned: others M1; databento, tardis M3b; bitstamp, chainlink M5b]
 They fetch from venues and public sources (design 7.2).

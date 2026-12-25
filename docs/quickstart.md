@@ -215,7 +215,7 @@ clock_warn_s = 60                       # seconds that our clock may differ from
 option_assets = ["BTC", "ETH"]          # coins whose options are recorded and fetched
 option_settlements = ["coin", "usdc"]   # coin, usdc; one or both: which of these options; what is not recorded is lost
 min_free_gb = 5                         # GB; below it nothing is recorded or fetched; at least 0
-estimate_days = 7                       # days that `data fetch` loads before it says how much the rest needs; at least 1
+estimate_days = 7                       # whole days with data that `data fetch` loads before it says how much the rest needs; at least 1
 max_failed_days = 3                     # whole days in a row without an answer for one scope after which `data fetch` stops; at least 1
 
 [providers.binance]                     # public data, no key; using it means accepting the terms of Binance
@@ -435,8 +435,8 @@ ETH_USDC: the data begins on 2026-01-07; the venue gave no trade before it
 gaps: 3; `crypto-quant data gaps` lists them, those that touch as one
 ```
 
-After the first 7 days with data, the program says how much the whole needs, and stops when the disk would have less than 5 GB free. Both
-numbers are in `[recorder]` of your file, with the coins to load.
+After the first 7 days that were loaded whole and have data, the program says how much the whole needs, and stops when the disk would have
+less than 5 GB free. Both numbers are in `[recorder]` of your file, with the coins to load.
 
 A part that did not come is a gap, and the exit code is then 4. The same command with `--resume` asks for the gaps again.
 

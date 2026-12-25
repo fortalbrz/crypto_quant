@@ -184,19 +184,24 @@ class _Call:
             self.last = _EPOCH + min(max(sent, 0), ours) * _MICROSECOND, fetched.received_at  # a sound stamp
 
     def end(self, scope: str, low: datetime, high: datetime) -> None:
-        """End a window at the time of the venue, when that is far behind ours: later hours have not happened there.
+        """Call missing what can still change at the venue, when its time is far behind ours; the rows are kept.
 
-        ``high`` was taken from our clock too, which can have been set back since.
+        Whoever counts back from our clock would take these hours for settled: those that have not happened there, and
+        the last ones, for which block trades can still come. ``high`` was taken from our clock too, which can have been
+        set back since.
         """
         if self.last is None:
             return
         venue, ours = self.last
-        if venue >= high or max(ours, high) - venue <= timedelta(seconds=self.limit_s):
+        settled = venue - BLOCK_DELAY
+        if settled >= high or max(ours, high) - venue <= timedelta(seconds=self.limit_s):
             return
-        venue, detail = max(low, venue), f"{scope}: after the clock of the venue"
+        detail = f"{scope}: our clock is ahead of that of the venue; later trades can still come"
         logger.warning("gap: %s", detail)
-        kept = [replace(gap, end=min(gap.end, venue)) for gap in self.gaps if gap.start < venue]
-        self.gaps = [*kept, Gap(venue, high, "empty", detail)]
+        # A failure in the last hours stays one; that nothing traded in them is not known yet.
+        ends = [(gap, settled if gap.reason == "empty" else venue) for gap in self.gaps]
+        kept = [replace(gap, end=min(gap.end, end)) for gap, end in ends if gap.start < end]
+        self.gaps = [*kept, Gap(max(low, settled), high, "empty", detail)]
 
     def warn(self) -> None:
         """One line for each cause, whatever the number of rows and requests."""
@@ -345,8 +350,9 @@ class DeribitProvider:
         Returns:
             The rows of the table ``trades``, and the gaps: one from the last stamp that was read to the end when the
             pages stop, "empty" for a stretch for which the venue has no trade at all, "error" for each stretch with
-            rows that cannot be read, "empty" for what lies after the clock, or after the time of the venue when that is
-            more than ``clock_warn_s`` behind the clock. Another scope is a ``DataNotFoundError``.
+            rows that cannot be read, "empty" for what lies after the clock. When the time of the venue is more than
+            ``clock_warn_s`` behind the clock, "empty" from 8 hours before it on: later trades can still come. Another
+            scope is a ``DataNotFoundError``.
         """
         halves = {half.name: half for coin in _COINS for half in (_Half(coin, one) for one in _SETTLEMENTS)}
         if not (isinstance(scope, str) and scope in halves):
