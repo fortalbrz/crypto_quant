@@ -4,7 +4,9 @@ Version 2, 2026-12-24. Status: **approved by the author on 2026-12-24**, with fi
 cross margin is checked (8.3), how often option trades are recorded (7.3 and 6.3), the table `coverage` and the column
 `valid_from_basis` (6.3), and the key `[recorder] option_assets` (13.1). Five more were accepted later that day: late block
 trades and the columns of three tables (6.3), what the recorder reads back (7.3), the type of `stops` (10) and the tables of
-plugins (13.1).
+plugins (13.1). The author accepted these on 2026-12-25: `venue` in the key of `series` and `asset_daily`, two versions of a settlement and the
+monthly merge of small files (6.1, 6.3), a notice on the terms of the Binance archive and Yahoo always refused (7.2), and four
+additions for M1 (13.1, 13.4).
 
 This document is the contract for releases 0.1, 0.1.1 and 0.2 (milestones M0 to M5b). Milestones M5c to M8 are an outline: each
 gets its own short spec when its turn comes. Evidence lives in the [research notes](../../research/), mainly the
@@ -190,7 +192,8 @@ All stamps are UTC, `timestamp[us, UTC]`. These are the only time column names i
 | `retrieved_at` | when this version was downloaded |
 
 `as_of(frame, t, latency, max_age)`: among rows with `available_at + latency <= t`, take the latest `period_end`, then the
-latest version with `retrieved_at <= t`. Return the value and its age; NaN when the age exceeds `max_age`. Rows downloaded
+latest `available_at`, then the latest version with `retrieved_at <= t`. So a final settlement counts from the time it came out,
+and a preliminary one that is downloaded later never replaces it. Return the value and its age; NaN when the age exceeds `max_age`. Rows downloaded
 later as history skip the `retrieved_at` test and carry `pit = "rule"`; rows we recorded live carry `pit = "seen"`. Reports
 print the share of `rule` rows. Every join in the package goes through this function.
 
@@ -238,8 +241,8 @@ Common columns in every table except `downloads` and `coverage`: `venue, instrum
 | `funding` | instrument_id, kind, period_end | ts_raw, rate, interval_h, ref_price, ref_kind |
 | `open_interest` | instrument_id, period_end | oi_base (one side), oi_quote, raw_value, raw_unit, sides_raw |
 | `option_quotes` | instrument_id, period_end | bid, ask, mark, price_unit, bid_iv, ask_iv, mark_iv, forward, index_price, oi_base, oi_period_end, delta, gamma, vega, theta, greeks_source |
-| `series` | series_id, period_end | period_start, value, unit (macro, volatility index, supply) |
-| `asset_daily` | asset_id, period_end | price_usd, cap_usd, cap_kind, supply, volume_usd |
+| `series` | venue, series_id, period_end | period_start, value, unit (macro, volatility index, supply) |
+| `asset_daily` | venue, asset_id, period_end | price_usd, cap_usd, cap_kind, supply, volume_usd |
 | `venue_status` | venue, period_end, item | state, detail (system status, transfer status) |
 | `book_snapshots` | instrument_id, period_end, side, level | sequence, price, size_base |
 | `trades` | instrument_id, venue_trade_id | ts_raw, period_end, price, price_unit, qty_base, raw_qty, raw_unit, side (of the taker), iv, mark, index_price, is_block, is_liquidation |
@@ -255,7 +258,11 @@ Common columns in every table except `downloads` and `coverage`: `venue, instrum
   missing stamp is a recorded gap, never a zero rate.
 - Volatility is a fraction in code; percent only in charts. Funding above zero means longs pay. A year has 365 days.
 - Layout: `data/store/<table>/venue=<venue>/month=<YYYY-MM>/*.parquet`. Writes are atomic (temporary file, then rename).
-  Final rows are unique on their key; revised tables (`series`, `asset_daily`) keep every version.
+  Final rows are unique on their key; revised tables (`series`, `asset_daily`) keep every version, and so do the settlements of
+  `bars`: the preliminary and the final one stay, each with its `available_at`, told apart by `is_final`.
+- **Merge of small files.** A stored file is never changed, but a maintenance run, once a month at most, may merge the small files
+  of a closed month: it writes one new file, compares it row by row with the old ones, and only then removes them. One that is
+  interrupted loses no row and shows none twice; one that finds a difference removes nothing.
 - CME open interest is known only at its publication, usually the next UTC day: `available_at` says so.
 - In `trades`, `iv`, `mark` and `index_price` are filled for options only. Deribit can publish a large block trade up to 8 hours late
   under its original stamp: every block trade gets `available_at = period_end + 8 h`, recorded live or not, so that the
@@ -335,6 +342,9 @@ lists what must be deleted when an account closes.
 `On` means enabled in the shipped `paper-free.toml`. `Terms` means that the source stays off until the user writes the date
 on which **they** read and accepted its terms (`accept_terms`); `init` and `doctor` never fill it.
 
+The Binance archive is on without a date, but its terms count access as agreement: `init` shows their address, and the first
+download gives a notice with it before it starts. [author]
+
 | Data | First | Second source | Shipped | Note |
 |---|---|---|---|---|
 | spot bars | Binance archive, REST for the tail | Bybit | on | the archive keeps dead symbols |
@@ -346,7 +356,7 @@ on which **they** read and accepted its terms (`accept_terms`); `init` and `doct
 | option chain, hourly snapshot | own recorder on Deribit, BTC and ETH | none | terms | cannot be fetched later |
 | option trades, last two years | Deribit back-fill, once | none | terms | the window moves every day |
 | option chain, end of day, BTC, 2021-06 to 2024-09 | optionsDX files through `csv`, 0 USD | none | user's file | local; charts and ML off until the seller states a licence |
-| CME bitcoin and ether futures, ES, NQ, gold | Databento, **paid**, connector or `csv` | Yahoo (ES, NQ, gold) | key / terms | never spliced with crypto venues; rolls masked |
+| CME bitcoin and ether futures, ES, NQ, gold | Databento, **paid**, connector or `csv` | none | key | never spliced with crypto venues; rolls masked |
 | order books and trades, history | Bybit and OKX archives, **from M6** | Tardis, **paid** (M3b) | not in v1 / key | the protocols and tables exist from M0 |
 | USD price of a coin for the swap guard, USDC/USD | live quotes of 12.2 | | exchanges on; Bitstamp and Chainlink: terms | read only for a swap or a live run; used at once, no quote history is stored |
 | USD price of USDT and USDC (`X_k` of 8.1) | Binance USDC/USDT bars, combined with USDC/USD | Bybit USDC/USDT | on | USDC/USD is `[data] usdc_usd = 1.0` in backtest, paper and demo, labelled `assumed` in every result; in live it is one fresh quote of `[data] usdc_usd_sources` |
@@ -374,7 +384,8 @@ on which **they** read and accepted its terms (`accept_terms`); `init` and `doct
   dollar; otherwise no new entry. [default] Both are off until the user accepts their terms, so live at an exchange needs at least
   one of them.
 - **Bitstamp** gives only that quote; its legal pages could not be read. Its API page allows "incorporation and redistribution" and points commercial users to a licence agreement.
-- Yahoo is optional and off. [author] Databento comes first in the docs, because Yahoo's terms do not allow this use.
+- Yahoo is always refused: its terms forbid automated collection (`automated = False`), and no date changes that. ES, NQ and gold
+  come from Databento. [author]
 
 ### 7.3 Recorder
 
@@ -1173,6 +1184,10 @@ accept_terms = ""
 enabled = false
 accept_terms = ""
 
+[providers.csv]
+enabled = false
+folder = ""                             # where the files lie that you bought or downloaded by hand
+
 [recorder]
 items = []                              # option_chain, option_trades, instruments, status, margin_tiers
 option_assets = ["BTC", "ETH"]          # coins whose options are recorded
@@ -1324,7 +1339,8 @@ The commands are the approved list [author] with the additions named under the t
 Added by me: the commands `data licences`, `portfolio`, `trade stop` and `records export`; the run name in `trade run`, `stop` and
 `resume`; the options `trade halt --flatten` and `--run`, `trade resume --all` and `--instrument`, `trade reconcile --close` and
 `--accept-opening`, `wallet swap --live`, `wallet allowance --acknowledge`, `carry --forecast`, `vol --target`, `record --stream`,
-`data fetch --source`, `--table`, `--start` and `--for`, and `records export --month`. [default]
+`data fetch --source`, `--table`, `--start` and `--for`, and `records export --month`. [default] Added on 2026-12-25 [author]:
+`data fetch --instrument`, `--price-type` and `--interval`, without which no bars can be asked for.
 
 - Common options: `--config`, `--dry-run`, `--resume`, `--json`. Exit codes are stable and documented: 0 done, 1 failed, 2
   wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard.
@@ -1497,7 +1513,7 @@ the notebook. The rule: [default]
 |---|---|---|
 | **open** | synthetic world, Treasury, ECB, CFTC, BCB (ODbL), NY Fed (with its notice), Open Crypto Pricing | interactive plotly |
 | **chart-only** | Binance **archive** (not REST), whose terms allow free, ad-free charts and aggregate statistics | static PNG and aggregate tables, source named under the chart |
-| **local** | everything else: Binance REST, Deribit (its terms cover derived data too), Bybit, OKX, Hyperliquid, Coin Metrics, Yahoo, B3, and every paid source (Databento, Tardis, optionsDX) | nothing; the cell says how to run it |
+| **local** | everything else: Binance REST, Deribit (its terms cover derived data too), Bybit, OKX, Hyperliquid, Coin Metrics, B3, and every paid source (Databento, Tardis, optionsDX) | nothing; the cell says how to run it |
 
 - The class follows the rows: every `Batch` and every result keeps the set of sources it came from, and the strictest one
   wins. The caller does not declare it.
@@ -1576,7 +1592,7 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | On a breach | cancel entries, keep positions with their stops, alert by Telegram, e-mail and ntfy |
 | KyberSwap | public API now, at own risk, with a warning to users |
 | Second source for USDC/USD | Chainlink on Polygon if its terms allow it; Kraken dropped |
-| Data terms | Deribit (recorder, volatility index, two years of trades) and Coin Metrics accepted for local use; Yahoo optional; no Alpaca |
+| Data terms | Deribit (recorder, volatility index, two years of trades) and Coin Metrics accepted for local use; Yahoo always refused (2026-12-25); no Alpaca |
 | Paid data | up to 50 USD a month; I compare, the author buys |
 | Brazilian studies | in; B3 rows only if allowed (they are not: 15.3) |
 | Name | PyCryptoQuant |
@@ -1584,6 +1600,8 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | Cross margin | checked once per instant, after all marks of that instant (8.3) |
 | Recording of option trades | every 12 hours (7.3) |
 | Additions from the plans of M0 | table `coverage`, column `valid_from_basis`, key `[recorder] option_assets` |
+| Answers of 2026-12-25 | Binance archive: address of the terms and a notice, no date (7.2); `venue` in two keys (6.3); monthly merge of small files (6.3); for M1: three options of `data fetch`, `[providers.csv] folder`, both versions of a settlement, Yahoo refused |
+| Keys and accounts | all code is built and tested without them; what never ran against the real service is labelled `experimental` |
 | Heartbeat, stop distance | Healthchecks.io; 10 % |
 | Numbers of the personal file (16.2, row 10) | given by the author and kept in that file, not here |
 | First venues in demo | Binance spot and OKX, their 14 days at the same time; a failure restarts only the count of its venue |
