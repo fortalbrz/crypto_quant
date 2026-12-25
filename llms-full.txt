@@ -228,6 +228,7 @@ Tables (key | other columns). Common, except in downloads and coverage: venue, i
   bars             instrument_id, price_type, interval, period_start | period_end, open, high, low, close, volume_base, volume_quote,
                    trades, taker_buy_base, is_final         price_type: trade mark index premium settlement
   funding          instrument_id, kind, period_end | ts_raw, rate, interval_h, ref_price, ref_kind       kind: realised predicted
+                   period_end: the nominal stamp (ts_raw: the venue's); interval_h: the interval that ENDS at period_end
   open_interest    instrument_id, period_end | oi_base (one side), oi_quote, raw_value, raw_unit, sides_raw
   option_quotes    instrument_id, period_end | bid, ask, mark, price_unit, bid_iv, ask_iv, mark_iv, forward, index_price, oi_base,
                    oi_period_end, delta, gamma, vega, theta, greeks_source
@@ -403,15 +404,19 @@ They fetch from venues and public sources (design 7.2).
 # --- contract suite of data providers (testing/data.py) --- [implemented]
 data_checks(source, probe, *, now) -> tuple[Check, ...]     by the protocols that the source follows; asks nothing until a check
   runs; the whole window is asked once per method and shared; None in the probe leaves out what needs it; bars "trade", funding for
-  a perpetual only, books with depth 10. now: aware, only for the licence dates (not the clock of the source).
+  a perpetual only, open interest not for a spot, books with depth 10. now: aware, only for the licence dates (not the clock of the source).
 run_checks(checks) -> tuple[CheckResult, ...]     never raises; an Exception is a failed result "Type: message"
 Check(name, run)     name "<table>.<check>"; run() raises ContractFailure(CryptoQuantError, AssertionError): asked, found, expected
 CheckResult(name, passed, detail)
-Checks: schema (conform), order_of_times (period_end <= available_at for bars and pit="rule"; available_at <= retrieved_at for
-  pit="seen"), inside_window, split_equals_whole (rows and gaps; without retrieved_at, first_seen_at, available_at of "seen"),
-  gap_is_reported (bars, funding, open_interest: every stretch without rows longer than an interval, the running funding interval
-  excepted; snapshots without rows), source_named ("provider:family" with a licence), empty_is_not_an_error (before the listing: no
+Checks: schema (conform), has_rows (a row for the window of the probe; gaps in the failure), as_asked (instrument_id, price_type,
+  interval, series_id, asset_id as asked; bars: period_end = period_start + interval), order_of_times (period_end <= available_at for bars and pit="rule"; available_at <= retrieved_at for
+  pit="seen"), inside_window, split_equals_whole (rows exact, without retrieved_at, first_seen_at, available_at of "seen"; what
+  the whole calls missing, with its reason, the parts must too, except stretches shorter than one interval (1 h without one); a
+  part may name more), gap_is_reported (bars, funding, open_interest: every stretch without rows longer than an interval lies in
+  gaps, which for a bar reach its end; gaps without length do not count; funding measured by interval_h of the later row; the
+  running funding interval excepted; snapshots without rows need a gap), source_named ("provider:family" with a licence), empty_is_not_an_error (before the listing: no
   row, a gap), naive_time_refused (CryptoQuantError or ValueError); and source.licence_record (URL, date not after today in UTC+14).
+  `providers test` adds a failed source.tables for a table that the entry declares and no check asked for.
   Imported from crypto_quant.testing, which needs no pytest: parametrize data_checks(...) with ids=c.name, call check.run().
 
 # --- contract suite of brokers (testing/) --- [planned: M4]

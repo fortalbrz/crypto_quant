@@ -36,6 +36,7 @@ _EAST = timezone(timedelta(hours=14))  # nowhere is a later date
 _LONG_AGO = datetime(1900, 1, 1, tzinfo=UTC)  # no crypto market existed
 _DAY = timedelta(days=1)
 _UNITS = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
+_HOUR = timedelta(hours=1)
 _STRETCHES = ("bars", "funding", "open_interest")  # tables with a row for each interval
 _SNAPSHOTS = ("instruments", "option_quotes", "venue_status", "book_snapshots")
 
@@ -81,8 +82,10 @@ class _Ask:
         *,
         windowed: bool = True,
         spec: InstrumentSpec | None = None,
+        asked: Mapping[str, str] | None = None,
     ) -> None:
         self.table, self.head, self.call, self.windowed, self.spec = table, head, call, windowed, spec
+        self.asked = asked or {}  # the columns that the question names, with what it asked
         self._whole: Batch | None = None
 
     def text(self, *window: datetime) -> str:
@@ -130,7 +133,8 @@ def _asks(source: base.Source, probe: base.Probe) -> list[_Ask]:
         found += _of_asset(source, probe.asset_id)
     series = probe.series_id
     if series is not None and isinstance(source, base.SeriesSource):
-        found.append(_Ask("series", f"series({series!r}, ", partial(source.series, series)))
+        values = partial(source.series, series)
+        found.append(_Ask("series", f"series({series!r}, ", values, asked={"series_id": series}))
     if isinstance(source, base.StatusSource):
         found.append(_Ask("venue_status", "status(", source.status, windowed=False))
     return found
@@ -138,22 +142,25 @@ def _asks(source: base.Source, probe: base.Probe) -> list[_Ask]:
 
 def _of_instrument(source: base.Source, spec: InstrumentSpec, interval: str) -> list[_Ask]:
     one, found = spec.instrument_id, []
+
+    def add(table: str, head: str, call: Callable[..., Any], *, windowed: bool = True, **asked: str) -> None:
+        named = {"instrument_id": one, **asked}
+        found.append(_Ask(table, head, call, windowed=windowed, spec=spec, asked=named))
+
     if isinstance(source, base.BarSource):
         bars = partial(source.bars, spec, "trade", interval)
-        found.append(_Ask("bars", f"bars({one}, 'trade', {interval!r}, ", bars, spec=spec))
+        add("bars", f"bars({one}, 'trade', {interval!r}, ", bars, price_type="trade", interval=interval)
     if isinstance(source, base.FundingSource) and spec.kind == "perp":
-        found.append(_Ask("funding", f"funding({one}, ", partial(source.funding, spec), spec=spec))
-    if isinstance(source, base.OpenInterestSource):
-        interest = partial(source.open_interest, spec)
-        found.append(_Ask("open_interest", f"open_interest({one}, ", interest, spec=spec))
+        add("funding", f"funding({one}, ", partial(source.funding, spec))
+    if isinstance(source, base.OpenInterestSource) and spec.kind != "spot":  # a spot has none
+        add("open_interest", f"open_interest({one}, ", partial(source.open_interest, spec))
     if isinstance(source, base.TradeSource):
-        found.append(_Ask("trades", f"trades({one}, ", partial(source.trades, spec), spec=spec))
+        add("trades", f"trades({one}, ", partial(source.trades, spec))
     if isinstance(source, base.BookSource):
-        book = partial(source.book, spec, _DEPTH)
-        found.append(_Ask("book_snapshots", f"book({one}, {_DEPTH}", book, windowed=False))
+        add("book_snapshots", f"book({one}, {_DEPTH}", partial(source.book, spec, _DEPTH), windowed=False)
     if isinstance(source, base.BookHistorySource):
         history = partial(source.book_history, spec, _DEPTH)
-        found.append(_Ask("book_snapshots", f"book_history({one}, {_DEPTH}, ", history, spec=spec))
+        add("book_snapshots", f"book_history({one}, {_DEPTH}, ", history)
     return found
 
 
@@ -168,13 +175,44 @@ def _of_asset(source: base.Source, asset: str) -> list[_Ask]:
     if isinstance(source, base.TradeSource):
         found.append(_Ask("trades", f"trades({asset!r}, ", partial(source.trades, asset)))
     if isinstance(source, base.AssetSource):
-        found.append(_Ask("asset_daily", f"asset_daily({asset!r}, ", partial(source.asset_daily, asset)))
+        daily = partial(source.asset_daily, asset)
+        found.append(_Ask("asset_daily", f"asset_daily({asset!r}, ", daily, asked={"asset_id": asset}))
     return found
 
 
 def _schema(asks: list[_Ask], probe: base.Probe) -> None:
     for ask in asks:
         ask.whole(probe)  # its rows are conformed
+
+
+def _has_rows(asks: list[_Ask], probe: base.Probe) -> None:
+    for ask in asks:
+        asked, batch, rows = ask.whole(probe)
+        if rows.empty:
+            why = "; ".join(f"{gap.reason}: {gap.detail}" for gap in batch.gaps[:3]) or "no gap"
+            _fail(asked, f"no row ({why})", "at least one row, or nothing was tested")
+
+
+def _interval(asked: str, probe: base.Probe) -> timedelta:
+    parts = re.fullmatch(r"([1-9]\d*)([mhdw])", probe.interval)
+    if not parts:
+        _fail(asked, f"the interval {probe.interval!r} of the probe", "a number and m, h, d or w")
+    return timedelta(**{_UNITS[parts[2]]: int(parts[1])})
+
+
+def _as_asked(asks: list[_Ask], probe: base.Probe) -> None:
+    for ask in asks:
+        asked, _, rows = ask.whole(probe)
+        for column, value in ask.asked.items():
+            bad = rows[rows[column] != value]
+            if len(bad):
+                found = f"the {column} {bad[column].iloc[0]!r} in {_count(bad)}"
+                _fail(asked, found, f"{column} {value!r}, as asked", bad[list(TABLES[ask.table].key)])
+        if ask.table == "bars":
+            bad = rows[rows["period_end"] != rows["period_start"] + _interval(asked, probe)]
+            if len(bad):
+                found = f"another length than {probe.interval} in {_count(bad)}"
+                _fail(asked, found, "period_end = period_start + interval", bad[["period_start", "period_end"]])
 
 
 def _order_of_times(asks: list[_Ask], probe: base.Probe) -> None:
@@ -241,9 +279,10 @@ def _split_equals_whole(asks: list[_Ask], probe: base.Probe) -> None:
         standing = rows.loc[(rows[column] > probe.start) & (rows[column] < probe.end), column].sort_values()
         if len(standing):  # also a cut on which a row stands
             cuts.append(standing.iloc[len(standing) // 2].to_pydatetime())
+        shortest = _one_interval(ask, rows, probe)
         whole = _comparable(ask.table, rows)
         whole_gaps = _joined(_clipped(batch, probe.start, probe.end))
-        for cut in cuts:
+        for cut in dict.fromkeys(cuts):
             parts, gaps = [], []
             for window in ((probe.start, cut), (cut, probe.end)):
                 half = ask.answer(*window)
@@ -257,9 +296,39 @@ def _split_equals_whole(asks: list[_Ask], probe: base.Probe) -> None:
                 shown = odd[["only_in", *(name for name in TABLES[ask.table].key if name in odd)]]
                 found = f"{_count(whole)} in the whole and {_count(halves)} in the two halves, not the same"
                 _fail(asked, found, "the same rows", shown)
-            if _joined(gaps) != whole_gaps:
-                found = f"the gaps {_spans(whole_gaps)} of the whole and {_spans(_joined(gaps))} of the halves"
-                _fail(asked, found, "the same gaps")
+            # A part may name more, and less only a stretch in which no row can be.
+            lost = [gap for gap in _unnamed(whole_gaps, gaps) if gap[1] - gap[0] >= shortest]
+            if lost:
+                found = f"{_spans(lost)} missing in the whole and not in the parts"
+                _fail(asked, found, "the parts to name what the whole names, with its reason")
+
+
+def _unnamed(
+    whole: list[tuple[datetime, datetime, str]], parts: list[tuple[datetime, datetime, str]]
+) -> list[tuple[datetime, datetime, str]]:
+    """The stretches of ``whole`` that no gap of ``parts`` with the same reason covers."""
+    named, found = _joined(parts), []
+    for start, end, reason in _joined(whole):
+        reached = start  # up to here the parts have said it
+        for first, last, other in named:
+            if other == reason and first < end and last > reached:
+                if first > reached:
+                    found.append((reached, first, reason))
+                reached = last
+        if reached < end:
+            found.append((reached, end, reason))
+    return found
+
+
+def _one_interval(ask: _Ask, rows: pd.DataFrame, probe: base.Probe) -> timedelta:
+    """The interval of a table with a row for each interval; one hour for the others."""
+    if ask.table == "bars":
+        return _interval(ask.head, probe)
+    if ask.table == "funding" and rows["interval_h"].notna().any():
+        return timedelta(hours=int(rows["interval_h"].max()))
+    if ask.table == "open_interest" and probe.open_interest_interval is not None:
+        return probe.open_interest_interval
+    return _HOUR
 
 
 def _spans(gaps: list[tuple[datetime, datetime, str]]) -> str:
@@ -284,10 +353,7 @@ def _widths(ask: _Ask, asked: str, rows: pd.DataFrame, probe: base.Probe) -> tup
     if ask.table == "open_interest":
         width = cast("timedelta", probe.open_interest_interval)  # without it there is no such check
     else:
-        parts = re.fullmatch(r"([1-9]\d*)([mhdw])", probe.interval)
-        if not parts:
-            _fail(asked, f"the interval {probe.interval!r} of the probe", "a number and m, h, d or w")
-        width = timedelta(**{_UNITS[parts[2]]: int(parts[1])})
+        width = _interval(asked, probe)
     times = [stamp.to_pydatetime() for stamp in rows[column].drop_duplicates().sort_values()]
     return times, [width] * max(len(times), 1)
 
@@ -304,7 +370,7 @@ def _missing(ask: _Ask, asked: str, rows: pd.DataFrame, probe: base.Probe) -> li
         found.append((times[0] - before * widths[0], times[0] - widths[0]))
     for number in range(len(times) - 1):
         one, other = times[number], times[number + 1]
-        width = max(widths[number], widths[number + 1])
+        width = widths[number + 1]  # the interval that ends at the later row
         if other - one > width:
             found.append((one + width, one + (other - one - tick) // width * width))
     last, width = times[-1], widths[-1]
@@ -327,10 +393,14 @@ def _gap_is_reported(asks: list[_Ask], probe: base.Probe) -> None:
                     _fail(asked, "no row and no gap", "rows, or a gap that says why there are none")
             continue
         asked, batch, rows = ask.whole(probe)
-        covered = _joined((gap.start, gap.end, "") for gap in batch.gaps)
+        covered = _joined((gap.start, gap.end, "") for gap in batch.gaps if gap.start < gap.end)
         for first, last in _missing(ask, asked, rows, probe):
-            if not any(start <= first and last <= end for start, end, _ in covered):
-                found = f"no row from {first.isoformat()} to {last.isoformat()} and no gap for it"
+            # A missing bar leaves its whole interval open; a row of another table is missing at an instant.
+            until = min(last + _interval(asked, probe), probe.end) if ask.table == "bars" else last
+            if not any(start <= first and until <= end for start, end, _ in covered):
+                found = f"no row from {first.isoformat()} to {last.isoformat()} and no gap for all of it"
+                if ask.table == "funding":
+                    found += " (period_end of funding is the nominal stamp; a late one belongs in ts_raw)"
                 _fail(asked, found, "every stretch without rows to lie in a Gap")
 
 
@@ -425,6 +495,8 @@ def data_checks(source: base.Source, probe: base.Probe, *, now: datetime) -> tup
         snapshot = table in _SNAPSHOTS and not all(ask.windowed for ask in asks)
         found: list[tuple[str, bool, Callable[[], None]]] = [
             ("schema", True, partial(_schema, asks, probe)),
+            ("has_rows", True, partial(_has_rows, asks, probe)),
+            ("as_asked", any(ask.asked for ask in asks), partial(_as_asked, asks, probe)),
             ("order_of_times", True, partial(_order_of_times, asks, probe)),
             ("inside_window", windowed, partial(_inside_window, asks, probe)),
             ("split_equals_whole", windowed, partial(_split_equals_whole, asks, probe)),

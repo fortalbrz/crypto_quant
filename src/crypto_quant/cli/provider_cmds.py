@@ -20,7 +20,7 @@ from crypto_quant.config.loader import Settings, load_settings
 from crypto_quant.errors import ConfigError
 from crypto_quant.models import SystemClock
 from crypto_quant.providers import registry
-from crypto_quant.testing import CheckResult, data_checks, run_checks
+from crypto_quant.testing import Check, CheckResult, data_checks, run_checks
 
 providers_app = typer.Typer(help="Look at the data providers.", no_args_is_help=True)
 test_app = typer.Typer(help="Tests for users.", no_args_is_help=True)
@@ -130,7 +130,8 @@ def _test(
                     source = registry.build(provider, settings, {provider: entry}, today=today)
                     if entry.network:
                         network.append(provider)
-                    results[provider] = run_checks(data_checks(source, entry.probe(source), now=now))
+                    checks = data_checks(source, entry.probe(source), now=now)
+                    results[provider] = (*run_checks(checks), *_unasked(entry, checks))
                     continue
             except Exception as error:  # whatever the code of a provider raises
                 results[provider] = (CheckResult("source.build", False, f"{type(error).__name__}: {error}"),)
@@ -139,6 +140,15 @@ def _test(
                 raise ConfigError(refusal)  # the message of `build`
             left_out.append(refusal)
     return results, left_out, network
+
+
+def _unasked(entry: registry.ProviderEntry, checks: tuple[Check, ...]) -> tuple[CheckResult, ...]:
+    """A failed result when the entry declares a table that no check asked, so that nothing passes unseen."""
+    missing = sorted(set(entry.tables) - {check.name.split(".")[0] for check in checks})
+    if not missing:
+        return ()
+    detail = f"the entry declares {', '.join(missing)} and no check asked for it: see its probe and its protocols"
+    return (CheckResult("source.tables", False, detail),)
 
 
 def _report(provider: str, results: tuple[CheckResult, ...]) -> None:

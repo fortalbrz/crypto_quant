@@ -85,11 +85,12 @@ def test_the_synthetic_provider_passes(check):
 
 def test_the_checks_of_the_synthetic_provider():
     windowed = ("schema", "order_of_times", "inside_window", "split_equals_whole")
-    ends = ("source_named", "empty_is_not_an_error", "naive_time_refused")
+    ends = ("has_rows", "source_named", "empty_is_not_an_error", "naive_time_refused")
     stretches = ("bars", "funding", "open_interest")
     expected = [f"{t}.{c}" for t in stretches for c in (*windowed, "gap_is_reported", *ends)]
     expected += [f"{t}.{c}" for t in ("trades", "series") for c in (*windowed, *ends)]
-    snapshot = ("schema", "order_of_times", "gap_is_reported", "source_named")
+    expected += [f"{t}.as_asked" for t in (*stretches, "trades", "series")]
+    snapshot = ("schema", "order_of_times", "has_rows", "gap_is_reported", "source_named")
     expected += [f"{t}.{c}" for t in ("instruments", "option_quotes", "venue_status") for c in snapshot]
     assert sorted(names(SYNTHETIC)) == sorted([*expected, "source.licence_record"])
 
@@ -144,6 +145,12 @@ def silent_hole(frame, start, end):
 
 def unknown_source(frame, start, end):
     frame["source"] = "synthetic:other"
+    return frame
+
+
+def seen_after_retrieved(frame, start, end):
+    frame["pit"] = "seen"
+    frame["available_at"] = frame["retrieved_at"] + timedelta(seconds=1)
     return frame
 
 
@@ -204,6 +211,7 @@ FAULTS = [
     (of(SilentOpenInterest), "open_interest.gap_is_reported"),
     (of(SilentChain), "option_quotes.gap_is_reported"),
     (of(LosesGaps), "trades.split_equals_whole"),
+    (bars_fault(seen_after_retrieved), "bars.order_of_times"),
 ]
 
 
@@ -266,7 +274,6 @@ ODD = {
         SyntheticProvider(WORLD, Fixed(D0 + 20 * DAY + 20 * HOUR)),
         probe_of(start=D0 + 19 * DAY, end=D0 + 21 * DAY + HOUR),
     ),
-    "a window without a funding stamp": (SYNTHETIC, probe_of(start=D0 + 8 * DAY + HOUR, end=D0 + 8 * DAY + 5 * HOUR)),
     "an ended instrument": (SYNTHETIC, probe_of("perp:CCCUSDX", D0 + 59 * DAY, D0 + 62 * DAY)),
     "edges off the hour": (SYNTHETIC, probe_of(start=D0 + 8 * DAY + HOUR / 2, end=D0 + 9 * DAY + HOUR / 3)),
     "a spot": (SYNTHETIC, probe_of("spot:AAAUSDX")),
@@ -277,6 +284,11 @@ ODD = {
 def test_correct_providers_that_look_odd_pass(name):
     source, probe = ODD[name]
     assert failures(source, probe) == {}
+
+
+def test_a_window_without_a_funding_stamp_misses_no_row():
+    probe = probe_of(start=D0 + 8 * DAY + HOUR, end=D0 + 8 * DAY + 5 * HOUR)
+    assert set(failures(SYNTHETIC, probe)) == {"funding.has_rows"}
 
 
 def test_a_running_funding_interval_needs_no_gap_but_the_next_does():
@@ -544,3 +556,213 @@ def test_the_package_does_not_need_pytest():
     code = "import sys; sys.modules['pytest'] = None; import crypto_quant.testing"
     cmd = [sys.executable, "-c", code]  # fixed script, current interpreter
     assert subprocess.run(cmd, check=False).returncode == 0  # ruff: ignore[subprocess-without-shell-equals-true]
+
+
+# A gap has to cover the whole of what is missing.
+
+
+def holed(first_hour, hours_dropped, gap_start, gap_end):
+    """Bars without some hours of day 9, with one gap of the given hours of that day."""
+    day = D0 + 9 * DAY
+
+    class Holed(SyntheticProvider):
+        def bars(self, spec, price_type, interval, start, end):
+            batch = super().bars(spec, price_type, interval, start, end)
+            frame = batch.frame
+            if frame.empty:
+                return batch
+            low, high = day + first_hour * HOUR, day + (first_hour + hours_dropped) * HOUR
+            frame = frame[(frame["period_start"] < low) | (frame["period_start"] >= high)]
+            gap = Gap(day + gap_start * HOUR, day + gap_end * HOUR, "empty")
+            return replace(batch, frame=frame, gaps=(*batch.gaps, gap))
+
+    return Holed(WORLD, Fixed(CLOCK))
+
+
+@pytest.mark.parametrize(("dropped", "gap"), [(1, (5, 5)), (3, (5, 7)), (3, (6, 8))], ids=["instant", "short", "late"])
+def test_a_gap_that_does_not_cover_the_hole_is_not_enough(dropped, gap):
+    assert "bars.gap_is_reported" in failures(holed(5, dropped, *gap))
+
+
+def test_a_gap_that_covers_the_missing_bars_is_enough():
+    assert "bars.gap_is_reported" not in failures(holed(5, 3, 5, 8))
+
+
+def without_funding(stamp, gap=None):
+    class Without(SyntheticProvider):
+        def funding(self, spec, start, end):
+            batch = super().funding(spec, start, end)
+            batch = rows_changed(batch, lambda frame: frame[frame["period_end"] != stamp])
+            if gap is None or not start <= stamp < end:
+                return batch
+            return replace(batch, gaps=(*batch.gaps, Gap(gap[0], gap[1], "empty")))
+
+    return Without(WORLD, Fixed(CLOCK))
+
+
+def test_a_gap_without_length_hides_no_lost_funding_row():
+    stamp = D0 + 9 * DAY + 8 * HOUR
+    detail = failures(without_funding(stamp, (stamp, stamp)))["funding.gap_is_reported"]
+    assert "ts_raw" in detail  # the nominal stamp belongs in period_end, the late one in ts_raw
+
+
+def test_a_funding_row_lost_right_after_the_interval_gets_shorter_is_found():
+    probe = probe_of("perp:BBBUSDX", D0 + 29 * DAY, D0 + 32 * DAY)
+    assert "funding.gap_is_reported" in failures(without_funding(D0 + 30 * DAY + 4 * HOUR), probe)
+
+
+# Gaps in other words.
+
+
+class GapWhenEmpty(SyntheticProvider):
+    """Trades with a gap whenever an answer has no row, and without one else."""
+
+    def trades(self, scope, start, end):
+        batch = super().trades(scope, start, end)
+        return replace(batch, gaps=(Gap(start, end, "empty"),) if batch.frame.empty else ())
+
+
+def one_gap_each(frame, start, end, stamps, column, width):
+    """One gap for each stamp of the grid that has no row, as a venue may word it."""
+    present = set(frame[column])
+    stamp, gaps = D0, []
+    while stamp < min(end, CLOCK):
+        if stamp >= start and stamp not in present:
+            gaps.append(Gap(stamp, stamp + width, "empty"))
+        stamp += width
+    return tuple(gaps)
+
+
+class GapForEachBar(SyntheticProvider):
+    def bars(self, spec, price_type, interval, start, end):
+        batch = super().bars(spec, price_type, interval, start, end)
+        if start < D0:
+            return batch
+        return replace(batch, gaps=one_gap_each(batch.frame, start, end, None, "period_start", HOUR))
+
+
+def one_funding_gap(before):
+    """Funding without the stamp of day 10 at 08:00, worded [t - 8 h, t) or [t, t + 8 h)."""
+    stamp = D0 + 10 * DAY + 8 * HOUR
+    window = (stamp - 8 * HOUR, stamp) if before else (stamp, stamp + 8 * HOUR)
+
+    class One(SyntheticProvider):
+        def funding(self, spec, start, end):
+            batch = super().funding(spec, start, end)
+            batch = rows_changed(batch, lambda frame: frame[frame["period_end"] != stamp])
+            if not start <= stamp < end:
+                return batch
+            clipped = max(window[0], start), min(window[1], end)
+            return replace(batch, gaps=(*batch.gaps, Gap(*clipped, "empty")))
+
+    return One(WORLD, Fixed(CLOCK))
+
+
+CUT_IN_THE_OUTAGE = probe_of(start=D0 + 10 * DAY, end=D0 + 10 * DAY + 13 * HOUR)  # the middle is 06:30
+ODD |= {
+    "a clock that moves, around it": (
+        SyntheticProvider(WORLD, Ticking(CLOCK)),
+        probe_of(start=CLOCK - 2 * DAY, end=CLOCK + 2 * DAY),
+    ),
+    "trades with a gap when empty": (GapWhenEmpty(WORLD, Fixed(CLOCK)), probe_of(start=D0 - 2 * DAY, end=D0 + DAY)),
+    "a gap for each missing bar": (GapForEachBar(WORLD, Fixed(CLOCK)), CUT_IN_THE_OUTAGE),
+    "a funding gap before its stamp": (
+        one_funding_gap(True),
+        probe_of(start=D0 + 9 * DAY, end=D0 + 11 * DAY + 8 * HOUR),
+    ),  # cut at 04:00
+    "a funding gap after its stamp": (
+        one_funding_gap(False),
+        probe_of(start=D0 + 9 * DAY, end=D0 + 12 * DAY),
+    ),  # cut at 12:00
+}
+
+
+def test_the_parts_may_name_more_but_not_less():
+    class Renamed(SyntheticProvider):
+        def bars(self, spec, price_type, interval, start, end):
+            batch = super().bars(spec, price_type, interval, start, end)
+            if start == PROBE.start and end == PROBE.end:
+                return batch
+            return replace(batch, gaps=tuple(replace(gap, reason="error") for gap in batch.gaps))
+
+    detail = failures(Renamed(WORLD, Fixed(CLOCK)))["bars.split_equals_whole"]
+    assert "(empty)" in detail
+
+
+# A suite that saw no data has not passed.
+
+
+class NoData(SyntheticProvider):
+    def bars(self, spec, price_type, interval, start, end):
+        return Batch(empty_frame("bars"), (Gap(start, end, "error", "the quota is used up"),))
+
+    def status(self):
+        return Batch(empty_frame("venue_status"), (Gap(CLOCK, CLOCK, "error", "no key"),))
+
+
+def test_a_source_without_data_does_not_pass():
+    failed = failures(NoData(WORLD, Fixed(CLOCK)))
+    assert "error: the quota is used up" in failed["bars.has_rows"]
+    assert "error: no key" in failed["venue_status.has_rows"]
+
+
+# The rows answer the question.
+
+
+def answers_instead(**asked):
+    """Bars of another question than the one that was asked."""
+    other = SPECS.at("synthetic:perp:BBBUSDX", D0 + 8 * DAY).spec
+
+    class Instead(SyntheticProvider):
+        def bars(self, spec, price_type, interval, start, end):
+            one = other if "spec" in asked else spec
+            return super().bars(one, asked.get("price_type", price_type), interval, start, end)
+
+    return Instead(WORLD, Fixed(CLOCK))
+
+
+def other_interval(frame, start, end):
+    frame["interval"] = "4h"
+    return frame
+
+
+def a_millisecond_early(frame, start, end):
+    frame["period_end"] -= timedelta(milliseconds=1)
+    return frame
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        answers_instead(spec=True),
+        answers_instead(price_type="mark"),
+        bars_fault(other_interval)(SYNTHETIC),
+        bars_fault(a_millisecond_early)(SYNTHETIC),
+    ],
+    ids=["another instrument", "another price type", "another interval", "an early end"],
+)
+def test_rows_of_another_question_are_refused(source):
+    assert "bars.as_asked" in failures(source)
+
+
+def test_another_series_is_refused():
+    class Other(SyntheticProvider):
+        def series(self, series_id, start, end):
+            batch = super().series(series_id, start, end)
+            return rows_changed(batch, lambda frame: frame.assign(series_id="BBB-INDEX"))
+
+    assert "series.as_asked" in failures(Other(WORLD, Fixed(CLOCK)))
+
+
+def test_no_window_is_asked_twice_when_the_cuts_are_the_same():
+    source = Counting()
+    run_checks(
+        check
+        for check in data_checks(source, probe_of(start=D0 + 8 * DAY, end=D0 + 9 * DAY), now=NOW)
+        if check.name == "bars.split_equals_whole"
+    )
+    assert len(source.asked) == len(set(source.asked)) == 3
+
+
+def test_open_interest_is_not_asked_for_a_spot():
+    assert not [name for name in names(SYNTHETIC, probe_of("spot:AAAUSDX")) if name.startswith("open_interest")]

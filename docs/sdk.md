@@ -885,6 +885,9 @@ except SchemaError as error:
 assert "before it starts" in message
 ```
 
+In the table `funding`, `period_end` is the nominal stamp of the schedule, `ts_raw` the stamp of the venue, and `interval_h` the
+interval that ends at `period_end`.
+
 ### crypto_quant.instruments
 
 What an instrument was on a date: its tick size, its contract size and its fees. No provider of real data fills it yet; the
@@ -1548,7 +1551,7 @@ from crypto_quant.testing import data_checks, run_checks
 source = build("synthetic", load_settings("config.toml"))
 asked = providers()["synthetic"].probe(source)  # an instrument, an asset, a series and a window to ask for
 results = run_checks(data_checks(source, asked, now=datetime(2026, 12, 25, tzinfo=UTC)))
-print(len(results), all(result.passed for result in results))  # 51 True
+print(len(results), all(result.passed for result in results))  # 64 True
 ```
 
 ### crypto_quant.testing.data
@@ -1559,8 +1562,8 @@ The contract suite of data providers.
 
 The checks of the [protocols](#crypto_quantprovidersbase) that the source follows. It asks the source for nothing; a check does when
 it runs. The answer for the whole window is asked once per method and shared by the checks, because a real venue limits requests.
-A `None` in the probe leaves out what needs it. Bars are asked with price type `trade`, funding only for a perpetual, trades for the
-instrument and for the asset, a book with a depth of 10. `now` is the time of the check: it decides only whether a licence is dated in
+A `None` in the probe leaves out what needs it. Bars are asked with price type `trade`, funding only for a perpetual, open interest
+not for a spot, trades for the instrument and for the asset, a book with a depth of 10. `now` is the time of the check: it decides only whether a licence is dated in
 the future, that is, after the date in the time zone UTC+14.
 
 A check is named `<table>.<check>`:
@@ -1568,9 +1571,11 @@ A check is named `<table>.<check>`:
 | Check | What a source has to do | Tables |
 |---|---|---|
 | `schema` | answer with a `Batch` whose rows pass [`conform`](#crypto_quantmodels): columns, types, time zones, unique keys | all |
+| `has_rows` | give at least one row for the window of the probe: a source that gave no data was not tested | all |
+| `as_asked` | give rows of the `instrument_id`, `price_type`, `interval`, `series_id` and `asset_id` that were asked, and bars with `period_end = period_start + interval` | where the question names one |
 | `order_of_times` | `period_end <= available_at` for bars and for rows with `pit = "rule"`; `available_at <= retrieved_at` where `pit = "seen"` | all |
 | `inside_window` | keep to `start <= time < end`, with `period_start` for bars and `period_end` else | asked by a window |
-| `split_equals_whole` | give the same rows and gaps for two parts of the window as for the whole | asked by a window |
+| `split_equals_whole` | give the same rows for two parts of the window as for the whole, and call missing in the parts what the whole calls missing | asked by a window |
 | `gap_is_reported` | put each stretch without rows that is longer than one interval in a `Gap` | `bars`, `funding`, `open_interest` |
 | `gap_is_reported` | answer a snapshot without rows with a gap | `instruments`, `option_quotes`, `venue_status`, `book_snapshots` |
 | `source_named` | name in `source` a family that has a licence, as `"provider:family"` | all |
@@ -1581,9 +1586,16 @@ And one for the source, `source.licence_record`: each family has a `Licence`, wi
 future.
 
 - `split_equals_whole` leaves out `retrieved_at` and `first_seen_at`, and `available_at` where `pit = "seen"`: they belong to the
-  call.
+  call. Rows are compared exactly. Of the gaps it asks one direction only: each stretch that the whole answer calls missing, the parts
+  have to call missing too, with the same reason. A part may name more, and may leave out a stretch that is shorter than one
+  interval (one hour for a table without one). So one gap for each missing row passes, and so does one long gap.
 - The interval of the stretches is `probe.interval` for bars, `probe.open_interest_interval` for open interest (None: not checked)
-  and `interval_h` of the rows for funding. The funding interval that still runs at the clock of the source needs no gap.
+  and `interval_h` for funding. **`interval_h` of a funding row is the interval that ends at its `period_end`**, so a stretch is
+  measured by the later of its two rows. The funding interval that still runs at the clock of the source needs no gap.
+- A gap for a missing bar reaches to the end of that bar, `period_start + interval`, or to the end of the window. A gap without
+  length covers no missing row; it is enough only for a snapshot without rows.
+- `period_end` of funding is the nominal stamp of the schedule, and the stamps are compared exactly; the late stamp of a venue
+  belongs in `ts_raw`.
 - "Before the listing" is the day before `valid_from` of the instrument when the venue gave that date; else, and for an asset or a
   series, a day of the year 1900.
 

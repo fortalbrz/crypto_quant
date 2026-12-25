@@ -710,10 +710,13 @@ uv run crypto-quant providers test synthetic
 
 ```
   ok       instruments.schema
+  ok       instruments.has_rows
   ok       instruments.order_of_times
   ok       instruments.gap_is_reported
   ok       instruments.source_named
   ok       bars.schema
+  ok       bars.has_rows
+  ok       bars.as_asked
   ok       bars.order_of_times
   ok       bars.inside_window
   ok       bars.split_equals_whole
@@ -722,6 +725,8 @@ uv run crypto-quant providers test synthetic
   ok       bars.empty_is_not_an_error
   ok       bars.naive_time_refused
   ok       funding.schema
+  ok       funding.has_rows
+  ok       funding.as_asked
   ok       funding.order_of_times
   ok       funding.inside_window
   ok       funding.split_equals_whole
@@ -730,6 +735,8 @@ uv run crypto-quant providers test synthetic
   ok       funding.empty_is_not_an_error
   ok       funding.naive_time_refused
   ok       open_interest.schema
+  ok       open_interest.has_rows
+  ok       open_interest.as_asked
   ok       open_interest.order_of_times
   ok       open_interest.inside_window
   ok       open_interest.split_equals_whole
@@ -738,6 +745,8 @@ uv run crypto-quant providers test synthetic
   ok       open_interest.empty_is_not_an_error
   ok       open_interest.naive_time_refused
   ok       trades.schema
+  ok       trades.has_rows
+  ok       trades.as_asked
   ok       trades.order_of_times
   ok       trades.inside_window
   ok       trades.split_equals_whole
@@ -745,10 +754,13 @@ uv run crypto-quant providers test synthetic
   ok       trades.empty_is_not_an_error
   ok       trades.naive_time_refused
   ok       option_quotes.schema
+  ok       option_quotes.has_rows
   ok       option_quotes.order_of_times
   ok       option_quotes.gap_is_reported
   ok       option_quotes.source_named
   ok       series.schema
+  ok       series.has_rows
+  ok       series.as_asked
   ok       series.order_of_times
   ok       series.inside_window
   ok       series.split_equals_whole
@@ -756,15 +768,18 @@ uv run crypto-quant providers test synthetic
   ok       series.empty_is_not_an_error
   ok       series.naive_time_refused
   ok       venue_status.schema
+  ok       venue_status.has_rows
   ok       venue_status.order_of_times
   ok       venue_status.gap_is_reported
   ok       venue_status.source_named
   ok       source.licence_record
-synthetic: all 51 checks passed
+synthetic: all 64 checks passed
 ```
 
 - A check is named `<table>.<check>`. A line `problem` says what was asked, what was found and what is expected.
 - A provider that cannot be built fails with the check `source.build`, and the run goes on.
+- A table that the entry of a provider declares and no check asked for, such as `bars` when its probe has no instrument, fails with
+  the check `source.tables`.
 - A provider that uses the network is asked over the network, and the output says so. With `--json` these notes, and the providers
   that were left out, go to standard error, so that standard output holds one JSON document and nothing else.
 

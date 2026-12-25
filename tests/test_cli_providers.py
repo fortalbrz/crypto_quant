@@ -48,7 +48,7 @@ class Recorded:
     def __init__(self):
         self.built: list[str] = []
 
-    def entry(self, *, factory=None, needs_terms=False, network=True, keys=None, licences=None):
+    def entry(self, *, factory=None, needs_terms=False, network=True, keys=None, licences=None, tables=()):
         def build(table, env):
             self.built.append("built")
             sys.stdout.write("a plugin that talks\n")
@@ -58,7 +58,7 @@ class Recorded:
         held = {"rest": LICENCE} if licences is None else licences
         default = {"enabled": ENABLED, "accept_terms": TERMS} if needs_terms else {"enabled": ENABLED}
         return ProviderEntry(
-            factory or build, held, needs_terms, ("bars",), default if keys is None else keys, lambda s: probe, network
+            factory or build, held, needs_terms, tables, default if keys is None else keys, lambda s: probe, network
         )
 
 
@@ -110,7 +110,7 @@ def test_cli_text(project):
 
 
 def test_cli_list_shows_state_and_terms(project, plugins, made):
-    plugins(other=made.entry(needs_terms=True))
+    plugins(other=made.entry(needs_terms=True, tables=("bars",)))
     result = run("providers", "list", "--json")
     assert result.exit_code == 0, result.output
     document = json.loads(result.stdout)
@@ -260,3 +260,13 @@ def test_the_offer_to_write_a_file_sees_the_real_standard_output(command, empty_
     monkeypatch.setattr(config_cmds, "interactive", lambda: redirected.append(sys.stdout is sys.stderr) or False)
     assert run(*command).exit_code == 3
     assert redirected == [False]  # a pipe on standard output is not a terminal
+
+
+def test_a_table_that_the_entry_declares_and_no_check_asked_fails(project, plugins, made):
+    plugins(good=made.entry(network=False, tables=("bars",)))  # it declares bars, and its source has no protocol
+    allow(project, "good")
+    result = run("providers", "test", "good", "--json")
+    assert result.exit_code == 1
+    failed = [r for r in json.loads(result.stdout)["good"] if not r["passed"]]
+    assert [r["name"] for r in failed] == ["source.tables"]
+    assert "bars" in failed[0]["detail"]
