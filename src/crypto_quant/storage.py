@@ -247,7 +247,7 @@ class Store:
                     problem = "it gives another number of rows than it says it holds"
                 else:
                     problem = "its columns are not those of the table"
-        except (OSError, ValueError, pa.ArrowException) as error:  # ValueError: a name in the footer that is no text
+        except (OSError, UnicodeDecodeError, pa.ArrowException) as error:  # the second: a name in a damaged footer
             problem = str(error)
         if path not in self._unreadable:
             self._unreadable.add(path)

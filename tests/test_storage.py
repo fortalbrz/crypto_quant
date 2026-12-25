@@ -588,14 +588,19 @@ def test_every_failure_of_the_disk_is_a_storage_error(store, bars, monkeypatch, 
     assert not store.root.exists() or files(store.root) == []
 
 
-def test_a_failure_in_the_second_month_keeps_what_was_written_valid(store, bars, monkeypatch):
+def test_a_second_append_that_fails_in_its_second_month_keeps_what_was_written_valid(store, bars, monkeypatch):
+    first = store.append("bars", seen(bars, T0, close=1.0))
     fail_on_call(monkeypatch, 2)
     with pytest.raises(StorageError):
-        store.append("bars", bars)
-    assert [p.parent.name for p in files(store.root)] == ["month=2026-01"]
-    pd.testing.assert_frame_equal(store.read("bars"), conform("bars", one_month(bars)))
-    store.append("bars", bars)  # a retry
-    pd.testing.assert_frame_equal(store.read("bars"), conform("bars", bars))
+        store.append("bars", seen(bars, T1, close=2.0))
+    added = [p for p in files(store.root) if p not in first]
+    assert [(p.parent.name, p.suffix) for p in added] == [("month=2026-01", ".parquet")]  # and no temporary file
+    rows = store.read("bars")
+    assert rows.groupby(rows.period_start.dt.month).close.unique().map(list).to_dict() == {1: [2.0], 2: [1.0]}
+    assert store.unreadable() == ()
+    store.append("bars", seen(bars, T1, close=2.0))  # a retry
+    assert set(store.read("bars").close) == {2.0}
+    assert len(store.read("bars")) == len(bars)
 
 
 def test_all_temporary_files_are_written_before_the_first_rename(store, bars, monkeypatch):

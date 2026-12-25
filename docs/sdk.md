@@ -1259,7 +1259,7 @@ assert 'mode = "paper"' in profile_text("paper-free")
 - [Only you accept the terms](quickstart.md#accounts-at-the-providers) of a source or a venue.
 - The studies are measurements, each with an interval and the number of trials. None of them promises a gain.
 
-### M0b: coverage, providers and a synthetic market
+### M0b: store, licences and a synthetic market
 
 M0b also adds the error `ProviderDisabledError`, a `ConfigError`: the provider has no table, is off, or you have not accepted its
 terms.
