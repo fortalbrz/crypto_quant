@@ -553,6 +553,103 @@ def test_pages_out_of_order_are_not_trusted():
     assert len(made.asked) == 1
 
 
+def pages(*answers):
+    """A main host that answers these pages in turn: (rows, has_more), or a status and a body."""
+    made = venue()
+    left = list(answers)
+
+    def turn(query):
+        rows, more = left.pop(0)
+        return (rows, more) if isinstance(rows, int) else (200, {"result": {"trades": rows, "has_more": more}})
+
+    made.fail[WWW_HOST, TRADE_METHOD] = turn
+    return made
+
+
+MS = timedelta(milliseconds=1)
+UNREAD = {"price": None}
+
+
+def test_a_page_out_of_order_is_not_ended_by_a_trade_at_the_end():
+    made = pages(([option_trade(n, millis(END) - n) for n in range(1000)], True))
+    batch = provider(made).trades("BTC", BEGIN, END)
+    assert len(batch.frame) == 999
+    assert batch.gaps == (Gap(BEGIN, END, "error", ANY),)
+
+
+def test_a_trade_at_the_end_in_the_middle_of_a_page_shows_that_it_is_out_of_order():
+    made = pages(([option_trade(1, at(2)), option_trade(2, millis(END)), option_trade(3, at(1))], True))
+    batch = provider(made).trades("BTC", BEGIN, END)
+    assert batch.gaps == (Gap(BEGIN, END, "error", ANY),)
+
+
+def test_a_last_page_out_of_order_loses_nothing():
+    made = pages(([option_trade(1, at(1)), option_trade(2, at(2)), option_trade(3, millis(END))], False))
+    batch = provider(made).trades("BTC", BEGIN, END)
+    assert (list(batch.frame.venue_trade_id), batch.gaps) == (["T1", "T2"], ())
+
+
+def test_on_a_page_out_of_order_a_row_without_a_stamp_may_lie_anywhere():
+    rows = [option_trade(1, at(1)), option_trade(2) | {"timestamp": None}, option_trade(3, at(2))]
+    (gap,) = provider(pages((rows, False))).trades("BTC", BEGIN, END).gaps
+    assert (gap.start, gap.end) == (BEGIN, END)
+
+
+def test_unreadable_trades_far_apart_are_two_gaps():
+    good = [option_trade(n, at(10, n)) for n in range(2, 900)]
+    rows = [option_trade(1, at(19.5)) | UNREAD, *good, option_trade(900, at(0.5)) | UNREAD]
+    batch = trades(rows)
+    first, second = (END - 19.5 * HOUR, END - 0.5 * HOUR)
+    assert len(batch.frame) == 898
+    assert [(gap.start, gap.end) for gap in batch.gaps] == [(first, first + MS), (second, second + MS)]
+    assert all("2 rows cannot be read" in gap.detail for gap in batch.gaps)
+
+
+def test_unreadable_trades_that_touch_are_one_gap():
+    rows = [option_trade(1, at(2)) | UNREAD, option_trade(2, at(2, 1)) | UNREAD, option_trade(3, at(2, 1)) | UNREAD]
+    (gap,) = trades(rows).gaps
+    assert (gap.start, gap.end) == (END - 2 * HOUR, END - 2 * HOUR + 2 * MS)
+
+
+def test_many_unreadable_trades_are_one_warning(caplog):
+    batch = trades([option_trade(n, at(2, 10 * n)) | UNREAD for n in range(40)])
+    assert len(batch.gaps) == 40
+    (record,) = caplog.records
+    assert "40 rows cannot be read" in record.getMessage()
+
+
+def stampless_end_of_page_1(second):
+    first = [option_trade(1, at(3)), option_trade(2, at(2.5)), option_trade(3) | {"timestamp": None}]
+    return pages((first, True), second)
+
+
+def test_a_row_without_a_stamp_that_ends_a_page_is_bounded_by_the_next_page():
+    second = ([option_trade(2, at(2.5)), option_trade(4, at(2)), option_trade(5, at(0.5))], False)
+    batch = provider(stampless_end_of_page_1(second)).trades("BTC", BEGIN, END)
+    (gap,) = batch.gaps
+    assert (gap.start, gap.end) == (END - 2.5 * HOUR, END - 2 * HOUR + MS)
+
+
+def test_a_row_without_a_stamp_before_a_page_that_fails_is_not_stretched_over_the_rest():
+    batch = provider(stampless_end_of_page_1((500, {}))).trades("BTC", BEGIN, END)
+    last = END - 2.5 * HOUR
+    assert [(gap.start, gap.end) for gap in batch.gaps] == [(last, END), (last, last + MS)]
+
+
+def test_a_row_without_a_stamp_stays_open_when_the_next_page_reads_nothing_later():
+    second = ([option_trade(2, at(2.5))], False)
+    (gap,) = provider(stampless_end_of_page_1(second)).trades("BTC", BEGIN, END).gaps
+    assert (gap.start, gap.end) == (END - 2.5 * HOUR, END)
+
+
+def test_a_trade_that_is_read_when_it_comes_again_leaves_no_gap(caplog):
+    first = [option_trade(1, at(3)), option_trade(2, at(2)) | UNREAD]
+    made = pages(([*first, option_trade(3, at(2))], True), ([option_trade(2, at(2)), option_trade(4, at(1))], False))
+    batch = provider(made).trades("BTC", BEGIN, END)
+    assert sorted(batch.frame.venue_trade_id) == ["T1", "T2", "T3", "T4"]
+    assert (batch.gaps, caplog.records) == ((), [])
+
+
 def test_trade_columns():
     row = trades(
         [option_trade(1, at(2), direction="sell", iv=60.0, amount=0.5, block_trade_id="b", liquidation="M")]
@@ -729,14 +826,78 @@ def test_no_network_at_all_is_not_a_retired_host(end):
     assert batch.gaps == (Gap(OLD_START, end, "error", ANY),)
 
 
-@pytest.mark.parametrize("answer", [(500, {}), (451, {}), (200, {"error": {"code": 1, "message": "too_busy"}})])
-def test_another_failure_of_the_history_is_not_a_retired_host(answer):
+NOT_RETIRED = [(500, {}), (200, {"error": {"code": 1, "message": "too_busy"}}), (200, {"result": []})]
+
+
+@pytest.mark.parametrize(("answer", "reason"), [((451, {}), "geo"), ((429, {}), "rate_limit")])
+def test_after_a_refusal_of_the_history_nobody_else_is_asked(answer, reason):
+    made = venue(trades=OLD_AND_NEW)
+    made.fail[HISTORY_HOST, TRADE_METHOD] = answer
+    batch = provider(made, rate_limit_tries=1).trades("BTC", OLD_START, START)
+    assert batch.gaps == (Gap(OLD_START, START, reason, ANY),)
+    assert {host for host, _, _ in made.asked} == {HISTORY_HOST}
+
+
+@pytest.mark.parametrize("answer", NOT_RETIRED)
+def test_a_history_that_fails_does_not_cost_the_last_day(answer):
     made = venue(trades=OLD_AND_NEW)
     made.fail[HISTORY_HOST, TRADE_METHOD] = answer
     batch = provider(made).trades("BTC", OLD_START, START)
-    (gap,) = batch.gaps
-    assert (gap.reason != "retired", gap.start, gap.end) == (True, OLD_START, START)
-    assert {host for host, _, _ in made.asked} == {HISTORY_HOST}
+    assert list(batch.frame.venue_trade_id) == ["T2"]
+    assert batch.gaps == (Gap(OLD_START, CUT, "error", ANY),)
+    assert [(host, query["start_timestamp"]) for host, _, query in made.asked] == [
+        (HISTORY_HOST, str(millis(OLD_START))),
+        (WWW_HOST, str(millis(CUT))),
+    ]
+
+
+@pytest.mark.parametrize("answer", NOT_RETIRED)
+def test_a_history_that_fails_and_a_window_that_is_old_only(answer):
+    made = venue(trades=OLD_AND_NEW)
+    made.fail[HISTORY_HOST, TRADE_METHOD] = answer
+    batch = provider(made).trades("BTC", OLD_START, CUT - HOUR)
+    assert batch.gaps == (Gap(OLD_START, CUT - HOUR, "error", ANY),)
+    assert [host for host, _, _ in made.asked] == [HISTORY_HOST]
+
+
+NOTHING = (200, {"result": {"trades": [], "has_more": False}})
+
+
+def test_a_history_without_a_trade_does_not_cost_the_last_day():
+    made = venue(trades=[option_trade(1, millis(START - HOUR), "BTC_USDC-5JAN27-100000-C")])
+    made.fail[HISTORY_HOST, TRADE_METHOD] = NOTHING
+    batch = provider(made).trades("BTC_USDC", OLD_START, START)
+    assert list(batch.frame.venue_trade_id) == ["T1"]
+    assert batch.gaps == (Gap(OLD_START, CUT, "empty", ANY),)
+
+
+def test_neither_host_has_a_trade():
+    made = venue()
+    batch = provider(made).trades("BTC", OLD_START, START)
+    assert batch.gaps == (Gap(OLD_START, CUT, "empty", ANY), Gap(CUT, START, "empty", ANY))
+
+
+def test_a_history_that_fails_in_the_middle_keeps_what_it_gave():
+    rows = [option_trade(n, millis(CUT - 10 * HOUR) + n) for n in range(1500)]
+    made = venue(trades=[*rows, option_trade(9000, millis(CUT + HOUR))])
+    count: list[int] = []
+
+    def second(query):
+        count.append(1)
+        return (500, {}) if len(count) == 2 else None
+
+    made.fail[HISTORY_HOST, TRADE_METHOD] = second
+    batch = provider(made).trades("BTC", OLD_START, START)
+    assert len(batch.frame) == 1001
+    assert batch.gaps == (Gap(CUT - 10 * HOUR + timedelta(milliseconds=999), CUT, "error", ANY),)
+
+
+def test_both_hosts_fail():
+    made = venue()
+    made.fail[HISTORY_HOST, TRADE_METHOD] = (500, {})
+    made.fail[WWW_HOST, TRADE_METHOD] = (451, {})
+    batch = provider(made).trades("BTC", OLD_START, START)
+    assert batch.gaps == (Gap(OLD_START, CUT, "error", ANY), Gap(CUT, START, "geo", ANY))
 
 
 def test_a_404_of_the_main_host_is_no_retired_history():
@@ -850,12 +1011,21 @@ def test_the_registry_builds_it_with_a_client_for_each_host(project, monkeypatch
     made = build("deribit", load_settings(project / "config.toml"))
     assert isinstance(made, DeribitProvider)
     assert [made._http, made._history] == clients
-    assert seen == [{"venue_per_second": 5, "terms_version": "2026-12-01"}] * 2
+    assert seen == [{"venue_per_second": 20, "terms_version": "2026-12-01"}] * 2
     entry = registry.providers()["deribit"]
     assert (entry.needs_terms, entry.tables, entry.network) == (True, ("option_quotes", "trades"), True)
     probe = entry.probe(made)
     assert probe.asset_id == "BTC"
     assert timedelta(0) < probe.end - probe.start < timedelta(hours=24)
+
+
+@pytest.mark.parametrize("asked", [2, 10, 20])
+def test_the_pace_of_the_file_is_the_pace(project, asked):
+    edit(project, 'enabled = false\naccept_terms = ""', 'enabled = true\naccept_terms = "2026-12-01"')
+    edit(project, "requests_per_second = 5", f"requests_per_second = {asked}")
+    made = build("deribit", load_settings(project / "config.toml"))
+    assert isinstance(made, DeribitProvider)
+    assert [client._interval for client in (made._http, made._history)] == [pytest.approx(1 / asked)] * 2
 
 
 SECRET_URL = "BTC-https://name:word@example.invalid/page?key=hidden"

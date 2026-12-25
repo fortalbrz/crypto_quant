@@ -1577,11 +1577,13 @@ USDC.
   without the index, `index_price` is empty and a gap says so.
 - `.trades(scope: str, start: datetime, end: datetime) -> Batch`: all options of one coin and settlement: `"BTC"`, `"ETH"`,
   `"BTC_USDC"` or `"ETH_USDC"`. Rows of `trades`; a block trade is available 8 hours after it happened. A window that starts more
-  than 24 hours ago is read from the history host. When the venue has switched that host off, the older part is a gap `retired` and
-  the last day still comes from the main host. Pages that stop short leave one gap from the last stamp read to the end.
+  than 24 hours ago is read from the history host. What that host does not give does not cost the last day: the older part is a gap
+  (`retired` when the venue has switched the host off, `empty` when it has no trade, else the reason of the failure) and the last day
+  is read from the main host. After a refusal (`geo`, `rate_limit`) nothing else is asked. Pages that stop short leave one gap from
+  the last stamp read to the end. Rows that cannot be read leave a gap for each stretch in which they may lie.
 
 Whether the history host answers for USDC, and from which day, is not known yet: an empty answer is a gap `empty` and a failure a
-gap with its reason, for that half only.
+gap with its reason, for that half only; the last day comes from the main host either way.
 
 **`parse_option(name: str) -> OptionName`**
 
@@ -1601,7 +1603,8 @@ assert named.expiry == datetime(2027, 1, 5, 8, tzinfo=UTC)
 
 **`PER_SECOND`**
 
-The requests in a second to each host at most, below the limit of the venue; `[http] requests_per_second` can only be lower in effect.
+The requests in a second that the venue allows. The pace to each host is `[http] requests_per_second` (5 as shipped), or this when
+the file asks for more.
 
 A test of these two methods against the venue runs with `pytest -m live` when the variable `CRYPTO_QUANT_TEST_CONFIG` names a file
 in which you accepted the terms.

@@ -7,8 +7,9 @@ in silence, a name that is no option with a warning, and a row that cannot be re
 The premium is in the coin, or in USDC for the other half.
 
 ``www.deribit.com`` keeps the trades of about the last day. A window that starts earlier goes to
-``history.deribit.com``, which the venue has said it will switch off: then what is older than a day is a gap "retired",
-and the last day still comes from the main host.
+``history.deribit.com``, which the venue has said it will switch off: then what is older than a day is a gap "retired".
+Whatever the history does not give, the last day still comes from the main host, unless the venue refused the request
+(a region or a rate limit): a day later the main host has it no more.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import logging
 import math
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import MappingProxyType
@@ -42,9 +43,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-# The venue allows 20 requests a second to the methods used here (research of 2026-12-24, note on market data, 2.2);
-# the plan asks for no more than 5.
-PER_SECOND = 5
+# What the venue allows by default for the methods used here (docs/research/2026-12-24-market-data.md, table of
+# limits). The pace itself is ``[http] requests_per_second``.
+PER_SECOND = 20
 
 _SOURCE = "deribit:rest"
 _WWW = "https://www.deribit.com/api/v2/public/"
@@ -59,6 +60,7 @@ _WWW_KEEPS = timedelta(hours=24)  # the main host keeps the trades of about 25 h
 _BLOCK_DELAY = timedelta(hours=8)  # a block trade may be published this late, with its own stamp (2.6)
 _OI_AGE = timedelta(hours=8)  # public open interest is that of this long ago (2.3)
 _EXPIRY_HOUR = 8  # options expire at 08:00 UTC (2.5)
+_REFUSED = ("geo", "rate_limit")  # after one of these, nobody else is asked for the venue
 _SWITCHED_OFF = "method_switched_off_by_admin"  # what the venue answers for a method that it took away (2.6)
 _GONE = (404, 410)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -295,8 +297,8 @@ class DeribitProvider:
 
         Returns:
             The rows of the table ``trades``, and the gaps: one from the last stamp that was read to the end when the
-            pages stop, "empty" for a stretch for which the venue has no trade at all. Another scope is a
-            ``DataNotFoundError``.
+            pages stop, "empty" for a stretch for which the venue has no trade at all, "error" for each stretch with
+            rows that cannot be read. Another scope is a ``DataNotFoundError``.
         """
         halves = {half.name: half for coin in _COINS for half in (_Half(coin, one) for one in _SETTLEMENTS)}
         if not (isinstance(scope, str) and scope in halves):
@@ -310,58 +312,63 @@ class DeribitProvider:
         return tape.batch()
 
     def _read(self, tape: _Tape, low: datetime, high: datetime) -> None:
-        """Ask the host that holds the window, and the main one for what a retired history leaves."""
+        """Ask the host that holds the window, and the main one for what the history does not give."""
         cut = self._http.clock.now() - _WWW_KEEPS
         if low >= cut:
-            failed = self._pages(self._http, _WWW, tape, tape.first, tape.stop)
-            if failed:
-                tape.lost(failed, low, high)
-            elif not tape.answered:
+            self._recent(tape, tape.first, low, high)
+            return
+        history = self._pages(self._history, _HISTORY, tape, tape.first)
+        failed = history.failed
+        if failed is None and (history.answered or high <= cut):
+            if not history.answered:
                 tape.empty(low, high)
             return
-        failed = self._pages(self._history, _HISTORY, tape, tape.first, tape.stop)
-        if not failed:
-            if not tape.answered:
-                tape.empty(low, high)
-            return
-        fetched = failed.fetched
-        message = _error(fetched).get("message")
-        if not (fetched.status in _GONE or fetched.unknown_host or message == _SWITCHED_OFF):
+        if failed is not None and failed.reason in _REFUSED:
             tape.lost(failed, low, high)
             return
-        split = max(failed.cursor, min(_millis(cut), tape.stop))
-        later = None
-        reached = not fetched.unknown_host
-        if split < tape.stop:
-            tape.answered = False
-            later = self._pages(self._http, _WWW, tape, split, tape.stop)
-            reached = reached or tape.reached
-        elif not reached:
+        retired = failed is not None and (
+            failed.fetched.status in _GONE
+            or failed.fetched.unknown_host
+            or _error(failed.fetched).get("message") == _SWITCHED_OFF
+        )
+        cursor = tape.first if failed is None else failed.cursor
+        # What the main host still has is read now, whatever the history did: a day later it is gone there too.
+        split = max(cursor, min(_millis(cut), tape.stop))
+        later = self._pages(self._http, _WWW, tape, split) if split < tape.stop else None
+        if failed is not None and failed.fetched.unknown_host:
             # A machine without a network sees an unknown host too: only the main host can tell the two apart.
-            probe = self._http.get_json(_WWW + _INDEX, {"index_name": f"{tape.half.coin.lower()}_usd"})
-            reached = probe.status is not None
-            tape.call.downloads += download(probe, 0)
-        if not reached:
-            tape.lost(failed, low, high)
-            return
-        until = max(tape.stamp(failed.cursor, low), min(cut, high))
-        if tape.stamp(failed.cursor, low) < until:
-            detail = _detail(tape.half.name, fetched)
-            logger.warning("gap: %s", detail)
-            tape.call.gaps.append(Gap(tape.stamp(failed.cursor, low), until, "retired", detail))
-        if later:
-            tape.lost(later, until, high)
-        elif split < tape.stop and not tape.answered:
-            tape.empty(until, high)
+            reached = self._reaches(tape) if later is None else later.reached
+            if not reached:
+                tape.lost(failed, low, high)
+                return
+        since = tape.stamp(cursor, low)
+        until = max(since, min(cut, high))
+        if since < until:
+            if failed is None:
+                tape.empty(since, until)
+            else:
+                tape.lost(replace(failed, reason="retired") if retired else failed, low, until)
+        if later is not None:
+            tape.close(later, until, high)
 
-    def _pages(self, client: Http, base: str, tape: _Tape, first: int, stop: int) -> _Failed | None:
-        """Read the trades of ``[first, stop)`` in milliseconds, a page after the other; None when all of them came.
+    def _recent(self, tape: _Tape, first: int, low: datetime, high: datetime) -> None:
+        """Read a window that the main host holds as a whole."""
+        tape.close(self._pages(self._http, _WWW, tape, first), low, high)
+
+    def _reaches(self, tape: _Tape) -> bool:
+        """Whether the main host answers at all."""
+        probe = self._http.get_json(_WWW + _INDEX, {"index_name": f"{tape.half.coin.lower()}_usd"})
+        tape.call.downloads += download(probe, 0)
+        return probe.status is not None
+
+    def _pages(self, client: Http, base: str, tape: _Tape, first: int) -> _Read:
+        """Read the trades from ``first`` in milliseconds to the end of the window, a page after the other.
 
         The next page starts at the last stamp of the page before, because several trades share a millisecond: the
         rows that come again are told by their id.
         """
-        cursor = first
-        tape.reached = False
+        cursor, stop = first, tape.stop
+        answered = reached = False
         while True:
             params = {
                 "currency": tape.half.currency,
@@ -372,26 +379,35 @@ class DeribitProvider:
                 "sorting": "asc",
             }
             fetched = client.get_json(base + _TRADES, params)
-            tape.reached |= fetched.status is not None
+            reached |= fetched.status is not None
             tape.call.clocks(fetched)
             result = _result(fetched)
             rows = result.get("trades") if isinstance(result, dict) else None
             more = result.get("has_more") if isinstance(result, dict) else None
             if not (isinstance(rows, list) and isinstance(more, bool)):
                 tape.call.downloads += download(fetched, 0)
-                return _Failed(fetched, cursor, fetched.reason or "error")
-            stamps = [
-                row["timestamp"]
-                for row in rows
-                if isinstance(row, dict) and type(row.get("timestamp")) is int and cursor <= row["timestamp"] < stop
-            ]
-            tape.call.downloads += download(fetched, tape.take(rows, cursor, stop, fetched.received_at))
+                tape.bound(cursor + 1)
+                return _Read(_Failed(fetched, cursor, fetched.reason or "error"), answered, reached)
+            stamps = [row["timestamp"] for row in rows if isinstance(row, dict) and type(row.get("timestamp")) is int]
+            inside = [stamp for stamp in stamps if cursor <= stamp < stop]
+            later = next((stamp for stamp in inside if stamp > cursor), None)
+            if later is not None:
+                tape.bound(later + 1)  # a row without a stamp that ended the page before lies before it
+            new, seen = tape.take(rows, cursor, fetched.received_at)
+            answered |= seen
+            tape.call.downloads += download(fetched, new)
+            # Nothing comes after the last page, whatever its order: then nothing is missing.
+            if not more:
+                return _Read(None, answered, reached)
+            ordered = stamps == sorted(stamps)
             # A trade at the end of the window is the last one, as they come in order.
-            if not more or any(isinstance(row, dict) and row.get("timestamp") == stop for row in rows):
-                return None
-            if not stamps or stamps != sorted(stamps) or stamps[-1] <= cursor:
-                return _Failed(fetched, cursor, "error", "the pages do not advance")
-            cursor = stamps[-1]
+            if ordered and stop in stamps:
+                return _Read(None, answered, reached)
+            if not (ordered and inside and inside[-1] > cursor):
+                tape.bound(cursor + 1)
+                wrong = "the pages do not advance"
+                return _Read(_Failed(fetched, cursor, "error", wrong), answered, reached)
+            cursor = inside[-1]
 
 
 @dataclass(frozen=True)
@@ -404,6 +420,14 @@ class _Failed:
     wrong: str = ""
 
 
+class _Read(NamedTuple):
+    """What the pages of one host gave."""
+
+    failed: _Failed | None  # None when every trade from the first stamp on came
+    answered: bool  # the venue had a trade of the window, of whatever coin
+    reached: bool  # a request got an answer
+
+
 @dataclass
 class _Tape:
     """The trades of one call."""
@@ -414,20 +438,18 @@ class _Tape:
     call: _Call
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)  # by the id of the trade
     broken: dict[str, tuple[int, int]] = field(default_factory=dict)  # where each unreadable row may lie
-    answered: bool = False  # the venue had a trade, of whatever coin
-    reached: bool = False  # a request of the last read got an answer
 
-    def take(self, rows: list[Any], cursor: int, stop: int, now: datetime) -> int:
-        """Keep the trades of one page; how many are new."""
-        before = len(self.rows)
-        spans = _spans(rows, cursor, stop)
+    def take(self, rows: list[Any], cursor: int, now: datetime) -> tuple[int, bool]:
+        """Keep the trades of one page; how many are new, and whether it held a trade of the window."""
+        before, answered = len(self.rows), False
+        spans = _spans(rows, cursor, self.stop)
         for number, row in enumerate(rows):
             entry = row if isinstance(row, dict) else {}
             trade_id, name = entry.get("trade_id"), entry.get("instrument_name")
             stamp = entry.get("timestamp")
             if type(stamp) is int and (stamp == self.stop or 0 <= stamp < self.first):
                 continue  # not of this window
-            self.answered = True
+            answered = True
             if isinstance(trade_id, str) and trade_id in self.rows:
                 continue
             if isinstance(name, str) and not self.half.holds(name, self.call.unknown):
@@ -436,12 +458,19 @@ class _Tape:
             try:
                 if is_text(trade_id) and isinstance(name, str) and inside:
                     self.rows[cast("str", trade_id)] = _trade(cast("str", trade_id), name, entry, self.half, now)
+                    self.broken.pop(cast("str", trade_id), None)  # it could not be read the first time
                     continue
             except (TypeError, ValueError, ArithmeticError, SchemaError):
                 pass
             label = trade_id if is_text(trade_id) else f"{cursor}/{number}"
             self.broken[cast("str", label)] = (stamp, stamp + 1) if inside else spans[number]
-        return len(self.rows) - before
+        return len(self.rows) - before, answered
+
+    def bound(self, high: int) -> None:
+        """No unreadable row of the pages so far lies at or after ``high``: that stretch is read, or has its gap."""
+        for label, (low, end) in self.broken.items():
+            if end > high:
+                self.broken[label] = (min(low, high - 1), high)
 
     def stamp(self, cursor: int, low: datetime) -> datetime:
         """The instant of a cursor; the start of the window as it was asked, before the first page."""
@@ -453,6 +482,13 @@ class _Tape:
         start = max(low, self.stamp(failed.cursor, low))
         self.call.gaps.append(Gap(start, max(start, high), failed.reason, detail))
 
+    def close(self, read: _Read, low: datetime, high: datetime) -> None:
+        """The gap of a last read, which nothing else can make good."""
+        if read.failed is not None:
+            self.lost(read.failed, low, high)
+        elif not read.answered:
+            self.empty(low, high)
+
     def empty(self, low: datetime, high: datetime) -> None:
         detail = f"{self.half.name}: the venue has no trade in this window"
         logger.warning("gap: %s", detail)
@@ -460,9 +496,17 @@ class _Tape:
 
     def batch(self) -> Batch:
         if self.broken:
-            start = _EPOCH + min(low for low, _ in self.broken.values()) * _MILLISECOND
-            end = _EPOCH + max(high for _, high in self.broken.values()) * _MILLISECOND
-            self.call.gaps.append(_unread(self.half.name, list(self.broken), start, end))
+            joined: list[tuple[int, int]] = []
+            for low, high in sorted(self.broken.values()):
+                if joined and low <= joined[-1][1]:
+                    joined[-1] = (joined[-1][0], max(joined[-1][1], high))
+                else:
+                    joined.append((low, high))
+            detail = _unreadable(self.half.name, list(self.broken))
+            logger.warning("gap: %s", detail)  # once, however many stretches
+            self.call.gaps += [
+                Gap(_EPOCH + low * _MILLISECOND, _EPOCH + high * _MILLISECOND, "error", detail) for low, high in joined
+            ]
         self.call.warn()
         frame = conform("trades", pd.DataFrame(list(self.rows.values()))) if self.rows else empty_frame("trades")
         return Batch(frame, tuple(self.call.gaps), tuple(self.call.downloads))
@@ -472,6 +516,9 @@ def _spans(rows: list[Any], first: int, stop: int) -> list[tuple[int, int]]:
     """Where each row of a page may lie, in milliseconds: from the stamp read before it to the one read after it."""
     read = [row.get("timestamp") if isinstance(row, dict) else None for row in rows]
     stamps = [stamp if type(stamp) is int and first <= stamp < stop else None for stamp in read]
+    known = [stamp for stamp in stamps if stamp is not None]
+    if known != sorted(known):  # then a neighbour says nothing
+        return [(first, stop)] * len(rows)
     lows, highs, low, high = [], [], first, stop
     for stamp in stamps:
         lows.append(low)
@@ -518,8 +565,12 @@ def _failed(half: str, fetched: Fetched, start: datetime, end: datetime, reason:
     return Gap(start, end, reason, detail)
 
 
+def _unreadable(half: str, names: list[str]) -> str:
+    return f"{half}: {len(names)} rows cannot be read and are left out: {listed(names)}"
+
+
 def _unread(half: str, names: list[str], start: datetime, end: datetime) -> Gap:
-    detail = f"{half}: {len(names)} rows cannot be read and are left out: {listed(names)}"
+    detail = _unreadable(half, names)
     logger.warning("gap: %s", detail)
     return Gap(start, end, "error", detail)
 
