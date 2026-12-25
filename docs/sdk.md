@@ -1406,7 +1406,8 @@ Providers by name. The registry builds one only when you allow it, and it keeps 
 What the registry knows of a provider without building it.
 
 - `factory` makes the provider from its TOML table, the [`Env`](#crypto_quantconfigsecrets) and the
-  [`HttpLimits`](#crypto_quantprovidersbase) of the file. It sees no other table.
+  [`HttpLimits`](#crypto_quantprovidersbase) of the file. It sees no other table. A factory takes `(table, env, limits)`; one
+  with other arguments is a `TypeError`.
 - `licences` has one [`Licence`](#crypto_quantlicence) for each family of endpoints. An empty mapping is refused.
 - `needs_terms` says that you have to accept terms. `tables` names the tables that it fills.
 - `keys` are the [`Key`](#crypto_quantconfigschema) entries of its table `[providers.<name>]`, named by texts. Their fields must
@@ -1441,8 +1442,8 @@ that date for you. An unknown name, a missing licence and keys that break the ru
 
 **`schema_for(data: Mapping[str, Any], schema: Schema = SCHEMA) -> Schema`**
 
-The schema with the tables of the plugins that the data of a file names. `load_settings` and `doctor` call it, and only when the file
-has a table `[providers.<name>]` that the schema does not know, so plugin code is not imported at every start. A name that no plugin has
+The schema with the tables of the plugins that the data of a file names. `load_settings`, `doctor` and `config show` call it, and only when
+the file has a table `[providers.<name>]` that the schema does not know, so plugin code is not imported at every start. A name that no plugin has
 is an unknown table.
 
 A plugin that is installed but cannot be used (it cannot be loaded, also when loading it ends in `SystemExit`, gives no `ProviderEntry`, or has keys that break the rule above)

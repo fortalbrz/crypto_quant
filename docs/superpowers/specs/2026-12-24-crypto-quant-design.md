@@ -1243,7 +1243,7 @@ shipped value; the tables `[providers.okx]` and `[fees.<venue>]`.
   max_daily_cost` for the costs of a day and `[execution.kyberswap] max_gas_usd` for one transaction, `"unset"` until the user
   gives them (11.3, 12.3); who does not swap writes 0 or leaves the table out. Each is checked before the money is spent. The
   sums are in the limit store, for all processes of the machine, and survive a restart.
-- **A wait that a venue asks for is held for `[http] max_hold_s` (86400) at most.** A longer `Retry-After` counts as this: an
+- **A wait that a venue asks for is held for `[http] max_hold_s` (86400) at most.** A longer `Retry-After` is held for this time only: an
   absurd value would otherwise shut a source off until the process ends. It is not below `max_wait_s`, the longest wait that
   a call still waits for. [default]
 - **An option may replace a value for one call**, inside the same bounds, and the result records the value that was used.

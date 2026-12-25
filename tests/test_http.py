@@ -1019,3 +1019,9 @@ def test_a_test_cannot_reach_the_network(blocked_requests):
 def test_live_tests_are_left_out_unless_asked(pytestconfig):
     assert [mark for mark in pytestconfig.getini("markers") if mark.startswith("live:")]
     assert "not live" in " ".join(pytestconfig.getini("addopts"))
+
+
+@pytest.mark.parametrize("seconds", [604801, 1e300, float("inf"), float("nan")])
+def test_a_max_hold_s_that_no_wait_can_have_is_refused(seconds):
+    with pytest.raises(ValueError, match="max_hold_s"):
+        Http(Clock(), replace(SHIPPED, max_hold_s=seconds))

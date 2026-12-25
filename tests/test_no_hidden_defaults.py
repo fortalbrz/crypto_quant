@@ -1,6 +1,9 @@
 """No default hides in the code: a number that stands there is listed here with the reason why it is no setting.
 
 Seen are the assignments outside functions and the defaults of parameters. A number inside a function is not.
+
+Forms that the scan does not see: ``a = a or 5``, ``t.get("retries", 5)`` and ``self.t = 5`` inside a function;
+``-1``, ``float("5")``, the arguments of a decorator, ``+=``, and a class inside a function.
 """
 
 from __future__ import annotations

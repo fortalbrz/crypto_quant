@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -35,7 +36,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from http.cookiejar import DefaultCookiePolicy
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urljoin
 
 import requests
@@ -45,6 +46,7 @@ from urllib3.util import parse_url
 
 from crypto_quant import __version__
 from crypto_quant._redact import clean
+from crypto_quant.config.schema import SCHEMA
 from crypto_quant.models import Clock, Download, GapReason
 from crypto_quant.providers._limit import Adapter, SlowError, Try, current
 from crypto_quant.providers.base import HttpLimits
@@ -57,6 +59,7 @@ _GEO = (403, 451)
 _RATE = (418, 429)
 _PIECE = 64 * 1024  # bytes read at once
 _NETWORK = (OSError, HTTPError)  # what requests and urllib3 raise; the errors of requests are OSErrors
+_MAX_HOLD = SCHEMA.tables["http"]["max_hold_s"].maximum  # limits made by hand have not been checked
 
 
 class _LargeError(Exception):
@@ -88,7 +91,7 @@ class Http:
     A wait that a venue asks for with a 429 or 418, or in the ``Retry-After`` of a 503, holds for all calls of all
     threads as soon as the headers are there. Until it has passed, a call gives a "rate_limit" gap without a request,
     unless a call is about to try again and the wait is at most ``max_wait_s``: then the others wait with it. A wait
-    longer than ``max_hold_s`` counts as that.
+    longer than ``max_hold_s`` is held for that time only.
     """
 
     def __init__(
@@ -116,11 +119,13 @@ class Http:
             timer: Seconds that pass, from any start.
 
         Raises:
-            ValueError: A pace is not above zero.
+            ValueError: A pace is not above zero, or ``max_hold_s`` is not finite or above the bound of the schema.
         """
         paces = [limits.requests_per_second, *([] if venue_per_second is None else [venue_per_second])]
         if not all(pace > 0 for pace in paces):
             raise ValueError(f"requests_per_second and venue_per_second must be above zero: {paces}")
+        if not (math.isfinite(limits.max_hold_s) and limits.max_hold_s <= cast("float", _MAX_HOLD)):
+            raise ValueError(f"max_hold_s must be finite and at most {_MAX_HOLD}: {limits.max_hold_s}")
         self.clock = clock
         self.limits = limits
         self.session = requests.Session() if session is None else session
@@ -263,7 +268,7 @@ class Http:
         while True:
             left, closed = self._left()
             if left:
-                if closed or left > self.limits.max_wait_s:
+                if closed:
                     raise _HeldError(left)
                 self._pause(left, now)
                 continue
