@@ -1383,11 +1383,18 @@ a name that is taken is skipped with a warning.
 **`build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None, *, today: date | None = None) -> Source`**
 
 Makes a provider by name. Without `entries` it looks in the built-in providers first, then loads the code of the plugin of that
-name only: building one provider runs no other plugin. An unknown name lists the installed names without loading them. It checks, in this order: the table `[providers.<name>]`, `enabled = true`,
-the date in `accept_terms` where there are terms, then the licences.
-The date is written `YYYY-MM-DD` and is not later than `today`; None means the local date, as for the check of a file. The first three raise `ProviderDisabledError`, whose message says
-what to write. Only you may accept terms: no tool writes that date for you. An unknown name, a missing licence and keys that break the
-rule above raise `ConfigError`.
+name only: building one provider runs no other plugin. An unknown name lists the installed names without loading them.
+
+It checks, in this order:
+
+1. the table `[providers.<name>]` is there;
+2. it says `enabled = true`;
+3. where there are terms, `accept_terms` holds a date, written `YYYY-MM-DD`, that is not later than `today` (None means the local
+   date, as for the check of a file);
+4. every family of the provider has a licence.
+
+A failure of 1, 2 or 3 raises `ProviderDisabledError`, whose message says what to write. Only you may accept terms: no tool writes
+that date for you. An unknown name, a missing licence and keys that break the rule above raise `ConfigError`.
 
 **`schema_for(data: Mapping[str, Any], schema: Schema = SCHEMA) -> Schema`**
 

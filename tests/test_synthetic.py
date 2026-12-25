@@ -360,6 +360,16 @@ def test_funding_has_one_stamp_for_each_interval(provider, specs):
     assert frame[["rate", "ref_price"]].notna().all().all()
 
 
+@pytest.mark.parametrize("asset", ["AAA", "BBB", "CCC"])
+def test_funding_is_on_the_mark_that_was_known_at_its_stamp(asset, provider, specs):
+    one = spec(specs, f"perp:{asset}USDX")
+    funding = provider.funding(one, D0, NOW).frame
+    mark = provider.bars(one, "mark", "1h", D0, NOW).frame
+    both = funding.merge(mark[["period_end", "close"]], on="period_end")  # no bar while the venue was down
+    assert len(both) >= len(funding) - 1 > 100
+    assert_series_equal(both["ref_price"], both["close"], check_names=False)
+
+
 def schedules(provider, asset):
     frame = provider.instruments().frame
     one = frame[frame["instrument_id"] == f"synthetic:perp:{asset}USDX"].sort_values("valid_from")
@@ -584,6 +594,7 @@ def test_the_mark_of_the_future_carries_the_full_carry(provider, specs):
 LATE = D0 + 91 * DAY
 CLOCKS = {
     "middle of an hour": D0 + 8 * DAY + HOUR / 2,
+    "end of an hour": D0 + 8 * DAY + HOUR * 55 / 60,
     "inside the outage": D0 + 10 * DAY + 6 * HOUR + HOUR / 2,
     "inside a funding interval": D0 + 30 * DAY + 10 * HOUR,
     "before an option expires": D0 + 60 * DAY - HOUR / 2,

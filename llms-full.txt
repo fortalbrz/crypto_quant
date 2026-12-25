@@ -370,7 +370,7 @@ Probe(start, end, interval, spec, asset_id, series_id, open_interest_interval)  
 ProviderEntry(factory(table, env), licences, needs_terms, tables, keys, probe, network=True)    frozen
 providers() -> Mapping[name, ProviderEntry]     built in (synthetic) and entry points of group "crypto_quant.providers"; a plugin
   that fails to load, is no ProviderEntry, takes a taken name or is named "*" is skipped with a warning
-build(name, settings, entries=None, today=None) -> Source    loads only the plugin of that name. A provider with network, terms
+build(name, settings, entries=None, *, today=None) -> Source    loads only the plugin of that name. A provider with network, terms
   or keys needs [providers.<name>], enabled = true, with needs_terms a date YYYY-MM-DD in accept_terms, not after today (typed by
   the user, never by a tool), then a Licence for every family. Not allowed: ProviderDisabledError. Unknown name, no licence, keys
   that are no Key named by a text, or without protected enabled (bool) / accept_terms (date) without choices: ConfigError.
