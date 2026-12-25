@@ -121,7 +121,7 @@ def _plugins(
             continue
         try:
             entry = point.load()
-        except Exception as error:  # whatever the code of somebody else raises
+        except (Exception, SystemExit) as error:  # whatever the code of somebody else raises, also an exit
             why = f"it cannot be loaded: {type(error).__name__}: {error}"
         else:
             if isinstance(entry, ProviderEntry):
@@ -302,7 +302,13 @@ def build(
     if entry is None:
         known = sorted({*(_installed_names() if entries is None else entries)} - {name})
         raise ConfigError(f"there is no provider {name!r}; known: {', '.join(known) or 'none'}.")
-    standing = _standing(name, entry, settings, today or date.today())
+    table = _table_for_factory(name, entry, settings, today or date.today())
+    return entry.factory(table, settings.env)
+
+
+def _table_for_factory(name: str, entry: ProviderEntry, settings: Settings, today: date) -> Mapping[str, Any]:
+    """The table that the factory of a provider gets; a refusal of ``build`` that comes before the factory is raised."""
+    standing = _standing(name, entry, settings, today)
     if standing.refusal:
         raise ProviderDisabledError(standing.refusal)
     licences = entry.licences
@@ -310,4 +316,4 @@ def build(
         isinstance(licences, Mapping) and licences and all(isinstance(item, Licence) for item in licences.values())
     ):
         raise ConfigError(f"the provider {name!r} has no licence for each of its sources, so it cannot be used.")
-    return entry.factory(standing.table, settings.env)
+    return standing.table

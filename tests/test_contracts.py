@@ -766,3 +766,54 @@ def test_no_window_is_asked_twice_when_the_cuts_are_the_same():
 
 def test_open_interest_is_not_asked_for_a_spot():
     assert not [name for name in names(SYNTHETIC, probe_of("spot:AAAUSDX")) if name.startswith("open_interest")]
+
+
+# The row of the switch itself: its gap may be worded with either interval, before or after the stamp.
+
+DOWN = D0 + 30 * DAY  # BBB: the last row of the 8 h interval; 4 h after it
+UP = D0 + 31 * DAY  # made here: 8 h after it
+
+
+class BackToEightHours(SyntheticProvider):
+    """BBB, with funding every 8 h again after ``UP``."""
+
+    def funding(self, spec, start, end):
+        def slower(frame):
+            later = frame["period_end"] > UP
+            frame = frame[~later | (frame["period_end"].dt.hour % 8 == 0)].copy()
+            frame.loc[frame["period_end"] > UP, "interval_h"] = 8
+            return frame
+
+        return rows_changed(super().funding(spec, start, end), slower)
+
+
+def without_switch(stamp, before, after, source=SyntheticProvider):
+    """Funding without the row of ``stamp``, with a gap from ``before`` hours before it to ``after`` hours after."""
+
+    class Without(source):
+        def funding(self, spec, start, end):
+            batch = super().funding(spec, start, end)
+            batch = rows_changed(batch, lambda frame: frame[frame["period_end"] != stamp])
+            if not start <= stamp < end:
+                return batch
+            gap = Gap(max(stamp - before * HOUR, start), min(stamp + after * HOUR, end), "empty")
+            return replace(batch, gaps=(*batch.gaps, gap))
+
+    return Without(WORLD, Fixed(CLOCK))
+
+
+SWITCH_PROBE = probe_of("perp:BBBUSDX", D0 + 29 * DAY, D0 + 32 * DAY)
+WORDINGS = {"[t-8h, t)": (8, 0), "[t-4h, t)": (4, 0), "[t, t+4h)": (0, 4), "[t, t+8h)": (0, 8)}
+SWITCHES = {"8 h to 4 h": (DOWN, SyntheticProvider), "4 h to 8 h": (UP, BackToEightHours)}
+ODD |= {
+    f"the row of the switch from {switch} missing, {wording}": (without_switch(stamp, *hours, source), SWITCH_PROBE)
+    for switch, (stamp, source) in SWITCHES.items()
+    for wording, hours in WORDINGS.items()
+}
+ODD["funding from 4 h to 8 h"] = (BackToEightHours(WORLD, Fixed(CLOCK)), SWITCH_PROBE)
+
+
+@pytest.mark.parametrize(("stamp", "source"), SWITCHES.values(), ids=SWITCHES)
+def test_a_lost_row_of_a_switch_is_found_and_named_by_its_stamp(stamp, source):
+    detail = failures(without_switch(stamp, 0, 0, source), SWITCH_PROBE)["funding.gap_is_reported"]
+    assert f"no row from {stamp.isoformat()} to {stamp.isoformat()} " in detail

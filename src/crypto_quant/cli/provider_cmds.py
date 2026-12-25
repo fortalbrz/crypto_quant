@@ -151,6 +151,7 @@ def _test(name: str | None, config: Path | None, as_json: bool) -> tuple[dict[st
             try:
                 refusal = registry._standing(provider, entry, settings, today).refusal
                 if not refusal:
+                    registry._table_for_factory(provider, entry, settings, today)  # no note for what `build` refuses
                     if entry.network:  # before the factory: it may already ask
                         _announce(provider, as_json, stdout)
                     source = registry.build(provider, settings, {provider: entry}, today=today)

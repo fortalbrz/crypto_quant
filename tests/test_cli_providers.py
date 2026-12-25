@@ -296,3 +296,50 @@ def test_the_network_note_goes_out_before_the_first_request(flags, project, plug
     note = "good is asked over the network"
     assert events.index(note) < events.index("the first request")
     assert (note in result.stderr, note in result.stdout) == (bool(flags), not flags)
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",)], ids=["text", "json"])
+def test_no_network_note_for_a_provider_without_a_licence(flags, project, plugins, made):
+    plugins(good=made.entry(licences={}))
+    allow(project, "good")
+    result = run("providers", "test", "good", *flags)
+    assert "no licence" in result.stdout
+    assert "over the network" not in result.output
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",)], ids=["text", "json"])
+def test_no_network_note_for_a_provider_whose_table_was_not_checked(flags, project, plugins, made):
+    plugins(good=made.entry(keys={"other": Key("str", "text")}))
+    allow(project, "good")
+    result = run("providers", "test", "good", *flags)
+    assert result.exit_code == 1, result.output
+    assert "over the network" not in result.output
+
+
+class Exits:
+    name = "leaves"
+
+    def __init__(self, raised):
+        self.raised = raised
+
+    def load(self):
+        raise self.raised
+
+
+@pytest.mark.parametrize(
+    "command", [("providers", "list"), ("providers", "test"), ("config", "show"), ("doctor", "--check")]
+)
+def test_a_plugin_that_exits_when_it_is_loaded_ends_no_command(command, project, monkeypatch):
+    monkeypatch.setattr(registry, "entry_points", lambda *, group: [Exits(SystemExit("bye now"))])
+    allow(project, "leaves")
+    result = run(*command)
+    assert result.exit_code in {0, 1}, result.output
+    assert "bye now" not in str(result.exception)
+    if command[0] == "providers":
+        assert "leaves" in result.output
+
+
+def test_an_interrupt_while_a_plugin_is_loaded_still_passes(monkeypatch):
+    monkeypatch.setattr(registry, "entry_points", lambda *, group: [Exits(KeyboardInterrupt())])
+    with pytest.raises(KeyboardInterrupt):
+        registry.providers()

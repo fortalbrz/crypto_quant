@@ -424,7 +424,7 @@ Checks: schema (conform), has_rows (a row for the window of the probe; gaps in t
   pit="seen"), inside_window, split_equals_whole (rows exact, without retrieved_at, first_seen_at, available_at of "seen"; what
   the whole calls missing, with its reason, the parts must too, except stretches shorter than one interval (1 h without one); a
   part may name more), gap_is_reported (bars, funding, open_interest: every stretch without rows longer than an interval lies in
-  gaps, which for a bar reach its end; gaps without length do not count; funding measured by interval_h of the later row; the
+  gaps, which for a bar reach its end; gaps without length do not count; funding measured by interval_h of the later row (a gap for the row of a switch may use either interval); the
   running funding interval excepted; snapshots without rows need a gap), source_named ("provider:family" with a licence), empty_is_not_an_error (before the listing: no
   row, a gap), naive_time_refused (CryptoQuantError or ValueError); and source.licence_record (URL, date not after today in UTC+14).
   `providers test` adds a failed source.tables for a table that the entry declares and no check asked for.

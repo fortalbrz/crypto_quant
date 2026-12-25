@@ -1417,7 +1417,7 @@ The schema with the tables of the plugins that the data of a file names. `load_s
 has a table `[providers.<name>]` that the schema does not know, so plugin code is not imported at every start. A name that no plugin has
 is an unknown table.
 
-A plugin that is installed but cannot be used (it cannot be loaded, gives no `ProviderEntry`, or has keys that break the rule above)
+A plugin that is installed but cannot be used (it cannot be loaded, also when loading it ends in `SystemExit`, gives no `ProviderEntry`, or has keys that break the rule above)
 does not make the file invalid, so one broken plugin does not stop the others or any command. Its keys in the schema are None: the
 table is not checked, `load_settings` logs one warning with the reason, `doctor` reports it and leaves the table as it is, and only
 `build` of that provider refuses. `doctor` has no value of its own for a key of a plugin: a missing one is left to you.
@@ -1608,7 +1608,7 @@ future.
   interval (one hour for a table without one). So one gap for each missing row passes, and so does one long gap.
 - The interval of the stretches is `probe.interval` for bars, `probe.open_interest_interval` for open interest (None: not checked)
   and `interval_h` for funding. **`interval_h` of a funding row is the interval that ends at its `period_end`**, so a stretch is
-  measured by the later of its two rows. The funding interval that still runs at the clock of the source needs no gap.
+  measured by the later of its two rows; where the interval changes, a gap for the row of the switch may use either interval. The funding interval that still runs at the clock of the source needs no gap.
 - A gap for a missing bar reaches to the end of that bar, `period_start + interval`, or to the end of the window. A gap without
   length covers no missing row; it is enough only for a snapshot without rows.
 - `period_end` of funding is the nominal stamp of the schedule, and the stamps are compared exactly; the late stamp of a venue

@@ -379,7 +379,8 @@ def _missing(ask: _Ask, asked: str, rows: pd.DataFrame, probe: base.Probe) -> li
         one, other = times[number], times[number + 1]
         width = widths[number + 1]  # the interval that ends at the later row
         if other - one > width:
-            found.append((one + width, one + (other - one - tick) // width * width))
+            # Where the interval changes, the first missing row may still follow the earlier one.
+            found.append((min(one + widths[number], other - width), other - width))
     last, width = times[-1], widths[-1]
     after = (end - last - tick) // width
     first = last + width
