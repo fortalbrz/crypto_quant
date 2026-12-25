@@ -23,6 +23,7 @@ Other guides: [every command](cli.md), [the Python SDK](sdk.md), [every configur
   - [Install](#install), [update later](#update-later)
   - [First configuration](#first-configuration)
   - [Basic use of the command line](#basic-use-of-the-command-line)
+  - [Test the data providers](#test-the-data-providers)
   - [A first Python script](#a-first-python-script)
   - [Problems and solutions](#problems-and-solutions)
 - [Planned](#planned)
@@ -320,6 +321,28 @@ uv run crypto-quant doctor --config research.toml
 ```
 
 Git ignores `config.toml`, but not a file with another name. Keep such a file outside the checkout, or do not commit it.
+
+### Test the data providers
+
+One provider ships: `synthetic`, an invented market that needs no network and no account.
+
+```bash
+uv run crypto-quant providers list
+```
+
+```
+| name      | tables                                                                                 | enabled | terms      | network |
+|-----------|----------------------------------------------------------------------------------------|---------|------------|---------|
+| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed | no      |
+```
+
+This runs the checks that every provider has to pass, and ends with exit code 0 when all pass:
+
+```bash
+uv run crypto-quant providers test synthetic
+```
+
+More: [`providers test`](cli.md#providers-test), [check a provider of your own](sdk.md#test-your-own-provider).
 
 ### A first Python script
 
@@ -727,18 +750,6 @@ The milestones are in the order of the work. Names and options can still change.
 
 Do not add the tables of a later milestone to your file now: this version refuses them. Each version brings its own tables, and
 `doctor` will bring your file up to date.
-
-#### M0b: store, licences and a synthetic market
-
-An invented market to test with, without the network, and a record of the data that was asked for. The
-[store for dated data](sdk.md#crypto_quantstorage) and the [record of what each source allows](sdk.md#crypto_quantlicence)
-exist already.
-
-```text
-planned: M0b - not available yet
-crypto-quant providers list
-crypto-quant test providers synthetic
-```
 
 #### M0c: recorder and first real data
 

@@ -43,13 +43,18 @@ uv run crypto-quant config show       # the values of your file
 uv run crypto-quant config diff       # where they differ from the shipped profile
 uv run crypto-quant config profile    # the shipped profile, which holds the defaults
 uv run crypto-quant doctor --check    # change nothing; exit code 1 or 3 for a problem
+uv run crypto-quant providers list    # the data providers and what your file says about them
+uv run crypto-quant providers test    # the contract checks of every provider that is allowed
 ```
 
 `init --defaults` writes the shipped profile without questions. Every key is explained in the
 [configuration reference](docs/configuration.md).
 
 From Python, you can also [store dated tables](docs/sdk.md#crypto_quantstorage) on your disk and
-[record what was fetched and what is missing](docs/sdk.md#crypto_quantcoverage); no command and no source fills them yet.
+[record what was fetched and what is missing](docs/sdk.md#crypto_quantcoverage). You can
+[write a data provider of your own](docs/sdk.md#write-a-provider-of-your-own); one provider ships, an
+[invented market](docs/sdk.md#crypto_quantproviderssynthetic) to test with, and no command fills the tables. The
+[contract checks](docs/sdk.md#crypto_quanttesting) say whether a provider of yours keeps the rules.
 
 **What does not work yet:** market data, backtests, studies, charts, the API, paper trading and every kind of order.
 Only the mode `paper` is accepted, and this version cannot send any order.

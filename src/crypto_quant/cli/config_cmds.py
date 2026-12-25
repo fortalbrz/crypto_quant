@@ -16,7 +16,7 @@ import pandas as pd
 import typer
 
 from crypto_quant import _ui
-from crypto_quant.cli._app import ConfigOption, app, guard, interactive
+from crypto_quant.cli._app import ConfigOption, JsonOption, app, guard, interactive, print_json
 from crypto_quant.config.doctor import (
     Finding,
     Repair,
@@ -27,7 +27,15 @@ from crypto_quant.config.doctor import (
     repair,
     write_with_backup,
 )
-from crypto_quant.config.loader import ConfigInvalidError, load_settings, locate, profile_text, read_document, target
+from crypto_quant.config.loader import (
+    ConfigInvalidError,
+    _with_plugins,
+    load_settings,
+    locate,
+    profile_text,
+    read_document,
+    target,
+)
 from crypto_quant.config.reference import differences, plain
 from crypto_quant.config.schema import SCHEMA, Issue, validate
 from crypto_quant.config.wizard import (
@@ -55,8 +63,6 @@ DEMO_EXPLAINED = (
 config_app = typer.Typer(help="Look at the configuration.", no_args_is_help=True)
 app.add_typer(config_app, name="config")
 
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON document.")]
-
 
 @app.command()
 def init(
@@ -77,7 +83,7 @@ def show(config: ConfigOption = None, as_json: JsonOption = False) -> None:
     with guard():
         settings = load_settings(_located(config, may_offer=not as_json))
     if as_json:
-        _print_json({"source": str(settings.source), "values": plain(settings.values)})
+        print_json({"source": str(settings.source), "values": plain(settings.values)})
         return
     rows = [(path, _literal(value)) for path, value, _ in differences(settings.values, {})]
     _ui.info(f"file: {settings.source}")
@@ -91,7 +97,7 @@ def diff(config: ConfigOption = None, as_json: JsonOption = False) -> None:
         settings = load_settings(_located(config, may_offer=not as_json))
         found = differences(settings.values, tomllib.loads(profile_text()))
     if as_json:
-        _print_json([{"key": path, "yours": yours, "shipped": shipped} for path, yours, shipped in found])
+        print_json([{"key": path, "yours": yours, "shipped": shipped} for path, yours, shipped in found])
     elif not found:
         _ui.info("no differences from the shipped profile")
     else:
@@ -248,11 +254,12 @@ def _repair_file(source: Path, *, check: bool) -> None:
     except ConfigInvalidError as error:
         _print_issues("doctor cannot repair a file that is not valid TOML; correct it yourself:", error.issues)
         raise typer.Exit(3) from None
-    result = repair(text, SCHEMA, profile_text())
+    schema = _with_plugins(data, SCHEMA)[0]
+    result = repair(text, schema, profile_text())
     if not result.changes and not result.left:
         _ui.ok("nothing to repair")
         return
-    _print_proposal(result, validate(data, text))
+    _print_proposal(result, validate(data, text, schema))
     if check or not interactive():
         if result.changes and not check:
             _ui.warn("no terminal to ask: nothing was written")
@@ -291,7 +298,7 @@ def _report_json(source: Path) -> None:
         issues = error.issues
     else:
         findings = check_machine(settings)
-    _print_json({"issues": [asdict(issue) for issue in issues], "findings": [asdict(found) for found in findings]})
+    print_json({"issues": [asdict(issue) for issue in issues], "findings": [asdict(found) for found in findings]})
     if issues:
         raise typer.Exit(3)
     if any(finding.status == "problem" for finding in findings):
@@ -329,10 +336,6 @@ def _agreed(source: Path, old: str, new: str) -> bool:
     if not agreed:
         _ui.problem("nothing was written")
     return agreed
-
-
-def _print_json(document: Any) -> None:
-    typer.echo(json.dumps(document, indent=2))  # plain ASCII, so that every pipe can hold it
 
 
 def _literal(value: Any) -> str:

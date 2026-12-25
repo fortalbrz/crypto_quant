@@ -11,8 +11,8 @@ order of the work. What exists today is listed in the
 | Milestone | What it brings | State |
 |---|---|---|
 | M0a | package skeleton, tooling, CI, errors, the TOML configuration, `.env`, `init`, `doctor` | done |
-| M0b | time and instrument model, store, licences, synthetic market, contract tests | next |
-| M0c | Binance and Deribit providers, recorder, timers, charts | planned |
+| M0b | time and instrument model, store, licences, synthetic market, contract tests | done |
+| M0c | Binance and Deribit providers, recorder, timers, charts | next |
 | M1 | free data providers, point-in-time reads, data quality, universe | planned |
 | M2 | ledger, funding and margin, two backtest engines that agree, validation, study protocol | planned |
 | M3a | trend, carry, volatility and tail risk studies, pipelines: release 0.1 | planned |

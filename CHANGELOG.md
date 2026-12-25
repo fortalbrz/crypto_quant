@@ -30,6 +30,19 @@ All notable changes to this project are documented here. The format follows
   outside the years 1 to 9999 and ids of another venue, and `venue` is part of the key of `series` and `asset_daily`.
 - **Coverage** (`crypto_quant.coverage`): what was asked for and what came back (`Coverage`, `subtract`), so that a
   hole in the data is known and never looks like a zero.
+- **Providers** (`crypto_quant.providers`): the protocols of every kind of data, and a registry that builds a provider
+  only when the user allows it, with plugins of the entry-point group `crypto_quant.providers`; `load_settings` and
+  `doctor` accept the table of a plugin that the file names (a plugin that cannot be used leaves the file valid: its table
+  is kept and not checked, and only its use is refused); and `ProviderDisabledError`.
+- **Synthetic market** (`crypto_quant.providers.synthetic`): an invented market (`World`, `SyntheticProvider`), the
+  provider `synthetic`, to test everything with and without the network.
+- **HTTP client of the providers** (private): a failed request is a reason and never an exception; a limited pace,
+  further tries, `Retry-After`, redirects to the same host only, and no `.netrc` password or cookie sent. `requests`
+  and `urllib3` are now dependencies.
+- **Contract suite of data providers** (`crypto_quant.testing`): `data_checks` and `run_checks`, without pytest, and the
+  commands `providers list`, `providers test [NAME]` and `test providers [NAME]`. Error text of a provider is shown without
+  the secrets of its URLs and without the values of `.env` (`Env.redact`), however they are escaped, and only its first
+  4,000 characters.
 - **Documents**: README, architecture and roadmap, and tests that keep the documents in step with the code.
 - **Guides**: [quickstart](docs/quickstart.md), [Python SDK](docs/sdk.md) and [command line](docs/cli.md). Each keeps what works
   today apart from what is planned, and tests run their examples and compare output, options, exit codes and signatures.

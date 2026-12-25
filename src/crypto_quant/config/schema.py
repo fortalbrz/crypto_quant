@@ -93,7 +93,8 @@ class Schema:
     version: int
     root: Mapping[str, Key]
     tables: Mapping[str, Mapping[str, Key]]  # must be present, and complete
-    named: Mapping[str, Mapping[str, Mapping[str, Key]]]  # "providers" -> name -> keys; "*" = any name; may be absent
+    # "providers" -> name -> keys; "*" = any name; may be absent. None for keys: the table is not checked.
+    named: Mapping[str, Mapping[str, Mapping[str, Key] | None]]
     rules: tuple[Callable[[Mapping[str, Any]], Iterable[Issue]], ...] = ()  # across tables, run when all else is valid
 
 
@@ -253,6 +254,8 @@ def _check_file(data: Mapping[str, Any], schema: Schema, today: date) -> Iterato
         known = tuple(name for name in entries if name != "*")
         for name, table in tables.items():
             keys = entries.get(name, entries.get("*"))
+            if name in entries and keys is None:  # nobody can say what it may hold
+                continue
             if keys is None:
                 yield _unknown(name, table, known, (group,))
             elif not isinstance(table, Mapping):

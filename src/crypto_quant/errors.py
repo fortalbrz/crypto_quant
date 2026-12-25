@@ -10,6 +10,7 @@ __all__ = [
     "DataArgumentError",
     "DataNotFoundError",
     "DependencyError",
+    "ProviderDisabledError",
     "SchemaError",
     "StorageError",
 ]
@@ -33,6 +34,10 @@ class ConfigMissingError(ConfigError):
 
 class ConfigExistsError(ConfigError):
     """Something is already where a new file would be written; it is never overwritten."""
+
+
+class ProviderDisabledError(ConfigError):
+    """The user has not allowed a data provider: no table, enabled = false, or terms not accepted."""
 
 
 class DependencyError(CryptoQuantError, ImportError):

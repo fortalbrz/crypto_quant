@@ -69,7 +69,7 @@ assert isinstance(caught, BackendError)
 assert str(caught) == "unknown device 'tpu'; expected one of cpu, cuda"
 ```
 
-Missing market data will not be an error. A provider will return the rows that it has, and a list of [gaps](#crypto_quantmodels).
+Missing market data is not an error. A provider returns the rows that it has, and a list of [gaps](#crypto_quantmodels).
 
 ## Contents
 
@@ -91,8 +91,8 @@ Missing market data will not be an error. A provider will return the rows that i
 | [Store](#crypto_quantstorage): append and read the dated tables | `storage` | works today |
 | [Coverage](#crypto_quantcoverage): what was fetched and what is missing | `coverage` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
-| [Providers](#providers): protocols, registry, synthetic market | `providers` | planned, M0b |
-| [Tests for a data provider](#tests-for-a-data-provider) | `testing` | planned, M0b |
+| [Providers](#crypto_quantproviders): protocols, registry, synthetic market | `providers` | works today |
+| [Tests for a data provider](#crypto_quanttesting): contract checks | `testing` | works today |
 | [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
 | [Recorder](#recorder) | `recorder` | planned, M0c |
 | [Charts](#charts) | `charts` | planned, M0c |
@@ -148,7 +148,7 @@ create_file(Path("config.toml"), profile_text().encode())
 The package itself holds the names that most scripts need. Both `load_settings` and `Settings` are described under
 [crypto_quant.config.loader](#crypto_quantconfigloader), and the errors under [crypto_quant.errors](#crypto_quanterrors):
 `AmbiguousSpecError`, `BackendError`, `ConfigError`, `ConfigExistsError`, `ConfigMissingError`, `CryptoQuantError`,
-`DataArgumentError`, `DataNotFoundError`, `DependencyError`, `SchemaError`, `StorageError`. `__version__` is the version as a text.
+`DataArgumentError`, `DataNotFoundError`, `DependencyError`, `ProviderDisabledError`, `SchemaError`, `StorageError`. `__version__` is the version as a text.
 
 ```python
 import crypto_quant
@@ -172,6 +172,7 @@ The error classes. They take a message, like every Python exception.
 | `ConfigError` | `CryptoQuantError` | the configuration cannot be read or is wrong |
 | `ConfigMissingError` | `ConfigError` | there is no configuration file |
 | `ConfigExistsError` | `ConfigError` | something is already where a new file would go; it is never overwritten |
+| `ProviderDisabledError` | `ConfigError` | the file does not allow a [data provider](#crypto_quantprovidersregistry): no table, off, or terms not accepted |
 | `DependencyError` | `CryptoQuantError`, `ImportError` | an optional library is not installed; the message has the command that adds it |
 | `DataArgumentError` | `CryptoQuantError`, `TypeError` | data whose sources cannot be kept, see [licences](#crypto_quantlicence) |
 | `DataNotFoundError` | `CryptoQuantError` | the data that you named does not exist |
@@ -226,12 +227,15 @@ Loads the file and the `.env` file beside it. Without a `path` it takes the file
 else `config.toml` in the current folder. A wrong name never falls back to another file. Raises `ConfigMissingError` when there
 is no file, `ConfigInvalidError` when it is not valid, and `ConfigError` when it cannot be read.
 
-**`Settings(source: Path, values: Mapping[str, Any], env: Env, digest: str)`**
+**`Settings(source: Path, values: Mapping[str, Any], env: Env, digest: str, unchecked: tuple[tuple[str, str], ...] = ())`**
 
 The checked configuration. You get it from `load_settings` and do not build it yourself.
 
 - `source` is the path of the file. `values` holds the tables, read-only, with lists as tuples.
 - `env` is an [`Env`](#crypto_quantconfigsecrets). `digest` is the SHA-256 of the values. A comment does not change it.
+- `unchecked` holds the name and the reason of each [provider plugin](#crypto_quantprovidersregistry) of the file that cannot be
+  used. Its table is in `values` as written, but nothing has checked it, and `build` refuses that provider. `load_settings` logs one
+  warning for each.
 - `.table(name: str) -> Mapping[str, Any]` returns one table. A table that is absent is a `ConfigError`.
 - `.path(name: str) -> Path` returns a path of the file as an absolute path. A relative path starts at the folder of the TOML file,
   not at the working folder. An absent key, a value that is not a text, or an empty text is a `ConfigError`.
@@ -360,6 +364,12 @@ The variables of both places. The real environment wins. An empty variable count
 - `.get(name: str) -> Secret | None` returns the value, wrapped.
 - `.origin(name: str)` returns `"environment"`, `"file"` or `None`.
 - `.names() -> tuple[str, ...]` returns the names in the file, never a value.
+- `.redact(text: str) -> str` returns the text with `***` for every value of the file, every value that `.get` has handed out and
+  every variable of the environment with the name of a secret, however often it is percent-encoded or escaped as `repr`, JSON or
+  HTML do, in any mix. A value shorter than 6 characters is left alone. Of a longer text only the first 4,000 characters come back,
+  with a note of how many are missing. It never raises: a text that cannot be searched is replaced by a sentence that says so. The
+  commands and the registry clean the error text of a provider of these values, so read a key with `settings.env.get`, not from
+  `os.environ`.
 
 **`Secret(value: str)`**
 
@@ -397,7 +407,8 @@ What one key may hold. `kind` is `"str"`, `"int"`, `"float"`, `"bool"`, `"date"`
 **`Schema(version, root, tables, named, rules=())`**
 
 The keys at the top (`root`), the tables that must be there (`tables`), and the tables that may be there (`named`: group, then name,
-then keys; the name `"*"` allows any). `rules` are checks across tables. `SCHEMA` is the schema of this release.
+then keys; the name `"*"` allows any; None instead of the keys leaves that table unchecked). `rules` are checks across tables.
+`SCHEMA` is the schema of this release.
 
 **`Issue(code, path, line, message, suggestion=None)`**
 
@@ -656,7 +667,8 @@ What a check found. It never holds the value of a variable.
 Tries the device of `[compute]`.
 
 `Check` is the type of a check: a function that takes `Settings` and gives findings. `CHECKS` holds the checks that `doctor` runs:
-variables, compute device, store and free disk space, git, and on Linux the rights of `.env`. You can pass checks of your own.
+the provider plugins that cannot be used, variables, compute device, store and free disk space, git, and on Linux the rights of
+`.env`. You can pass checks of your own.
 
 ```python
 from crypto_quant.config.doctor import CHECKS, Check, Finding, check_compute, check_machine
@@ -743,7 +755,7 @@ assert np.allclose(erfc([0.0, 1.0], cpu), [1.0, 0.1572992])
 
 ### crypto_quant.models
 
-The time vocabulary, the columns of each table, and the values that providers will return. The design lists
+The time vocabulary, the columns of each table, and the values that providers return. The design lists
 [the time columns](superpowers/specs/2026-12-24-crypto-quant-design.md#61-time-vocabulary) and
 [every table](superpowers/specs/2026-12-24-crypto-quant-design.md#63-tables). The [store](#crypto_quantstorage) keeps them.
 
@@ -852,7 +864,7 @@ assert message == "table bars: missing column 'close'"
 
 **`Batch(frame: pd.DataFrame, gaps: tuple[Gap, ...] = (), downloads: tuple[Download, ...] = ())`**
 
-What a provider will return: the rows, what is missing and what was downloaded. The rows are not checked: pass them to `conform`.
+What a provider returns: the rows, what is missing and what was downloaded. The rows are not checked: pass them to `conform`.
 
 **`Gap(start: datetime, end: datetime, reason: GapReason, detail: str = "")`**
 
@@ -884,9 +896,13 @@ except SchemaError as error:
 assert "before it starts" in message
 ```
 
+In the table `funding`, `period_end` is the nominal stamp of the schedule, `ts_raw` the stamp of the venue, and `interval_h` the
+interval that ends at `period_end`.
+
 ### crypto_quant.instruments
 
-What an instrument was on a date: its tick size, its contract size and its fees. No provider fills it yet, so you write the
+What an instrument was on a date: its tick size, its contract size and its fees. No provider of real data fills it yet; the
+[synthetic market](#crypto_quantproviderssynthetic) does. For another instrument you write the
 specifications yourself.
 
 **`make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str`**
@@ -1110,7 +1126,7 @@ assert message == "no standard fees are known for 'demo', 'spot'"
 
 What you may do with the rows of a source, and values that remember which sources they came from. A source is named by provider and
 endpoint family, such as `demo:archive`. A permission that nobody stated counts as no, and a value whose sources are not known counts
-as private. No provider has a licence record yet, so you write the records yourself. From M1 on the services will enforce them.
+as private. Only the [synthetic market](#crypto_quantproviderssynthetic) has a licence record yet, so you write those of other sources yourself. From M1 on the services will enforce them.
 
 **`Licence(*, storage: str, redistribute: bool = False, publish_charts: bool = False, allow_ml: bool = False, allow_index: bool = False, commercial: bool = False, share_models: bool = False, automated: bool = False, retention: str = "unknown", terms_url: str, read_on: date)`**
 
@@ -1280,7 +1296,8 @@ The record in `store`; rows of its extra stores count too. It reads no clock: `n
 
 In `mark`, `mark_gaps`, `missing` and `last_end`, a blank `item` or `scope`, or one that is no text, raises `SchemaError`; `gaps` takes any `item`.
 One of two rows with the same interval and `now` is read: a done one before a gap, then the first reason and detail in the order
-of text. So mark the gaps of one stretch in one call: of two calls with one `now`, the second reason is not kept.
+of text. So mark the gaps of one stretch in one call: of two calls with one `now`, the reason that comes first in that order is
+read, whichever call came first.
 
 ```python
 from crypto_quant.coverage import Coverage, subtract
@@ -1311,6 +1328,370 @@ assert crypto_quant.profiles.__all__ == []
 assert 'mode = "paper"' in profile_text("paper-free")
 ```
 
+### crypto_quant.providers
+
+The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base`, `registry` and `synthetic`. One
+provider ships, an [invented market](#crypto_quantproviderssynthetic); no provider of real data does yet. You can
+[write one](#write-a-provider-of-your-own).
+
+```python
+import crypto_quant.providers
+
+assert crypto_quant.providers.__all__ == []
+```
+
+### crypto_quant.providers.base
+
+What a provider is. It fetches and does nothing else. Each kind of data is a small protocol, and each method returns a
+[`Batch`](#crypto_quantmodels): the rows, the gaps and the downloads. A refused request or a missing day is a gap in the batch and a
+line of the log, not an exception. A window is `[start, end)`.
+
+Every provider has `name` and `licences`, one [`Licence`](#crypto_quantlicence) for each family of endpoints: that is the protocol
+`Source`. The others add one method each. They are `runtime_checkable`: `isinstance(source, BarSource)` says whether an object has the
+method, without a look at its signature.
+
+| Protocol | Method | Table |
+|---|---|---|
+| `InstrumentSource` | `instruments()` | `instruments` |
+| `BarSource` | `bars(spec, price_type, interval, start, end)` | `bars` |
+| `FundingSource` | `funding(spec, start, end)` | `funding` |
+| `OpenInterestSource` | `open_interest(spec, start, end)` | `open_interest` |
+| `OptionChainSource` | `option_chain(asset_id)`, a live snapshot | `option_quotes` |
+| `OptionHistorySource` | `option_history(asset_id, start, end)` | `option_quotes` |
+| `TradeSource` | `trades(scope, start, end)`; scope is a specification, or an asset id for all its options | `trades` |
+| `SeriesSource` | `series(series_id, start, end)` | `series` |
+| `AssetSource` | `asset_daily(asset_id, start, end)` | `asset_daily` |
+| `BookSource` | `book(spec, depth)`, a live snapshot | `book_snapshots` |
+| `BookHistorySource` | `book_history(spec, depth, start, end)` | `book_snapshots` |
+| `StatusSource` | `status()` | `venue_status` |
+
+A protocol for live quotes and one for liquidations come with their first implementation.
+
+**`Probe(start: datetime, end: datetime, interval: str, spec: InstrumentSpec | None, asset_id: str | None, series_id: str | None, open_interest_interval: timedelta | None)`**
+
+What the [contract suite](#crypto_quanttestingdata) asks a provider for: a window, the interval of the bars, and one
+instrument, asset and series. None means that the provider has none. It is frozen.
+
+### crypto_quant.providers.registry
+
+Providers by name. The registry builds one only when you allow it, and it keeps nothing between calls.
+
+**`ProviderEntry(factory: Callable[[Mapping[str, Any], Env], Source], licences: Mapping[str, Licence], needs_terms: bool, tables: tuple[str, ...], keys: Mapping[str, Key], probe: Callable[[Source], Probe], network: bool = True)`**
+
+What the registry knows of a provider without building it.
+
+- `factory` makes the provider from its TOML table and the [`Env`](#crypto_quantconfigsecrets).
+- `licences` has one [`Licence`](#crypto_quantlicence) for each family of endpoints. An empty mapping is refused.
+- `needs_terms` says that you have to accept terms. `tables` names the tables that it fills.
+- `keys` are the [`Key`](#crypto_quantconfigschema) entries of its table `[providers.<name>]`, named by texts. Their fields must
+  have the types of `Key`, and `enabled` and `accept_terms` take no `choices`. A provider that uses the network,
+  has terms or has keys needs `enabled` (bool) and, with terms, `accept_terms` (date), both protected. Empty keys fit only a provider
+  without network and without terms: it needs no table.
+- `probe` gives the [`Probe`](#crypto_quantprovidersbase) of a built provider.
+
+**`providers() -> Mapping[str, ProviderEntry]`**
+
+The built-in providers (`synthetic`) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
+a name that is taken is skipped with a warning.
+
+**`build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None, *, today: date | None = None) -> Source`**
+
+Makes a provider by name. Without `entries` it looks in the built-in providers first, then loads the code of the plugin of that
+name only: building one provider runs no other plugin. An unknown name lists the installed names without loading them.
+A plugin that `settings.unchecked` names is refused with a `ConfigError` that says why, before anything else.
+The reasons and warnings about a plugin hold no user, password or query of a URL, and no value of the `Env`. What a factory raises
+passes through `build` as it is.
+
+It checks, in this order:
+
+1. the table `[providers.<name>]` is there;
+2. it says `enabled = true`;
+3. where there are terms, `accept_terms` holds a date, written `YYYY-MM-DD`, that is not later than `today` (None means the local
+   date, as for the check of a file);
+4. every family of the provider has a licence.
+
+A failure of 1, 2 or 3 raises `ProviderDisabledError`, whose message says what to write. Only you may accept terms: no tool writes
+that date for you. An unknown name, a missing licence and keys that break the rule above raise `ConfigError`.
+
+**`schema_for(data: Mapping[str, Any], schema: Schema = SCHEMA) -> Schema`**
+
+The schema with the tables of the plugins that the data of a file names. `load_settings` and `doctor` call it, and only when the file
+has a table `[providers.<name>]` that the schema does not know, so plugin code is not imported at every start. A name that no plugin has
+is an unknown table.
+
+A plugin that is installed but cannot be used (it cannot be loaded, also when loading it ends in `SystemExit`, gives no `ProviderEntry`, or has keys that break the rule above)
+does not make the file invalid, so one broken plugin does not stop the others or any command. Its keys in the schema are None: the
+table is not checked, `load_settings` logs one warning with the reason, `doctor` reports it and leaves the table as it is, and only
+`build` of that provider refuses. `doctor` has no value of its own for a key of a plugin: a missing one is left to you.
+
+**`all_licences() -> Mapping[str, Licence]`**
+
+The licence of every family of every provider, by `"provider:family"`, as [`output_class`](#crypto_quantlicence) takes it.
+
+#### Write a provider of your own
+
+A class with `name`, `licences` and the methods of one or more protocols, and a `ProviderEntry` that describes it. `AAA-INDEX` is an
+invented series.
+
+```python
+from datetime import UTC, date, datetime
+
+import pandas as pd
+
+from crypto_quant import ProviderDisabledError
+from crypto_quant.config.schema import Key
+from crypto_quant.licence import Licence
+from crypto_quant.models import Batch, Gap, conform, empty_frame, utc
+from crypto_quant.providers.base import Probe, SeriesSource
+from crypto_quant.providers.registry import ProviderEntry, build
+
+LICENCE = Licence(storage="local", terms_url="https://example.invalid/terms", read_on=date(2026, 12, 25))
+
+
+class Mine:
+    name = "mine"
+    licences = {"rest": LICENCE}
+
+    def series(self, series_id, start, end):
+        start, end = utc(start), utc(end)  # a time without a zone is refused
+        if series_id != "AAA-INDEX":
+            return Batch(empty_frame("series"), (Gap(start, end, "empty"),))
+        stamp, after = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)  # one daily value
+        outside = ((start, min(end, stamp)), (max(start, after), end))
+        gaps = tuple(Gap(first, last, "empty") for first, last in outside if first < last)
+        if not start <= stamp < end:
+            return Batch(empty_frame("series"), gaps)
+        row = {
+            "venue": "mine", "source": "mine:rest", "series_id": series_id, "period_start": stamp, "period_end": stamp,
+            "value": 1.0, "unit": "USD", "available_at": stamp, "first_seen_at": stamp, "retrieved_at": stamp, "pit": "rule",
+        }
+        return Batch(conform("series", pd.DataFrame([row])), gaps)
+
+
+def probe(source):
+    start, end = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
+    return Probe(start, end, "1d", None, None, "AAA-INDEX", None)
+
+
+local = ProviderEntry(lambda table, env: Mine(), Mine.licences, False, ("series",), {}, probe, network=False)
+source = build("mine", load_settings("config.toml"), {"mine": local})
+assert isinstance(source, SeriesSource)
+window = probe(source)
+assert len(source.series("AAA-INDEX", window.start, window.end).frame) == 1
+
+# A provider that uses the network stays off until you allow it in the file.
+keys = {"enabled": Key("bool", "Use this source", protected=True)}
+online = ProviderEntry(lambda table, env: Mine(), Mine.licences, False, ("series",), keys, probe)
+try:
+    build("mine", load_settings("config.toml"), {"mine": online})
+except ProviderDisabledError as error:
+    message = str(error)
+assert "add the table [providers.mine]" in message
+```
+
+To make it known by name to `build`, the file and `doctor`, install it in a package that names the entry as an entry point of the
+group `crypto_quant.providers`. The package itself is not changed.
+
+```toml
+[project.entry-points."crypto_quant.providers"]
+mine = "my_package.provider:ENTRY"
+```
+
+A plugin is code that runs on your machine, with your rights and with the variables of your `.env`. Install only one that you trust.
+
+### crypto_quant.providers.synthetic
+
+An invented market to test with: no network, no account, and the same numbers for the same seed. The registry holds it as `synthetic`,
+with the seed 20260101 and a clock that stands at the end of day 80, so that it needs no table in your file.
+
+```python
+from crypto_quant.instruments import Specs
+from crypto_quant.providers.registry import build
+from crypto_quant.providers.synthetic import SyntheticProvider, World
+
+source = build("synthetic", load_settings("config.toml"))
+specs = Specs(source.instruments().frame)
+day = datetime(2024, 1, 11, tzinfo=UTC)  # day 10
+spec = specs.at("synthetic:spot:AAAUSDX", day).spec
+batch = source.bars(spec, "trade", "1h", day, datetime(2024, 1, 12, tzinfo=UTC))
+print(len(batch.frame))  # 21
+print([(gap.start.hour, gap.end.hour, gap.reason) for gap in batch.gaps])  # [(5, 8, 'empty')]
+```
+
+**`World`**: `World(seed, start=2024-01-01 UTC, days=90)` draws every path once, over its whole length, and nothing in it changes
+afterwards. `start` is a midnight in UTC. `end`, `seed`, `start` and `days` are attributes. A seed, start or length that no world can
+have is a `SchemaError`.
+
+**`SyntheticProvider(world: World, clock: Clock)`**
+
+The world as a provider of the venue `synthetic`, with the source `synthetic:world`, whose licence allows everything. It serves only
+what was available at `clock.now()`; give it a clock of your own. It has the methods of `InstrumentSource`, `BarSource`,
+`FundingSource`, `OpenInterestSource`, `OptionChainSource`, `TradeSource`, `SeriesSource` and `StatusSource`.
+
+`instruments()` gives every specification known at the clock, so after day 30 the perpetual of `BBB` has two rows. Read them with
+[`Specs`](#crypto_quantinstruments). [`changes`](#crypto_quantinstruments) takes one row for each instrument and refuses such a
+frame.
+
+What the world holds. Days are counted from the start, from 0, and every number is invented.
+
+| Thing | Content |
+|---|---|
+| Instruments | spot and perpetual of `AAA` and `BBB` against the stable coin `USDX`; a future of `AAA` that expires on day 90; 54 options of `AAA` (days 60, 90 and 120, 9 strikes), ids such as `synthetic:option:AAA-240301-60-C` |
+| Ends and reuse | the perpetual of `CCC` ends on day 60; the spot of `DDD` ends on day 20 and its symbol is another coin from day 35 (`#2`) |
+| Events | `USDX` falls to 0.90 dollars on day 45, so every price in `USDX` jumps; `BBB` pays funding every 4 h from day 30 instead of 8 h; the venue is down from 05:00 to 08:00 on day 10 |
+| Bars | `1h` only; "trade", and for perpetuals and the future also "mark" and "index" |
+| Funding, open interest | one rate at the end of each interval; open interest every hour, of perpetuals and the future |
+| Trades | quiet hours are no gap; a block trade is known 8 hours late; `trades("AAA", ...)` gives those of all options |
+| Series | `USDX-USD`, the dollar price of `USDX` |
+| Options | `option_chain("AAA")` quotes the options that are alive, with prices in coin, Black-76 with a smile and its Greeks |
+
+A window is `[start, end)` on `period_start` of bars and `period_end` of the other tables. A window without a time zone or reversed is
+a `SchemaError`; an instrument, asset or series that the world does not have is a `DataNotFoundError`. Stretches without rows are
+gaps: `empty` before the listing, after the clock and during the outage, `retired` after the end of an instrument. A call for something
+that an instrument does not have, such as the funding of a spot, gives no row and a gap `empty`.
+
+A block trade of the last 8 hours before the clock is not served yet, and no gap says so: ask for those hours again later.
+
+The prices of the options (`bid`, `ask`, `mark`) are in coin. The Greeks are those of the value in `USDX`, without discounting:
+`delta` per 1 `USDX` of the forward, `gamma` the change of `delta` per 1 `USDX`, `vega` per 1.0 of volatility (not per 1 %), and
+`theta` per day, with a year of 365 days.
+
+### crypto_quant.testing
+
+Checks that a part of your own has to pass. Today there is one suite, for data providers. It needs no pytest. The package exports
+the names of [`data`](#crypto_quanttestingdata): `Check`, `CheckResult`, `ContractFailure`, `data_checks` and `run_checks`.
+
+```python
+from datetime import UTC, datetime
+
+from crypto_quant.providers.registry import build, providers
+from crypto_quant.testing import data_checks, run_checks
+
+source = build("synthetic", load_settings("config.toml"))
+asked = providers()["synthetic"].probe(source)  # an instrument, an asset, a series and a window to ask for
+results = run_checks(data_checks(source, asked, now=datetime(2026, 12, 25, tzinfo=UTC)))
+print(len(results), all(result.passed for result in results))  # 64 True
+```
+
+### crypto_quant.testing.data
+
+The contract suite of data providers.
+
+**`data_checks(source: Source, probe: Probe, *, now: datetime) -> tuple[Check, ...]`**
+
+The checks of the [protocols](#crypto_quantprovidersbase) that the source follows. It asks the source for nothing; a check does when
+it runs. The answer for the whole window is asked once per method and shared by the checks, because a real venue limits requests.
+A `None` in the probe leaves out what needs it. Bars are asked with price type `trade`, funding only for a perpetual, open interest
+not for a spot, trades for the instrument and for the asset, a book with a depth of 10. `now` is the time of the check: it decides only whether a licence is dated in
+the future, that is, after the date in the time zone UTC+14.
+
+A check is named `<table>.<check>`:
+
+| Check | What a source has to do | Tables |
+|---|---|---|
+| `schema` | answer with a `Batch` whose rows pass [`conform`](#crypto_quantmodels): columns, types, time zones, unique keys | all |
+| `has_rows` | give at least one row for the window of the probe: a source that gave no data was not tested | all |
+| `as_asked` | give rows of the `instrument_id`, `price_type`, `interval`, `series_id` and `asset_id` that were asked, and bars with `period_end = period_start + interval` | where the question names one |
+| `order_of_times` | `period_end <= available_at` for bars and for rows with `pit = "rule"`; `available_at <= retrieved_at` where `pit = "seen"` | all |
+| `inside_window` | keep to `start <= time < end`, with `period_start` for bars and `period_end` else | asked by a window |
+| `split_equals_whole` | give the same rows for two parts of the window as for the whole, and call missing in the parts what the whole calls missing | asked by a window |
+| `gap_is_reported` | put each stretch without rows that is longer than one interval in a `Gap` | `bars`, `funding`, `open_interest` |
+| `gap_is_reported` | answer a snapshot without rows with a gap | `instruments`, `option_quotes`, `venue_status`, `book_snapshots` |
+| `source_named` | name in `source` a family that has a licence, as `"provider:family"` | all |
+| `empty_is_not_an_error` | answer a window before the listing with no row, a gap and no exception | asked by a window |
+| `naive_time_refused` | refuse a time without a zone with a `CryptoQuantError` or `ValueError` | asked by a window |
+
+And one for the source, `source.licence_record`: each family has a `Licence`, with the URL of the terms and a date that is not in the
+future.
+
+- `split_equals_whole` leaves out `retrieved_at` and `first_seen_at`, and `available_at` where `pit = "seen"`: they belong to the
+  call. Rows are compared exactly. Of the gaps it asks one direction only: each stretch that the whole answer calls missing, the parts
+  have to call missing too, with the same reason. A part may name more, and may leave out a stretch that is shorter than one
+  interval (one hour for a table without one). So one gap for each missing row passes, and so does one long gap.
+- The interval of the stretches is `probe.interval` for bars, `probe.open_interest_interval` for open interest (None: not checked)
+  and `interval_h` for funding. **`interval_h` of a funding row is the interval that ends at its `period_end`**, so a stretch is
+  measured by the later of its two rows; where the interval changes, a gap for the row of the switch may use either interval. The funding interval that still runs at the clock of the source needs no gap.
+- A gap for a missing bar reaches to the end of that bar, `period_start + interval`, or to the end of the window. A gap without
+  length covers no missing row; it is enough only for a snapshot without rows.
+- `period_end` of funding is the nominal stamp of the schedule, and the stamps are compared exactly; the late stamp of a venue
+  belongs in `ts_raw`.
+- "Before the listing" is the day before `valid_from` of the instrument when the venue gave that date; else, and for an asset or a
+  series, a day of the year 1900.
+
+**`run_checks(checks: Iterable[Check]) -> tuple[CheckResult, ...]`**
+
+Runs every check. It never raises for what a check or the source raises: that becomes a failed result with its type and text.
+
+**`Check(name: str, run: Callable[[], None])`**
+
+`run()` returns when the source passes, and raises `ContractFailure` when not. `ContractFailure` is a `CryptoQuantError` and an
+`AssertionError`; its message says what was asked, what was found and what is expected. An error of the source can name a key in
+a URL, so the message of a check of `data_checks` holds no user, password, query or fragment of any URL, and the failure has no
+chain to the original error, which pytest would print. Where an `@` could end a password or stand in the query, the host
+goes too and the URL shows as `scheme://***`. A URL in quotes `'` ends at the closing quote, so the text after it stays,
+unless an `@` follows before the next blank: then the quote may stand in a password. Of a long
+message only the first 4,000 characters are shown, with a note of how many are missing.
+
+Two rules say what else counts as a value of the `Env`:
+
+- **A value that is a URL** (`scheme://...`) counts with its parts: the user, the password, each segment of the path and each
+  value of the query, and the fragment, of at least 6 characters. Never the scheme or the host, so a message still says where it
+  failed. **A list** counts with each of its items, between blanks, commas, semicolons or quotes `"`, and with the parts of each of
+  its URLs. **A value of several lines**, such as a PEM key, counts with each line, also when it stands in one line with a literal
+  `\n` between; its `-----BEGIN ...-----` and `-----END ...-----` lines stay.
+- **A variable of the real environment whose name is that of a secret** is known from the start, asked for or not: a part of the
+  name between underscores is or ends in `KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`,
+  `MNEMONIC`, `PRIVATE` or `AUTH`, also in the plural and with digits after it, in any case (`API_KEY`, `APIKEY`, `API_KEYS`,
+  `API_KEY2`). The path in a variable such as `SSH_AUTH_SOCK` is hidden too: no value is looked up as a file. A value shorter than
+  6 characters stays.
+
+What the filter cannot do:
+
+- Without an `Env`, as with `data_checks` and `run_checks` in your own tests, a key in the path of a URL is not found, nor what
+  follows a blank in a query that is not percent-encoded, nor, when the URL stands in quotes `'`, what follows a `'` in the query
+  that has one of `, : ; ) ] }` after it.
+- A value of the `Env` shorter than 6 characters is left alone.
+- A secret of the real environment under another name that nobody asked for with `get` is not known.
+- Every other value of `.env` is hidden wherever it stands, also an ordinary word or a host name. A value is found by its letters
+  and digits, whatever signs stand between them: the value `100000` also hides `10:00:00`.
+- Beyond the two rules only a value as a whole is found: a message that holds another part of a key shows that part.
+- A value that stands directly after a bare `%`, begins with two hexadecimal digits and is itself escaped can stay.
+- In a value that is a URL, a user name in small letters with a dot, whose password begins with `/`, can be taken for the host.
+- A secret in another coding, such as the base64 of `user:password` or a hash, is not found.
+
+**`CheckResult(name: str, passed: bool, detail: str)`**
+
+What `run_checks` gives for each check.
+
+#### Test your own provider
+
+With pytest, each check is one case. Put this in a test file of your package, such as `tests/test_contract.py`, and import your
+own provider and probe there. Here they are `Mine` and `probe` of the [example above](#write-a-provider-of-your-own).
+
+```python
+from datetime import UTC, datetime
+
+import pytest
+
+from crypto_quant.testing import data_checks
+
+NOW = datetime(2026, 12, 25, tzinfo=UTC)  # or datetime.now(UTC)
+
+
+@pytest.mark.parametrize("check", data_checks(Mine(), probe(Mine()), now=NOW), ids=lambda check: check.name)
+def test_the_contract(check):
+    check.run()
+```
+
+Without pytest:
+
+```python
+results = run_checks(data_checks(Mine(), probe(Mine()), now=NOW))
+print([f"{result.name}: {result.detail}" for result in results if not result.passed])  # []
+```
+
+Once a provider is installed and allowed in your file, `crypto-quant providers test NAME` runs the same checks on it.
+
 ## Planned
 
 **Nothing below this line can be run or imported today.** It is taken from the
@@ -1322,44 +1703,6 @@ assert 'mode = "paper"' in profile_text("paper-free")
 - **Real orders are impossible today.** The [roadmap](roadmap.md) says what has to come first.
 - [Only you accept the terms](quickstart.md#accounts-at-the-providers) of a source or a venue.
 - The studies are measurements, each with an interval and the number of trials. None of them promises a gain.
-
-### M0b: store, licences and a synthetic market
-
-M0b also adds the error `ProviderDisabledError`, a `ConfigError`: the provider has no table, is off, or you have not accepted its
-terms.
-
-#### Providers
-
-A provider is a class that fetches and does nothing else. Each kind of data is a small protocol, such as `BarSource` or
-`FundingSource`, and each method returns a [`Batch`](#crypto_quantmodels). A refused request or a missing day comes back as a gap, not as
-an error. `build` makes a provider by name and refuses one that you did not enable. M0b brings one provider, `synthetic`: an
-invented market that needs no network and no account.
-
-```python
-# planned: M0b - does not run yet
-from crypto_quant.providers.registry import build
-
-source = build("synthetic", settings)
-batch = source.bars(spec, "trade", "1h", start, end)  # spec: an InstrumentSpec
-batch.frame, batch.gaps
-```
-
-You will add a provider without a change to the package: write the class, describe it with a `ProviderEntry`, and register that as an
-entry point of the group `crypto_quant.providers`. Design 5.2 lists every extension point.
-
-#### Tests for a data provider
-
-Checks that any provider must pass: columns, time zones, order of the times, gaps that are reported, licences. They need no pytest. The
-command `crypto-quant test providers` will run the same checks.
-
-```python
-# planned: M0b - does not run yet
-from crypto_quant.testing import data_checks, run_checks
-
-checks = data_checks(source, probe, now=now)  # probe: a Probe, the instrument and the period to ask for
-for result in run_checks(checks):
-    print(result)
-```
 
 ### M0c: recorder and first real data
 
