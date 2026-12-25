@@ -5,17 +5,15 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote, quote_plus
 
 from dotenv import dotenv_values
 
+from crypto_quant._redact import value_spans, without
 from crypto_quant.errors import ConfigError
 
 __all__ = [
@@ -26,8 +24,6 @@ __all__ = [
 
 LIVE_ACCOUNT = "CRYPTO_QUANT_LIVE_ACCOUNT"  # one of the opt-ins for live: only the real environment may set it
 _LOGGER = logging.getLogger(__name__)
-_CUTS = re.compile(r"[?#@/\r\n]+")
-_SHORTEST = 6  # a shorter value would take ordinary words out of a text, and is no key
 
 
 class Secret:
@@ -69,20 +65,16 @@ class Env:
         return Secret(found[0]) if found else None
 
     def redact(self, text: str) -> str:
-        """Replace in a text every value of the ``.env`` file and every value that ``get`` has handed out.
+        """Replace in a text every value of the ``.env`` file and every value that ``get`` has handed out by "***".
 
-        A value is also found percent-encoded and as ``repr`` or JSON write it, once or twice. So is each part of it
-        between "?", "#", "@", "/" and line breaks, where a URL can be cut. What is shorter than 6 characters stays.
+        A value is found as a whole, each of its characters plain, percent-encoded or as ``repr`` or JSON write it, once
+        or twice. A value shorter than 6 characters stays.
         """
-        forms: set[str] = set()
-        for value in {*self._file.values(), *self._asked}:
-            value_as_written = value.lstrip("=")  # a padded key
-            for part in (value_as_written, *_CUTS.split(value_as_written)):
-                if len(part) >= _SHORTEST:
-                    forms |= _forms(part)
-        for form in sorted(forms, key=len, reverse=True):  # a value may hold another
-            text = text.replace(form, "***")
-        return text
+        return without(text, value_spans(text, self._values()))
+
+    def _values(self) -> set[str]:
+        """What a text of somebody else must not show."""
+        return {value.lstrip("=") for value in (*self._file.values(), *self._asked)}  # "=": a padded key
 
     def origin(self, name: str) -> Literal["environment", "file"] | None:
         """Say where the value of a variable comes from; None when it is not set or empty."""
@@ -101,28 +93,6 @@ class Env:
             return real, "environment"
         value = self._file.get(name)
         return (value, "file") if value else None
-
-
-def _escaped(text: str) -> set[str]:
-    """A text as it stands inside ``repr`` and JSON."""
-    return {
-        repr(text)[1:-1],
-        repr(text + "'\"")[1:-4],  # with both quotes in the whole text, repr escapes "'"
-        json.dumps(text)[1:-1],
-        json.dumps(text, ensure_ascii=False)[1:-1],
-    }
-
-
-def _forms(value: str) -> set[str]:
-    once = _escaped(value)
-    forms = {value, *once, *(form for inner in once for form in _escaped(inner))}
-    for quoted in (
-        quote(value, errors="replace"),
-        quote(value, safe="", errors="replace"),
-        quote_plus(value, errors="replace"),
-    ):
-        forms |= {quoted, re.sub(r"%[0-9A-F]{2}", lambda code: code[0].lower(), quoted)}
-    return forms
 
 
 def read_env(folder: Path, environ: Mapping[str, str]) -> Env:

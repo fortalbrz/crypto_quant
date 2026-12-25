@@ -17,7 +17,8 @@ from urllib.parse import urlsplit
 
 import pandas as pd
 
-from crypto_quant._redact import redact_urls
+from crypto_quant._redact import clean
+from crypto_quant.config.secrets import Env
 from crypto_quant.errors import CryptoQuantError
 from crypto_quant.instruments import InstrumentSpec
 from crypto_quant.licence import Licence
@@ -32,6 +33,7 @@ __all__ = [
     "run_checks",
 ]
 
+_CLEANED = "_cleaned"
 _DEPTH = 10  # the levels of a book that are asked for
 _EAST = timezone(timedelta(hours=14))  # nowhere is a later date
 _LONG_AGO = datetime(1900, 1, 1, tzinfo=UTC)  # no crypto market existed
@@ -488,6 +490,11 @@ def data_checks(source: base.Source, probe: base.Probe, *, now: datetime) -> tup
         The checks, named "<table>.<check>", and last "source.licence_record". A ``now`` without a time zone is a
         ``SchemaError``.
     """
+    return _data_checks(source, probe, now, None)
+
+
+def _data_checks(source: base.Source, probe: base.Probe, now: datetime, env: Env | None) -> tuple[Check, ...]:
+    """``data_checks``, for a caller that knows the values that no text may show."""
     today = utc(now).astimezone(_EAST).date()
     tables: dict[str, list[_Ask]] = {}
     for ask in _asks(source, probe):
@@ -512,11 +519,11 @@ def data_checks(source: base.Source, probe: base.Probe, *, now: datetime) -> tup
         ]
         checks += [Check(f"{table}.{name}", run) for name, applies, run in found if applies]
     checks.append(Check("source.licence_record", partial(_licence_record, source, today)))
-    return tuple(Check(check.name, _guarded(check.run)) for check in checks)
+    return tuple(Check(check.name, _guarded(check.run, env)) for check in checks)
 
 
-def _guarded(check: Callable[[], None]) -> Callable[[], None]:
-    """Let only a ``ContractFailure`` without the secrets of a URL leave a check.
+def _guarded(check: Callable[[], None], env: Env | None) -> Callable[[], None]:
+    """Let only a cleaned ``ContractFailure`` leave a check.
 
     The text of a source is foreign. pytest prints the chain of an error and the arguments of each frame, so the failure
     is raised anew, here, outside the ``except`` and in a function without arguments.
@@ -527,11 +534,12 @@ def _guarded(check: Callable[[], None]) -> Callable[[], None]:
             check()
         except Exception as error:
             # Cleaned at once: `pytest -l` prints the variables of this frame.
-            said = redact_urls(str(error) if isinstance(error, ContractFailure) else f"{type(error).__name__}: {error}")
+            said = clean(str(error) if isinstance(error, ContractFailure) else f"{type(error).__name__}: {error}", env)
         else:
             return
         raise ContractFailure(said)
 
+    setattr(run, _CLEANED, True)  # so that its text is not cleaned a second time
     return run
 
 
@@ -544,12 +552,20 @@ def run_checks(checks: Iterable[Check]) -> tuple[CheckResult, ...]:
     Returns:
         One result for each check, in their order. It never raises for what a check raises.
     """
+    return _run_checks(checks, None)
+
+
+def _run_checks(checks: Iterable[Check], env: Env | None) -> tuple[CheckResult, ...]:
+    """``run_checks``, for a caller that knows the values that no text may show."""
     results = []
     for check in checks:
         try:
             check.run()
         except Exception as error:  # whatever the check or the source raises
-            results.append(CheckResult(check.name, False, redact_urls(f"{type(error).__name__}: {error}")))
+            said = f"{type(error).__name__}: {error}"
+            if not getattr(check.run, _CLEANED, False):
+                said = clean(said, env)
+            results.append(CheckResult(check.name, False, said))
         else:
             results.append(CheckResult(check.name, True, ""))
     return tuple(results)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Mapping
 from contextlib import redirect_stdout
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import IO, Annotated, Any
@@ -18,10 +18,12 @@ from crypto_quant._redact import clean
 from crypto_quant.cli import config_cmds
 from crypto_quant.cli._app import ConfigOption, JsonOption, app, guard, print_json
 from crypto_quant.config.loader import Settings, load_settings
+from crypto_quant.config.secrets import Env
 from crypto_quant.errors import ConfigError
 from crypto_quant.models import SystemClock
 from crypto_quant.providers import registry
-from crypto_quant.testing import Check, CheckResult, data_checks, run_checks
+from crypto_quant.testing import Check, CheckResult
+from crypto_quant.testing.data import _data_checks, _run_checks
 
 providers_app = typer.Typer(help="Look at the data providers.", no_args_is_help=True)
 test_app = typer.Typer(help="Tests for users.", no_args_is_help=True)
@@ -134,11 +136,17 @@ def _test(name: str | None, config: Path | None, as_json: bool) -> tuple[dict[st
         wanted = None if name is None else {name} - set(registry._BUILT_IN)
         entries = {**registry._BUILT_IN, **registry._plugins(wanted, failed)}
         results: dict[str, tuple[CheckResult, ...]] = {
-            broken: (CheckResult("source.build", False, why),) for broken, why in failed.items()
+            broken: _failed_build(why, settings.env) for broken, why in failed.items()
+        }
+        unchecked = dict(settings.unchecked)  # their reasons are cleaned: `load_settings` did it
+        results |= {
+            broken: (CheckResult("source.build", False, why),)
+            for broken, why in unchecked.items()
+            if name in {None, broken}
         }
         left_out: list[str] = []
         for provider, entry in entries.items():
-            if name not in {None, provider}:
+            if name not in {None, provider} or provider in unchecked:
                 continue
             try:
                 refusal = registry._standing(provider, entry, settings, today).refusal
@@ -146,21 +154,21 @@ def _test(name: str | None, config: Path | None, as_json: bool) -> tuple[dict[st
                     if entry.network:  # before the factory: it may already ask
                         _announce(provider, as_json, stdout)
                     source = registry.build(provider, settings, {provider: entry}, today=today)
-                    checks = data_checks(source, entry.probe(source), now=now)
-                    results[provider] = (*run_checks(checks), *_unasked(entry, checks))
+                    checks = _data_checks(source, entry.probe(source), now, settings.env)
+                    results[provider] = (*_run_checks(checks, settings.env), *_unasked(entry, checks))
                     continue
             except Exception as error:  # whatever the code of a provider raises
-                results[provider] = (CheckResult("source.build", False, f"{type(error).__name__}: {error}"),)
+                results[provider] = _failed_build(f"{type(error).__name__}: {error}", settings.env)
                 continue
             if name is not None:
                 raise ConfigError(refusal)  # the message of `build`
             left_out.append(refusal)
-    # Last, when every factory has asked for its variables.
-    results = {
-        provider: tuple(replace(result, detail=clean(result.detail, settings.env)) for result in found)
-        for provider, found in results.items()
-    }
     return results, left_out
+
+
+def _failed_build(said: str, env: Env) -> tuple[CheckResult, ...]:
+    """The result of a provider that cannot be built; ``said`` is the text of somebody else, not yet cleaned."""
+    return (CheckResult("source.build", False, clean(said, env)),)
 
 
 def _unasked(entry: registry.ProviderEntry, checks: tuple[Check, ...]) -> tuple[CheckResult, ...]:

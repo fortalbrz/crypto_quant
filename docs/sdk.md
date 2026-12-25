@@ -365,9 +365,9 @@ The variables of both places. The real environment wins. An empty variable count
 - `.origin(name: str)` returns `"environment"`, `"file"` or `None`.
 - `.names() -> tuple[str, ...]` returns the names in the file, never a value.
 - `.redact(text: str) -> str` returns the text with `***` for every value of the file and every value that `.get` has handed out,
-  also percent-encoded and as `repr` or JSON write it, once or twice. So is each part of a value between `?`, `#`, `@`, `/` and
-  line breaks. What is shorter than 6 characters is left alone. The commands and the registry pass the error text of a provider
-  through it, before they cut its URLs, so read a key with `settings.env.get`, not from `os.environ`.
+  also when each of its characters is written plain, percent-encoded (a blank also as `+`) or as `repr` or JSON write it, once or
+  twice, in any mix. A value shorter than 6 characters is left alone. The commands and the registry clean the error text of a
+  provider of these values, so read a key with `settings.env.get`, not from `os.environ`.
 
 **`Secret(value: str)`**
 
@@ -1627,6 +1627,14 @@ Runs every check. It never raises for what a check or the source raises: that be
 a URL, so the message of a check of `data_checks` holds no user, password, query or fragment of any URL, and the failure has no
 chain to the original error, which pytest would print. Where an `@` could end a password or stand in the query, the host
 goes too and the URL shows as `scheme://***`.
+
+What the filter cannot do:
+
+- Without an `Env`, as with `data_checks` and `run_checks` in your own tests, a key in the path of a URL is not found, nor what
+  follows a blank in a query that is not percent-encoded.
+- A value of the `Env` shorter than 6 characters is left alone.
+- Every other value of `.env` is hidden wherever it stands, also an ordinary word or a host name.
+- Only the value as a whole is found: a message that holds a part of a key shows that part.
 
 **`CheckResult(name: str, passed: bool, detail: str)`**
 

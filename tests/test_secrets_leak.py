@@ -16,6 +16,7 @@ from urllib.parse import quote, quote_plus
 import pytest
 
 from crypto_quant._redact import clean as clean_text
+from crypto_quant.cli.provider_cmds import _failed_build
 from crypto_quant.config.loader import load_settings, profile_text
 from crypto_quant.config.schema import Key
 from crypto_quant.config.secrets import Env
@@ -27,6 +28,7 @@ from crypto_quant.providers.base import Probe
 from crypto_quant.providers.registry import ProviderEntry, build
 from crypto_quant.providers.synthetic import SyntheticProvider
 from crypto_quant.testing import ContractFailure, data_checks, run_checks
+from crypto_quant.testing.data import _data_checks, _run_checks
 from tests.conftest import run
 
 SECRET = "Inv3nted/Key+4815162342"
@@ -345,14 +347,8 @@ def test_the_values_are_replaced_before_the_urls_are_cut(how, empty_folder, monk
     with caplog.at_level(logging.WARNING):
         result = run("providers", "test", "bad")
     said = result.output + caplog.text
-    assert "api.example.invalid/***/klines" in said, said
+    assert "api.example.invalid/***" in said, said
     assert "ab1/cd2" not in said
-
-
-def test_a_part_of_a_value_that_a_cut_leaves_is_replaced():
-    env = Env({}, {"KEY": "first-part-481?second-part-516@third-part-234/x\nsecond-line-108"})
-    text = env.redact("first-part-481 second-part-516 third-part-234 second-line-108")
-    assert text == "*** *** *** ***"
 
 
 @pytest.mark.parametrize("gaps", ["a tuple of texts", "a list"])
@@ -394,7 +390,114 @@ def test_a_value_in_an_escaped_form_is_replaced(written):
         assert part not in said, said
 
 
-AWKWARD = "?#@/:%&=\"'\\\n\u00e9"
+# Through every real way out, the values and the secrets of the URLs are found in the text as it was raised.
+
+
+def installed(folder, monkeypatch, dotenv, message=None, factory=None, **env):
+    """A project with the plugin "bad" of which the bars raise ``message``, and these variables."""
+    table = "\n[providers.bad]\nenabled = true\n"
+    (folder / "config.toml").write_text(profile_text() + table, encoding="utf-8")
+    (folder / ".env").write_text(dotenv, encoding="utf-8", newline="")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+
+    def made(table, env):
+        key = env.get("MY_KEY")
+        assert message is not None
+        return Raising(message(key.reveal() if key else ""))
+
+    built = entry(factory or made)
+    probe = registry._BUILT_IN["synthetic"].probe
+    install(monkeypatch, ProviderEntry(built.factory, built.licences, False, (), built.keys, probe))
+
+
+def told(folder, monkeypatch, flags, dotenv, message):
+    """What ``providers test bad`` says, as text; with ``--json`` the decoded details too."""
+    installed(folder, monkeypatch, dotenv, message)
+    result = run("providers", "test", "bad", *flags)
+    assert result.exit_code == 1, result.output
+    said = result.output
+    if flags:
+        said += "\n".join(found["detail"] for found in json.loads(result.stdout)["bad"])
+    assert "OSError" in said, said
+    return said
+
+
+FLAGS = pytest.mark.parametrize("flags", [(), ("--json",)], ids=["text", "json"])
+
+
+@FLAGS
+@pytest.mark.parametrize("sign", ["'", "<", " ", "`"], ids=["quote", "less than", "blank", "backtick"])
+def test_a_key_in_a_query_is_gone_whatever_stands_in_it(sign, flags, empty_folder, monkeypatch):
+    def message(key):
+        return f"401 for https://api.example.invalid/v1/klines?symbol=X&apikey={key}&n=1"
+
+    said = told(empty_folder, monkeypatch, flags, f'MY_KEY="Zk9{sign}QwErTy481516"\n', message)
+    assert "https://api.example.invalid/v1/klines" in said
+    assert "QwErTy" not in said, said
+
+
+@FLAGS
+def test_a_url_of_the_env_file_leaves_the_other_urls_recognised(flags, empty_folder, monkeypatch):
+    def message(key):
+        return "GET https://me:pw12345678@host.example/x?signature=abcdef123456"
+
+    said = told(empty_folder, monkeypatch, flags, "RPC_URL=https://node.example/v2\n", message)
+    assert "https://host.example/x" in said, said
+    assert "pw12345678" not in said
+    assert "abcdef123456" not in said
+
+
+def test_the_suite_alone_cuts_a_password_with_a_quote():
+    message = "proxy https://me:pa'Ss4815162342@proxy.invalid:8080 failed"
+    (result,) = run_checks([named(Raising(message), "bars.schema")])
+    assert "https://proxy.invalid:8080 failed" in result.detail
+    assert "Ss4815162342" not in result.detail
+
+
+@FLAGS
+def test_a_value_that_a_client_escapes_only_in_part_is_found(flags, empty_folder, monkeypatch):
+    def message(key):
+        written = quote(key, safe="'[]")  # as requests leaves a quote and brackets
+        return f"cannot reach https://api.example.invalid/{written}/klines"
+
+    said = told(empty_folder, monkeypatch, flags, 'MY_KEY="Qw|Er\'Ty[481516]"\n', message)
+    assert "https://api.example.invalid/***/klines" in said, said
+    assert "481516" not in said
+
+
+@FLAGS
+def test_a_url_in_which_a_value_was_found_loses_its_query(flags, empty_folder, monkeypatch):
+    def message(key):
+        return f"cannot reach https://api.example.invalid/{key}/p?token=abcdef123456"
+
+    said = told(empty_folder, monkeypatch, flags, 'MY_KEY="Ab cd 481516"\n', message)
+    assert "abcdef123456" not in said, said
+    assert "481516" not in said
+
+
+UNCHANGED = [
+    "cannot read C:\\Users\\somebody\\data\\store\\bars.parquet",
+    "no such file: /home/somebody/data/store/bars.parquet",
+    "no bar between 05:00 and 06:00 of 2024-01-09T00:00:00+00:00",
+    "no specification of synthetic:perp:AAAUSDX",
+    "cannot reach https://api.example.invalid:8443/v1/klines",
+    "tried 'https://a.example:8080/x', 'https://b.example' and \"https://c.example/y\"",
+]
+
+
+@pytest.mark.parametrize("text", UNCHANGED)
+def test_a_text_without_a_secret_stays_as_it_is(text):
+    env = Env({}, {"RPC_URL": "https://node.example/v2", "MY_KEY": SECRET})
+    assert clean_text(text, env) == text
+    assert clean_text(text) == text
+
+
+# Many values of awkward characters, through each way out.
+
+AWKWARD = "?#@/:%&=\"'\\\n\u00e9 <>|[`"
+RPC_URL = "https://node.example/v2"
+PASSWORD, SIGNATURE = "pw12345678", "abcdef123456"
 
 
 def invented(count):
@@ -402,21 +505,83 @@ def invented(count):
     chance = random.Random(20261225)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - seeded, not a key
     for _ in range(count):
         signs = chance.choices(AWKWARD * 3 + "abcdefgh0123456789", k=chance.randint(6, 24))
-        yield "K" + "".join(signs) + "Z"  # an .env value has no quote and no blank at its ends
+        yield "K" + "".join(signs) + "Z"
 
 
-def test_no_run_of_a_value_is_left_in_any_form():
+def messages(value):
+    """An error that names a value in each part of a URL, plain and as clients write it, beside other URLs."""
+    part = quote(value, safe="'[]")
+    urls = [
+        f"https://{value}@host.invalid/p",
+        f"https://me:{value}@host.invalid/p",
+        f"https://host.invalid/{value}/p",
+        f"https://host.invalid/p?key={value}&n=1",
+        f"https://host.invalid/{part}/p?key={part}",
+    ]
+    other = f"GET https://me:{PASSWORD}@host.example/x?signature={SIGNATURE} of {RPC_URL}/block"
+    plain = " then ".join([*urls, other])
+    return [plain, repr(plain), repr(OSError(*urls)), json.dumps({"detail": urls, "other": other})]
+
+
+def nothing_left(value, said):
+    written = (value, quote(value, safe="'[]"), repr(value)[1:-1], json.dumps(value)[1:-1])
+    for form in (*written, PASSWORD, SIGNATURE):
+        left = [form[at : at + 6] for at in range(len(form) - 5) if form[at : at + 6] in said]
+        assert not left, (value, left, said)
+
+
+def held(value):
+    env = Env({"KEY": value}, {"RPC_URL": RPC_URL})
+    key = env.get("KEY")
+    assert key is not None
+    assert key.reveal() == value
+    return env
+
+
+def test_a_failing_check_leaves_no_run_of_any_value():
+    probe = registry._BUILT_IN["synthetic"].probe(SOURCE)
     for value in invented(400):
-        env = Env({"KEY": value}, {})
-        assert env.get("KEY") is not None
-        urls = [
-            f"https://{value}@host.invalid/p",
-            f"https://me:{value}@host.invalid/p",
-            f"https://host.invalid/{value}/p",
-            f"https://host.invalid/p?key={value}&n=1",
-        ]
-        texts = [text for url in urls for text in (url, repr(url), repr(OSError(url)), json.dumps({"detail": url}))]
-        runs = {value[at : at + 6] for at in range(len(value) - 5)}
-        for text in texts:
-            said = clean_text(text, env)  # as the commands and the registry do it
-            assert not [run for run in runs if run in said], (value, text, said)
+        env = held(value)
+        for message in messages(value):
+            checks_of = _data_checks(Raising(message), probe, NOW, env)
+            (result,) = _run_checks([next(c for c in checks_of if c.name == "bars.schema")], env)
+            nothing_left(value, result.detail)
+
+
+def test_a_factory_that_raises_leaves_no_run_of_any_value():
+    for value in invented(400):
+        env = held(value)
+        for message in messages(value):
+            (result,) = _failed_build(f"OSError: {message}", env)
+            nothing_left(value, result.detail)
+
+
+def written_to_env(value):
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def test_a_plugin_that_fails_to_import_leaves_no_run_of_any_value(empty_folder, monkeypatch, caplog):
+    for value in invented(400):
+        caplog.clear()
+        dotenv = f"KEY='{written_to_env(value)}'\nRPC_URL={RPC_URL}\n"
+        installed(empty_folder, monkeypatch, dotenv)
+        install(monkeypatch, ImportError(" ".join(messages(value))))
+        settings = load_settings(empty_folder / "config.toml")
+        key = settings.env.get("KEY")
+        assert key is not None
+        assert key.reveal() == value
+        ((_, why),) = settings.unchecked
+        nothing_left(value, why)
+        nothing_left(value, caplog.text)
+
+
+@pytest.mark.parametrize("value", list(invented(12)))
+def test_the_commands_leave_no_run_of_a_value(value, empty_folder, monkeypatch, caplog):
+    dotenv = f"MY_KEY='{written_to_env(value)}'\nRPC_URL={RPC_URL}\n"
+    for flags in ((), ("--json",)):
+        nothing_left(value, told(empty_folder, monkeypatch, flags, dotenv, lambda key: messages(key)[0]))
+    install(monkeypatch, ImportError(" ".join(messages(value))))
+    for command in (("providers", "list"), ("providers", "test", "--json"), ("doctor", "--check")):
+        caplog.clear()
+        result = run(*command)
+        nothing_left(value, result.output + caplog.text)
