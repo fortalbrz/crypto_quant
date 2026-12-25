@@ -8,7 +8,7 @@ A row lies wholly in the UTC month of its start: a longer stretch is split at th
 written, so that a question about some days reads only their months. The key of a row is item, venue, scope, start, end
 and ``retrieved_at``, and one of two rows with the same key is read: a done one before a gap, then the first ``reason``
 and ``detail`` in the order of text. So mark the gaps of one stretch in one call: of two calls with one ``now``, the
-second reason is not kept.
+reason that comes first in the order of text is read, whichever call came first.
 """
 
 from __future__ import annotations
@@ -131,8 +131,8 @@ class Coverage:
         ``"reason: detail"``, or ``"reason"`` without a detail.
 
         The gaps of one stretch belong in one call: of two calls with one ``now``, one row is read, that with the first
-        reason and detail in the order of text, and the second reason is not kept. A done stretch with the same ``now``
-        is read before a gap.
+        reason and detail in the order of text, whichever call came first. A done stretch with the same ``now`` is read
+        before a gap.
 
         Args:
             item: What was asked.

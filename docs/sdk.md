@@ -1280,7 +1280,8 @@ The record in `store`; rows of its extra stores count too. It reads no clock: `n
 
 In `mark`, `mark_gaps`, `missing` and `last_end`, a blank `item` or `scope`, or one that is no text, raises `SchemaError`; `gaps` takes any `item`.
 One of two rows with the same interval and `now` is read: a done one before a gap, then the first reason and detail in the order
-of text. So mark the gaps of one stretch in one call: of two calls with one `now`, the second reason is not kept.
+of text. So mark the gaps of one stretch in one call: of two calls with one `now`, the reason that comes first in that order is
+read, whichever call came first.
 
 ```python
 from crypto_quant.coverage import Coverage, subtract

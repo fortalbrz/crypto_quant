@@ -351,7 +351,8 @@ Coverage(store)                    the table coverage; reads no clock: now is th
     holes before it are not seen there: missing finds them. With since, None can also mean "done, but earlier"
   A row is split at the edges of UTC months (rows and bytes stand on the first piece); gaps() joins the pieces. A call writes
   with one append. The key is item, venue, scope, start, end, retrieved_at, and one row of a key is read: done before gap, then
-  reason and detail in the order of text, so of two mark_gaps calls with one now the second reason is not kept. A reversed
+  reason and detail in the order of text, so of two mark_gaps calls with one now the reason first in that order is read,
+  whichever call came first. A reversed
   interval, a stamp without a time zone, and in mark, mark_gaps, missing and last_end an item or scope that is blank or no
   text: SchemaError.
 
