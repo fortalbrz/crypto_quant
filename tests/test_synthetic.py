@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from pandas.testing import assert_frame_equal
+from pandas.testing import assert_frame_equal, assert_series_equal
 
 from crypto_quant.backend import array_module
 from crypto_quant.errors import DataNotFoundError, SchemaError
@@ -570,3 +570,125 @@ def test_a_chain_of_expired_options_says_so():
     batch = make(days=150, now=now).option_chain("AAA")
     assert batch.frame.empty
     assert holes(batch) == [(now, now, "retired")]
+
+
+def test_the_mark_of_the_future_carries_the_full_carry(provider, specs):
+    future = spec(specs, "future:AAAUSDX-240331")
+    mark = provider.bars(future, "mark", "1h", D0, NOW).frame
+    index = provider.bars(future, "index", "1h", D0, NOW).frame
+    carry = 0.08 * ((D0 + 90 * DAY - mark["period_end"]) / (365 * DAY))
+    assert (mark["close"] / index["close"] - 1 - carry).abs().max() < 0.002
+
+
+# What was known at a time: an early clock must say what a late one says, cut to what was available then.
+LATE = D0 + 91 * DAY
+CLOCKS = {
+    "middle of an hour": D0 + 8 * DAY + HOUR / 2,
+    "inside the outage": D0 + 10 * DAY + 6 * HOUR + HOUR / 2,
+    "inside a funding interval": D0 + 30 * DAY + 10 * HOUR,
+    "before an option expires": D0 + 60 * DAY - HOUR / 2,
+    "before the future expires": D0 + 90 * DAY - 3 * HOUR / 2,
+}
+OF_THE_CALL = ["retrieved_at", "first_seen_at"]
+
+
+def asks(specs):
+    """Every method that takes a window, as ``(name, ask(provider, start, end))``."""
+    bbb, ccc = spec(specs, "perp:BBBUSDX"), spec(specs, "perp:CCCUSDX")
+    aaa, future = spec(specs, "perp:AAAUSDX"), spec(specs, "future:AAAUSDX-240331")
+    option = spec(specs, "option:AAA-240301-100-C")
+    for one in (aaa, future, ccc):
+        for price_type in ("trade", "mark", "index"):
+            yield f"{price_type} bars of {one.symbol}", lambda p, s, e, o=one, t=price_type: p.bars(o, t, "1h", s, e)
+    for one in (aaa, bbb, ccc):
+        yield f"funding of {one.symbol}", lambda p, s, e, o=one: p.funding(o, s, e)
+    for one in (aaa, future):
+        yield f"open interest of {one.symbol}", lambda p, s, e, o=one: p.open_interest(o, s, e)
+    for one in (aaa, future, option, "AAA"):
+        yield f"trades of {getattr(one, 'symbol', one)}", lambda p, s, e, o=one: p.trades(o, s, e)
+    yield "series", lambda p, s, e: p.series("USDX-USD", s, e)
+
+
+@pytest.mark.parametrize("clock", list(CLOCKS))
+def test_a_clock_sees_only_what_was_available(clock, specs):
+    now = CLOCKS[clock]
+    early, late = make(now=now), make(now=LATE)
+    for name, ask in asks(specs):
+        known = ask(early, D0, LATE).frame.drop(columns=OF_THE_CALL)
+        every = ask(late, D0, LATE).frame
+        expected = every[every["available_at"] <= now].drop(columns=OF_THE_CALL).reset_index(drop=True)
+        assert_frame_equal(known, expected, obj=name)
+
+
+def spot_bars(provider, specs):
+    return provider.bars(spec(specs, "spot:AAAUSDX"), "trade", "1h", D0, LATE).frame
+
+
+@pytest.mark.parametrize("clock", list(CLOCKS))
+def test_the_chain_is_priced_from_the_last_completed_bar(clock, specs):
+    now = CLOCKS[clock]
+    provider = make(now=now)
+    bars = spot_bars(provider, specs)
+    if clock == "inside the outage":  # no bar is served for the hour before: the market went on without the venue
+        bars = spot_bars(make(now=LATE), specs)
+        bars = bars[bars["period_end"] <= D0 + 10 * DAY + 5 * HOUR]
+        now = D0 + 10 * DAY + 5 * HOUR + HOUR / 2
+        provider = make(now=now)
+    assert now - bars["period_end"].iloc[-1] < HOUR
+    index = provider.option_chain("AAA").frame["index_price"]
+    assert index.tolist() == [bars["close"].iloc[-1]] * len(index)
+
+
+@pytest.fixture(scope="module")
+def option_trades(specs):
+    return make(now=LATE).trades("AAA", D0, LATE).frame
+
+
+def test_an_option_trade_stands_on_the_last_completed_bar(option_trades, specs):
+    bars = spot_bars(make(now=LATE), specs)
+    last = pd.merge_asof(option_trades.sort_values("period_end"), bars[["period_end", "close"]], on="period_end")
+    # The first hour has no bar before it, and after the outage the last hour of it has no bar.
+    after_outage = last["period_end"].between(D0 + 10 * DAY + 8 * HOUR, D0 + 10 * DAY + 9 * HOUR, "left")
+    last = last[~after_outage & last["close"].notna()]
+    assert len(last) > 500
+    assert_series_equal(last["index_price"], last["close"], check_names=False)
+
+
+def test_an_option_trade_is_priced_from_its_iv(option_trades):
+    expiry, strike, side = terms(option_trades)
+    years = ((expiry - option_trades["period_end"]) / (365 * DAY)).to_numpy()
+    forward = option_trades["index_price"].to_numpy() * (1 + 0.08 * years)
+    value = black_76(forward, strike.to_numpy(), years, option_trades["iv"].to_numpy(), side.to_numpy())
+    assert option_trades["price"].to_numpy() == pytest.approx(np.maximum(value / forward, 1e-16), abs=1e-12)
+
+
+def joined(gaps):
+    """Gaps that touch and say the same are one."""
+    found = []
+    for gap in gaps:
+        same = found and (found[-1][1], found[-1][2], found[-1][3]) == (gap.start, gap.reason, gap.detail)
+        if same:
+            found[-1] = (found[-1][0], gap.end, gap.reason, gap.detail)
+        else:
+            found.append((gap.start, gap.end, gap.reason, gap.detail))
+    return found
+
+
+@pytest.mark.parametrize(
+    "cut",
+    [D0, D0 + 10 * DAY + 6 * HOUR + HOUR / 2, D0 + 30 * DAY + HOUR / 2, D0 + 60 * DAY, D0 + 81 * DAY - HOUR],
+    ids=["at the listing", "in the outage", "in an interval", "at an end", "before the clock"],
+)
+def test_two_halves_have_the_rows_and_gaps_of_the_whole(cut, provider, specs):
+    start, end = D0 - DAY, D0 + 91 * DAY
+    for name, ask in asks(specs):
+        whole = ask(provider, start, end)
+        first, second = ask(provider, start, cut), ask(provider, cut, end)
+        rows = [batch.frame for batch in (first, second) if len(batch.frame)]
+        halves = pd.concat(rows, ignore_index=True) if rows else whole.frame.iloc[:0]
+        keys = ["instrument_id" if "instrument_id" in halves else "series_id", "period_end"]
+        keys += ["venue_trade_id"] if "venue_trade_id" in halves else []
+        assert_frame_equal(
+            halves.sort_values(keys, ignore_index=True), whole.frame.sort_values(keys, ignore_index=True), obj=name
+        )
+        assert joined((*first.gaps, *second.gaps)) == joined(whole.gaps), name

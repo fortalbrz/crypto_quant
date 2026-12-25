@@ -271,11 +271,18 @@ class World:
         traded, bars, mark = index, {}, None
         if carry is not None:
             left = 0.0 if expiry is None else np.maximum(expiry - self._hours - _HOUR, 0) / _YEAR
-            basis = 0.0005 * rng.standard_normal(hours) + carry * left
+            noise = 0.0005 * rng.standard_normal(hours)
+            premium = carry * left
             first = index["open"][0]
-            traded = _ohlc(index["close"] * (1 + basis), first, rng.standard_normal(hours), rng.standard_normal(hours))
+            traded = _ohlc(
+                index["close"] * (1 + premium + noise), first, rng.standard_normal(hours), rng.standard_normal(hours)
+            )
+            # The mark stands at the whole carry, with half of the noise of the trades.
             mark = _ohlc(
-                index["close"] * (1 + basis / 2), first, rng.standard_normal(hours), rng.standard_normal(hours)
+                index["close"] * (1 + premium + noise / 2),
+                first,
+                rng.standard_normal(hours),
+                rng.standard_normal(hours),
             )
             bars = {"mark": mark, "index": index}
         volume = rng.lognormal(3.0, 0.5, hours)

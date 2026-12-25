@@ -1516,6 +1516,12 @@ a `SchemaError`; an instrument, asset or series that the world does not have is 
 gaps: `empty` before the listing, after the clock and during the outage, `retired` after the end of an instrument. A call for something
 that an instrument does not have, such as the funding of a spot, gives no row and a gap `empty`.
 
+A block trade of the last 8 hours before the clock is not served yet, and no gap says so: ask for those hours again later.
+
+The prices of the options (`bid`, `ask`, `mark`) are in coin. The Greeks are those of the value in `USDX`, without discounting:
+`delta` per 1 `USDX` of the forward, `gamma` the change of `delta` per 1 `USDX`, `vega` per 1.0 of volatility (not per 1 %), and
+`theta` per day, with a year of 365 days.
+
 ## Planned
 
 **Nothing below this line can be run or imported today.** It is taken from the

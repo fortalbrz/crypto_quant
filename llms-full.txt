@@ -392,6 +392,8 @@ SyntheticProvider(world, clock)     venue synthetic, source synthetic:world (eve
   USDX 0.90 USD on day 45; BBB funding 8 h -> 4 h on day 30; outage day 10 05:00-08:00 (gap in bars, open interest, trades).
   bars "1h" only, "trade" | "mark" | "index" (spot: trade only); series "USDX-USD"; windows [start, end); unknown instrument,
   asset or series: DataNotFoundError; no such data for an instrument: no row and a gap "empty"; after its end: gap "retired".
+  Options: prices in coin; Greeks of the value in USDX, undiscounted: delta per 1 USDX of forward, gamma per USDX, vega per 1.0
+  of volatility, theta per day of a 365-day year. A block trade of the last 8 h is not served yet and no gap says so: ask again.
   What instruments gives is a history for Specs: after day 30 BBB's perpetual has two rows, which changes() refuses.
 
 # --- providers (providers/) --- [planned: binance, deribit M0c; others M1; databento, tardis M3b; bitstamp, chainlink M5b]
