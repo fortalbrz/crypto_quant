@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,8 @@ from crypto_quant.cli import config_cmds
 from crypto_quant.cli.config_cmds import DEMO_EXPLAINED, FIRST_QUESTION, LIVE_EXPLAINED, SAME_FILE
 from crypto_quant.config import wizard
 from crypto_quant.config.loader import profile_text
+from crypto_quant.config.schema import SCHEMA, Key
+from crypto_quant.config.wizard import default_answers
 from tests.config_samples import SAMPLE, SAMPLE_TEXT
 from tests.conftest import run
 
@@ -370,3 +373,13 @@ def test_a_closed_input_is_an_ended_one(tmp_path, terminal_, command, code, said
     assert said in result.stdout + result.stderr
     assert b"Traceback" not in result.stderr
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_key_of_a_named_table_is_asked(monkeypatch):
+    named = {"providers": {"binance": {"enabled": Key("bool", "Use the data of this venue", protected=True)}}}
+    monkeypatch.setattr(config_cmds, "SCHEMA", replace(SCHEMA, named=named))
+    asked = []
+    monkeypatch.setattr(config_cmds, "_answer", lambda question, default: asked.append((question, default)) or default)
+    answers = default_answers()
+    assert config_cmds._ask_key("providers.binance.enabled", "true", lambda typed: answers) == answers
+    assert asked == [("Use the data of this venue", "true")]

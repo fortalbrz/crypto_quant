@@ -588,7 +588,9 @@ What `crypto-quant doctor` does: repair a file, write a file safely, and check t
 **`repair(text: str, schema: Schema, profile: str) -> Repair`**
 
 Proposes a repaired text and writes nothing. It renames a misspelled key, takes the quotes from a number, and adds what is
-missing from the profile. It never renames or converts a protected key, such as `mode`. It does not raise for a bad file.
+missing from the profile. An optional table of the profile that is absent, such as `[providers.<name>]`, is added with
+`enabled = false`; a file without it is valid. It never renames or converts a protected key, such as `mode`. It does not raise for a
+bad file.
 
 **`Repair(text: str, changes: tuple[Change, ...], left: tuple[Issue, ...])`**
 

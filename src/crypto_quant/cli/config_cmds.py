@@ -208,9 +208,9 @@ def _ask_answers() -> Answers:
 
 
 def _ask_key(path: str, default: str, change: Callable[[str], Answers]) -> Answers:
-    table, key = path.split(".")
+    question = dict(_keys(SCHEMA))[split_path(path)].doc
     while True:
-        answers = change(_answer(SCHEMA.tables[table][key].doc, default))
+        answers = change(_answer(question, default))
         problem = problem_with(answers, path)
         if problem is None:
             return answers
@@ -258,17 +258,22 @@ def _repair_file(source: Path, *, check: bool) -> None:
         _print_issues("doctor cannot repair a file that is not valid TOML; correct it yourself:", error.issues)
         raise typer.Exit(3) from None
     schema = _with_plugins(data, SCHEMA)[0]
+    wrong = validate(data, text, schema)  # an offered table alone does not make a file wrong
     result = repair(text, schema, profile_text())
     if not result.changes and not result.left:
         _ui.ok("nothing to repair")
         return
-    _print_proposal(result, validate(data, text, schema))
+    _print_proposal(result, wrong)
     if check or not interactive():
         if result.changes and not check:
             _ui.warn("no terminal to ask: nothing was written")
-        raise typer.Exit(3)
-    if not result.changes or not _agreed(source, text, result.text):
-        raise typer.Exit(3)
+        agreed = False
+    else:
+        agreed = bool(result.changes) and _agreed(source, text, result.text)
+    if not agreed:
+        if wrong:
+            raise typer.Exit(3)
+        return
     if read_bytes(source) != before:
         _ui.error(f"{source} changed while doctor was asking: nothing was written. Run doctor again.")
         raise typer.Exit(3)

@@ -171,8 +171,10 @@ repair(text, schema, profile) -> Repair(text, changes, left)     pure, never rai
   upgrade that touches a protected key is dropped, and an old file is upgraded before the other three, which then run).
   A protected key is never renamed or converted; a missing one gets the inactive value of the profile. Each edit is checked: the new data
   is the old data plus that edit, else it is dropped. Left, too: a missing key of a table without a [header] of its own, a key inside { }
-  to rename, a key or table that the profile does not have. No named table is added. Nothing unprotected is added beside an
-  unknown name that looks like it; both stay in left.
+  to rename, a key or table that the profile does not have. Nothing unprotected is added beside an unknown name that looks like it;
+  both stay in left. A named table (such as [providers.<name>]) may be absent: each one that the profile and the schema have is offered,
+  with enabled = false, also when a file lacks only that key in it; not beside a misspelling, not to a file of another version. A file
+  that lacks only such a table is valid: `doctor --check` lists the offer and exits with 0.
 write_atomic(path, data)     temporary file in the same folder, then os.replace; ConfigError, and the old file stays
   The file and its backup keep the mode (never wider while written); on Windows they take the access rights of the folder.
 write_with_backup(source, text, now) -> Path     copies to <name>.bak-YYYYMMDD-HHMMSS[-n] (never overwritten), then write_atomic (UTF-8)

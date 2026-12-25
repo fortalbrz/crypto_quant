@@ -14,7 +14,8 @@ All notable changes to this project are documented here. The format follows
 - **One TOML file for every setting**: schema, strict loading with all errors at once and their lines, the shipped profile
   `paper-free.toml`, secrets from the environment or `.env`, and the generated [configuration reference](docs/configuration.md).
 - **Commands**: `crypto-quant --version`, `init [--defaults]`, `config show | diff | profile`, and `doctor [--check] [--json]`,
-  which repairs the file (it shows the changes, asks and keeps a backup) and checks the machine.
+  which repairs the file (it shows the changes, asks and keeps a backup) and checks the machine. An optional table of the
+  profile that a file lacks, such as `[providers.<name>]`, is offered with `enabled = false`; the file is valid without it.
 - **Remote GPU runs**: `tools/gpu_remote.py`.
 - **Time vocabulary and table schemas** (`crypto_quant.models`): UTC stamps, one schema per table, `conform`, and
   `Gap`, `Download` and `Batch`. `pyarrow` is now a dependency.

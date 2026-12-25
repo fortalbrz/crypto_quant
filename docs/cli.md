@@ -171,6 +171,7 @@ In PowerShell, write `$LASTEXITCODE` instead of `echo $?`.
 |---|---|---|
 | `init` | asks | asks too, and reads the answers from standard input; when the input ends, it writes nothing (exit code 1) |
 | `doctor` with a wrong file | shows the change and asks | lists what it can repair, writes nothing (exit code 3) |
+| `doctor` with a right file that lacks an optional table of the profile | offers to add it, switched off, and asks | lists it, writes nothing (exit code 0) |
 | `config show`, `config diff`, `doctor` and the commands for providers, without a file | offer to run `init`, then go on | error, exit code 3 |
 | tables | drawn with lines | Markdown |
 | colour | yes | no |
@@ -563,6 +564,9 @@ backup.
 
 **What it repairs:** a misspelled key with one clear match; a number in quotes; a missing key or table, with the value of the
 profile. Comments and order stay.
+
+**What it offers:** an optional table of the profile that your file lacks, such as `[providers.<name>]`, with `enabled = false`.
+A file without it is valid: when nothing else is wrong, a no, `--check` or a script leaves the exit code 0.
 
 **What it leaves to you**, under `you have to decide:`: a name that it does not know, a value that is not allowed, and the key
 `mode`, whose value it never changes. It cannot repair a file that is not valid TOML.

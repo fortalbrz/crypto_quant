@@ -5,11 +5,15 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tomllib
+from dataclasses import replace
+from functools import partial
 
 import pytest
 
 from crypto_quant.cli import config_cmds
 from crypto_quant.config.loader import load_settings, profile_text
+from crypto_quant.config.schema import SCHEMA, Key
 from tests.conftest import run
 
 GOOD = profile_text().encode()
@@ -188,3 +192,40 @@ def test_the_access_rights_are_named_on_windows(config, terminal):
     result = run("doctor", input="y\n")
     assert result.exit_code == 0
     assert ("take the access rights of the folder" in result.stdout) is (sys.platform == "win32")
+
+
+@pytest.fixture
+def offered(empty_folder, monkeypatch):
+    """A valid file without a table that the profile has, which doctor offers to add."""
+    named = {"providers": {"binance": {"enabled": Key("bool", "Use this source", protected=True)}}}
+    schema = replace(SCHEMA, named=named)
+    monkeypatch.setattr(config_cmds, "SCHEMA", schema)
+    monkeypatch.setattr(config_cmds, "load_settings", partial(load_settings, schema=schema))
+    monkeypatch.setattr(config_cmds, "profile_text", lambda: profile_text() + "\n[providers.binance]\nenabled = true\n")
+    path = empty_folder / "config.toml"
+    path.write_bytes(GOOD)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("args", "answer"), [(("--check",), None), ((), "n\n"), ((), None)], ids=["check", "no", "ended"]
+)
+def test_an_offer_alone_does_not_make_the_file_wrong(offered, terminal, args, answer):
+    result = run("doctor", *args, input=answer)
+    assert result.exit_code == 0, result.output
+    assert "added the table [providers.binance], switched off" in result.stdout
+    assert "checks of the machine:" in result.stdout
+    assert offered.read_bytes() == GOOD
+
+
+def test_an_offer_that_is_taken_is_written(offered, terminal):
+    result = run("doctor", input="y\n")
+    assert result.exit_code == 0, result.output
+    assert tomllib.loads(offered.read_text(encoding="utf-8"))["providers"]["binance"] == {"enabled": False}
+
+
+def test_an_offer_without_a_terminal_writes_nothing(offered, monkeypatch):
+    monkeypatch.setattr(config_cmds, "interactive", lambda: False)
+    result = run("doctor")
+    assert result.exit_code == 0, result.output
+    assert offered.read_bytes() == GOOD
