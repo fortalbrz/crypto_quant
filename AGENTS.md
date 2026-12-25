@@ -9,7 +9,8 @@ Overview for LLMs: [`llms.txt`](llms.txt) · full reference: [`llms-full.txt`](l
 errors), the compute backend, the normal distribution functions, the configuration (schema, loading, `.env`), the commands
 `--version`, `init`, `config show | diff | profile` and `doctor` (the repair of the file and the checks of the machine), the time
 vocabulary and the table schemas (`models.py`), the dated specifications of instruments (`instruments.py`), the licences of sources
-(`licence.py`), internal helpers, the tooling and the tests; everything else is planned. Package code follows the plan of the
+(`licence.py`), the append-only store of the tables (`storage.py`), the record of what was fetched and what is missing (`coverage.py`),
+internal helpers, the tooling and the tests; everything else is planned. Package code follows the plan of the
 current milestone. When this changes, change this section, `llms.txt`, `llms-full.txt` and `README.md` in the same commit.
 
 ## Read first (in this order)

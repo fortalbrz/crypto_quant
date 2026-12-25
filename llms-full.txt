@@ -9,8 +9,9 @@ STATUS, 2026-12-24: MILESTONE M0a IS COMPLETE; M0b IS NEXT.
   What exists: the version, the error classes, the compute backend, the normal distribution functions, the configuration (schema,
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
   `config show | diff | profile` and `doctor`; the time vocabulary and the table schemas (models.py); the dated specifications of instruments
-  (instruments.py); licences and values that keep their sources (licence.py); the tooling and the tests.
-  No data is fetched or stored yet; no backtest or order code. No release on PyPI.
+  (instruments.py); licences and values that keep their sources (licence.py); the append-only store of the tables (storage.py);
+  the record of what was fetched and what is missing (coverage.py); the tooling and the tests.
+  No data is fetched yet and no command stores any; no backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
@@ -84,7 +85,7 @@ A missing extra raises DependencyError with the command that adds it.
 </install>
 
 <python_api>
-# --- errors (errors.py, config/loader.py) --- [implemented: the classes; no code raises StorageError yet]
+# --- errors (errors.py, config/loader.py) --- [implemented: the classes]
 CryptoQuantError: base of everything the package raises.
   BackendError, ConfigError, DependencyError (also ImportError), DataNotFoundError
   DataArgumentError (also TypeError): data whose sources derive or from_frame cannot keep
@@ -93,7 +94,8 @@ CryptoQuantError: base of everything the package raises.
   ConfigInvalidError(ConfigError), in config/loader.py: .source, .issues (all at once); the text lists each with its line and points to
     `crypto-quant doctor`
   SchemaError: wrong column or type, missing value, duplicate key, stamp without a time zone, a wrong record or set of sources
-  StorageError: a write failed, nothing was left behind (nothing raises it yet)
+  StorageError: the disk refused: a write or a folder sync failed (no temporary file left), a file or folder of the store
+    cannot be read now, or an extra store is gone
   AmbiguousSpecError: a specification read without a date although the instrument has several
 
 # --- more errors --- [planned: M0b]
@@ -135,7 +137,8 @@ read_document(source) -> (text, data)     no schema check; UTF-8, byte order mar
 parse_text(text) -> data | Issue          the same check of a text
 profile_text(name="paper-free") -> str     a shipped profile; an unknown name: ConfigError
 Settings (frozen): source, values (read-only, lists are tuples), env, digest (sha256 of the values; no comment, no variable),
-  .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path
+  .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path (empty text: ConfigError),
+  .paths("paths.extra_stores") -> tuple of absolute Paths (no list of texts, or an empty text: ConfigError)
   Relative paths start at the folder of the TOML file, never at the working folder.
 read_env(folder, environ) -> Env     only folder/.env; no expansion; not UTF-8: ConfigError; CRYPTO_QUANT_LIVE_ACCOUNT in it is ignored
 Env.get(name) -> Secret | None; .origin(name) -> "environment" | "file" | None; .names() of the file (none whose value starts with "=": a padded key). Empty = not set.
@@ -205,7 +208,8 @@ empty_frame(table) -> frame without rows, with the types of the table
 conform(table, frame) -> new frame: columns of the schema, sorted by the key (versioned: then retrieved_at), fresh index.
   Stamps datetime64[us, UTC]; prices, sizes, rates, greeks float64; counts, levels, sequences Int64; flags boolean; the rest str.
   It never guesses or changes a value. SchemaError (table, column, number of rows, first position): a missing or unknown column,
-  a wrong type, a text that is not valid Unicode, a naive stamp, one finer than a microsecond or out of range, a missing value in the key, a common column or the time column, a pit
+  a wrong type, a text that is not valid Unicode, a naive stamp, one finer than a microsecond or outside the years 1 to 9999, a
+  missing value in the key, a common column or the time column, an instrument_id that does not begin with "<venue>:", a pit
   other than seen and rule, a duplicate key (versioned: key + retrieved_at). Converted only when exact: integer -> float64, whole
   float up to 2**53 -> Int64, aware stamp of another zone or resolution. A column without any value is accepted.
 Batch(frame, gaps=(), downloads=()): what a provider returns; the frame is not checked.
@@ -216,7 +220,7 @@ Gap(start, end, reason, detail="")     Download(url, retrieved_at, bytes, sha256
 as_of(frame, t, latency, max_age): among rows with available_at + latency <= t the latest period_end, then the latest
   version with retrieved_at <= t (skipped for pit = "rule"); returns the value and its age; NaN beyond max_age.
 
-# --- tables (models.py) --- [implemented: the schemas; nothing stores them yet; only instruments.py makes rows]
+# --- tables (models.py) --- [implemented: the schemas; only instruments.py makes rows]
 Tables (key | other columns). Common, except in downloads and coverage: venue, instrument_id (not in series, venue_status and
   asset_daily), source, available_at, first_seen_at, retrieved_at, pit.
   instruments      instrument_id, valid_from | the fields of InstrumentSpec, valid_from_basis (venue, first_seen)
@@ -229,13 +233,14 @@ Tables (key | other columns). Common, except in downloads and coverage: venue, i
                    oi_period_end, delta, gamma, vega, theta, greeks_source
   trades           instrument_id, venue_trade_id | ts_raw, period_end, price, price_unit, qty_base, raw_qty, raw_unit, side, iv, mark,
                    index_price, is_block, is_liquidation
-  series           series_id, period_end | period_start, value, unit
+  series           venue, series_id, period_end | period_start, value, unit
   venue_status     venue, period_end, item | state, detail
   downloads        url, retrieved_at | bytes, sha256, terms_version, rows
   coverage         item, venue, scope, start, end, retrieved_at | state (done, gap), reason, detail, rows, bytes
-  asset_daily      asset_id, period_end | price_usd, cap_usd, cap_kind, supply, volume_usd
+  asset_daily      venue, asset_id, period_end | price_usd, cap_usd, cap_kind, supply, volume_usd
   book_snapshots   instrument_id, period_end, side, level | sequence, price, size_base
   series, asset_daily and instruments keep every version.     [planned: later milestones] liquidations, ptax, tax_events
+  The design (6.3) does not list venue in the keys of series and asset_daily; this difference is open for the author.
 Conventions: prices and sizes float64; missing is NaN, never 0; volatility and rates are fractions; funding above zero means longs pay;
   a year has 365 days; two venues are never spliced into one series.
 
@@ -252,6 +257,7 @@ PriceRule = Tick(size) | SignificantFigures(n, max_decimals)
 FundingSchedule(interval_h, cap, floor, interest, payment_price "mark" | "oracle")     FeeSchedule(maker, taker, read_on)
 Tier(up_to, rate, amount)
 make_id(venue, kind, symbol, listing=1)     parse_id(instrument_id) -> (venue, kind, symbol, listing)
+  The venue of an id is a venue of the store: [a-z0-9][a-z0-9_]*, not "none" and no Windows device name.
 canonical(Decimal) -> the one text of a number: "0.01000000" -> "0.01", "1E+2" -> "100", every zero "0"
 to_rows(specs, source=, basis="venue" | "first_seen", now=) -> rows of the table instruments, pit "seen"
 A stored row is a version: "seen at retrieved_at: from valid_from until valid_to, these values".
@@ -293,15 +299,61 @@ derive(function, *inputs, **options) -> Sourced with the union of the sources; n
   that cannot be copied. It does not see data that the function reaches by itself, or a number computed from private data.
 output_class(sources, licences) -> OutputClass = "open" (every source redistribute and publish_charts) | "chart-only" (every
   source publish_charts) | "local" (anything else, a source without a licence or with storage "none", the empty set).
-  sources that are no set: SchemaError.
+  sources that are no set, or licences that are no mapping: SchemaError.
 
-# --- store (storage.py, coverage.py) --- [planned: M0b]
-Store(root, extra=()).append(table, frame) -> paths     .append_batch(table, batch)
-  .read(table, venue=, start=, end=, columns=)  [start, end)     .unreadable()     .size()
-  data/store/<table>/venue=<venue>/month=<YYYY-MM>/*.parquet; files are only added, never rewritten; duplicates of a key are resolved when
-  reading, except in versioned tables (instruments, series, asset_daily), which return every version: pick one with as_of, or Specs.at;
-  a damaged file is skipped and reported; extra stores are read-only copies.
-Coverage(store).mark / mark_gaps / missing(item, venue, scope, interval) / gaps() / last_end()
+# --- store (storage.py) --- [implemented: no command and no provider fills it yet]
+Store(root, extra=())          extra: read-only copies, never written; the root itself and a repeated path are read once;
+                               a folder of extra that does not exist: ConfigError. .root is the own folder; absent: reads as empty.
+open_store(settings) -> Store  paths.store, read with paths.extra_stores
+  .append(table, frame) -> paths     rows that conform accepts; one new file per venue and month; no rows: ()
+  .append_batch(table, batch) -> paths      the frame, then its downloads (table downloads), also when the frame is empty
+  .read(table, venue=None, start=None, end=None, columns=None) -> DataFrame    types and order of conform; [start, end) on the
+    time column of the table; columns change no row
+  .unreadable() -> paths             damaged files that the reads of this object skipped and did not read well since, sorted
+  .size(table=None) -> int           bytes of the own root
+  <root>/<table>/venue=<venue>/month=<YYYY-MM>/<latest retrieved_at, YYYYMMDDTHHMMSS>-<8 hex>.parquet (zstd, page checksums);
+  a table without venue uses venue=none. Files are only added, never rewritten. Every file is written and synced under a temporary
+  name before the first rename: atomic per file, not per call; a repeated append is read once, so a retry is safe.
+  Outside Windows the month, venue, table and root folders (and the parents of new ones) are synced after the renames; a failed
+  sync is a StorageError with the files there. A file system that cannot sync a folder (errno EINVAL, ENOTSUP, EOPNOTSUPP)
+  gives one warning per Store and no error.
+  A venue: [a-z0-9][a-z0-9_]*, not "none" and no Windows device name; else SchemaError. venue= on a table without that column,
+  an unknown table or column, columns given as one text, a naive stamp: SchemaError. A root that is not a folder: ConfigError.
+  Duplicates of a key are resolved when reading: a final bar, then pit "seen", then the latest retrieved_at (in coverage: done
+  before gap, then reason, then detail, in the order of text), then own store first and file name; first_seen_at is the earliest: it dates the key, not the value, and an earlier value of a changed row stays on
+  disk but is not returned. Versioned tables (instruments, series, asset_daily) are unique on key + retrieved_at
+  and return every version: pick one with as_of, or Specs.at. Two contents under one version: one is kept, with a warning that
+  names one key.
+  In trades, whose key does not hold the time column, only the rows inside [start, end) compete.
+  A file that is damaged, empty or does not fit the table is skipped, logged and listed by unreadable(), until it reads well
+  again or is gone. A bad sector counts as damage only outside Windows; Windows reports it as errno 13 or 22, so there it is a
+  StorageError that names the file, which has to be moved by hand. A file is decoded whole before its first use by a Store, and again when its size or time changed,
+  so columns never decides whether it counts. A file or folder that cannot be read now (no permission or held by another program
+  after about 0.4 s of retries, too many open files, gone or a link without target) is a StorageError; a memory error passes through.
+  A folder that does not fit the layout but holds .parquet files is warned about once; an extra store without any table folder too.
+
+# --- coverage (coverage.py) --- [implemented: no command and no provider fills it yet]
+Interval = tuple[datetime, datetime]      half open, [start, end); results are in UTC
+subtract(whole, parts) -> tuple of (start, end)     of int or datetime; sorted, disjoint stretches of whole that no part
+  covers; parts in any order, overlapping, empty or outside. A whole without length is returned unless start <= t < end of a part.
+Coverage(store)                    the table coverage; reads no clock: now is the retrieved_at of the rows
+  .mark(item, venue, scope, interval, rows=, bytes=, now=)     done; rows 0 is an answer; a count that is no integer (bool and
+    float are none) or below zero, or an interval without length: SchemaError
+  .mark_gaps(item, venue, scope, gaps, now=)    Gap objects; one row per interval: the first reason, detail "reason: detail; ...";
+    none: no write
+  .missing(item, venue, scope, interval) -> tuple of (start, end)    what is not done (a gap is missing); reads only the months
+    that the interval touches
+  .gaps(item=None, since=None) -> DataFrame      item, venue, scope, start, end, reason, detail, retrieved_at; what is not done since,
+    disjoint per (item, venue, scope), sorted. Done wins whatever the order in time; among gaps the latest now, then reason and
+    detail. An instant gap has its own row unless a done stretch holds it. Neighbouring gaps with the same reason, detail and
+    now are one stretch. since: only rows from its month on; a joined gap is cut at the edge of that month
+  .last_end(item, venue, scope, since=None) -> datetime | None      greatest end of what is done, from the month of since on;
+    holes before it are not seen there: missing finds them. With since, None can also mean "done, but earlier"
+  A row is split at the edges of UTC months (rows and bytes stand on the first piece); gaps() joins the pieces. A call writes
+  with one append. The key is item, venue, scope, start, end, retrieved_at, and one row of a key is read: done before gap, then
+  reason and detail in the order of text, so of two mark_gaps calls with one now the second reason is not kept. A reversed
+  interval, a stamp without a time zone, and in mark, mark_gaps, missing and last_end an item or scope that is blank or no
+  text: SchemaError.
 
 # --- providers (providers/) --- [planned: base, registry, synthetic M0b; binance, deribit M0c; others M1; databento, tardis M3b;
 #     bitstamp, chainlink M5b]

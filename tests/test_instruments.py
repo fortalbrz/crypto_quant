@@ -180,6 +180,14 @@ def test_make_id_refuses(venue, kind, symbol, listing):
         make_id(venue, kind, symbol, listing)
 
 
+@pytest.mark.parametrize("venue", ["_a", "none", "con", "lpt9", "com1"])
+def test_a_venue_that_the_store_refuses_is_no_venue_of_an_id(venue):
+    with pytest.raises(SchemaError, match="no instrument id"):
+        make_id(venue, "spot", "A")
+    with pytest.raises(SchemaError, match="not an instrument id"):
+        parse_id(f"{venue}:spot:A")
+
+
 @pytest.mark.parametrize("listing", [10**5000, -(10**5000)], ids=["huge", "huge and negative"])
 def test_make_id_refuses_a_listing_that_cannot_be_printed(listing):
     with pytest.raises(SchemaError, match="too large"):

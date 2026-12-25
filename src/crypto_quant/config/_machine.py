@@ -24,7 +24,7 @@ from typing import Any, Literal
 from crypto_quant.backend import array_module
 from crypto_quant.config.loader import Settings
 from crypto_quant.config.schema import join_path
-from crypto_quant.errors import CryptoQuantError
+from crypto_quant.errors import ConfigError, CryptoQuantError
 
 # Below this free space of the store: a warning. M0c replaces it with [recorder] min_free_gb.
 MIN_FREE_BYTES = 5 * 10**9
@@ -98,7 +98,11 @@ def check_compute(settings: Settings) -> Iterator[Finding]:
 
 def check_store(settings: Settings) -> Iterator[Finding]:
     """Try to write where the store is or will be, and look at the free space there. No folder is created."""
-    folder = settings.path("paths.store")
+    try:
+        folder = settings.path("paths.store")
+    except ConfigError as error:
+        yield Finding("store", "problem", str(error))
+        return
     while not folder.exists() and folder != folder.parent:
         folder = folder.parent
     if not folder.exists():

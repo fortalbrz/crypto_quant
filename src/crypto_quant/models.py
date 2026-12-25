@@ -6,6 +6,7 @@ stamps (missing is NaT), ``float64`` (NaN), ``Int64`` and ``boolean`` (NA), and 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -71,6 +72,15 @@ def utc(value: datetime) -> datetime:
         raise SchemaError(f"a stamp out of range in UTC: {value!r}") from None
 
 
+# A venue is the name of a folder. Windows keeps the device names, and "none" is the folder of tables without a venue.
+_VENUE = re.compile(r"(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|none)\Z)[a-z0-9][a-z0-9_]*")
+
+
+def _is_venue(name: str) -> bool:
+    """Whether a text can name a venue, in the store and in an ``instrument_id``."""
+    return _VENUE.fullmatch(name) is not None
+
+
 @dataclass(frozen=True)
 class TableSchema:
     """The columns of a table and how its rows are told apart."""
@@ -102,6 +112,7 @@ _COMMON = {
 # Series, assets and venues are no instruments.
 _NO_INSTRUMENT = {name: kind for name, kind in _COMMON.items() if name != "instrument_id"}
 _PIT = ("seen", "rule")
+_YEARS = (1, 9999)  # what datetime, a folder name and a file name can hold
 
 
 def _table(
@@ -205,14 +216,14 @@ TABLES: Mapping[str, TableSchema] = MappingProxyType(
             ),
             _table(
                 "series",
-                "series_id period_end",
+                "venue series_id period_end",
                 {"series_id": _TEXT, **_columns(_STAMP, "period_end period_start"), "value": _NUMBER, "unit": _TEXT},
                 common=_NO_INSTRUMENT,
                 versioned=True,
             ),
             _table(
                 "asset_daily",
-                "asset_id period_end",
+                "venue asset_id period_end",
                 {
                     "asset_id": _TEXT,
                     "period_end": _STAMP,
@@ -304,8 +315,9 @@ def conform(table: str, frame: pd.DataFrame) -> pd.DataFrame:
 
         Anything else is a ``SchemaError`` that names the table, the column and the rows: a missing or unknown column,
         a value of a wrong type, a text that is not valid Unicode, a stamp without a time zone, finer than a
-        microsecond or out of range, a missing value in a column of the key, a common column or the time column,
-        a ``pit`` other than "seen" and "rule", a duplicate key.
+        microsecond or outside the years 1 to 9999, a missing value in a column of the key, a common column or the
+        time column, a ``pit`` other than "seen" and "rule", an ``instrument_id`` that does not begin with the venue of
+        its row and ":", a duplicate key.
     """
     schema = _schema(table)
     _check_columns(schema, list(frame.columns))
@@ -313,15 +325,32 @@ def conform(table: str, frame: pd.DataFrame) -> pd.DataFrame:
     result = pd.DataFrame(
         {name: _column(table, name, rows[name], kind) for name, kind in schema.columns.items()}, index=rows.index
     )
+    for name, kind in schema.columns.items():
+        if kind == _STAMP:  # also a column that had the type already and was not converted
+            year = result[name].dt.year
+            _refuse(table, name, "a stamp outside the years 1 to 9999", (year < _YEARS[0]) | (year > _YEARS[1]))
     # The time column is required too: without it a row has no month to be stored in.
     for name in dict.fromkeys((*schema.key, schema.time_column, *(c for c in _COMMON if c != "instrument_id"))):
         if name in result:
             _refuse(table, name, "a missing value", result[name].isna())
     if "pit" in result:
         _refuse(table, "pit", 'a value other than "seen" and "rule"', ~result["pit"].isin(_PIT))
+    if "venue" in result and "instrument_id" in result:
+        _refuse_other_venue(table, result)
     unique = list(dict.fromkeys((*schema.key, "retrieved_at") if schema.versioned else schema.key))
     _refuse(table, ", ".join(unique), "a duplicate key", result.duplicated(unique))
     return result.sort_values(unique, ignore_index=True)
+
+
+def _refuse_other_venue(table: str, rows: pd.DataFrame) -> None:
+    """An id begins with the venue of its row; each distinct pair is looked at once."""
+    pairs = rows[["venue", "instrument_id"]].drop_duplicates()
+    wrong = [
+        not name.startswith(f"{venue}:") for venue, name in zip(pairs["venue"], pairs["instrument_id"], strict=True)
+    ]
+    if any(wrong):
+        bad = pd.MultiIndex.from_frame(rows[["venue", "instrument_id"]]).isin(pd.MultiIndex.from_frame(pairs[wrong]))
+        _refuse(table, "instrument_id", "an id that does not begin with its venue and ':'", bad)
 
 
 def _check_columns(schema: TableSchema, names: list[str]) -> None:

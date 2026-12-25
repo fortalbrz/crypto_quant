@@ -48,7 +48,10 @@ uv run crypto-quant doctor --check    # change nothing; exit code 1 or 3 for a p
 `init --defaults` writes the shipped profile without questions. Every key is explained in the
 [configuration reference](docs/configuration.md).
 
-**What does not work yet:** market data, storage, backtests, studies, charts, the API, paper trading and every kind of order.
+From Python, you can also [store dated tables](docs/sdk.md#crypto_quantstorage) on your disk and
+[record what was fetched and what is missing](docs/sdk.md#crypto_quantcoverage); no command and no source fills them yet.
+
+**What does not work yet:** market data, backtests, studies, charts, the API, paper trading and every kind of order.
 Only the mode `paper` is accepted, and this version cannot send any order.
 
 ## Read more

@@ -24,6 +24,12 @@ All notable changes to this project are documented here. The format follows
 - **Licences** (`crypto_quant.licence`): the record of what a source allows (`Licence`), values that keep their
   sources (`Sourced`, `from_frame`, `derive`) and `output_class`, where the strictest source wins; and
   `DataArgumentError`.
+- **Store** (`crypto_quant.storage`): the tables as Parquet files that are only added, read with read-only copies
+  (`paths.extra_stores`), each row once; damaged files are skipped and reported, and what cannot be read now is a
+  `StorageError`; a venue is `[a-z0-9][a-z0-9_]*`, no Windows device name and not `none`. `Settings.paths` reads a list of paths; `Settings.path` refuses an empty one. `conform` refuses stamps
+  outside the years 1 to 9999 and ids of another venue, and `venue` is part of the key of `series` and `asset_daily`.
+- **Coverage** (`crypto_quant.coverage`): what was asked for and what came back (`Coverage`, `subtract`), so that a
+  hole in the data is known and never looks like a zero.
 - **Documents**: README, architecture and roadmap, and tests that keep the documents in step with the code.
 - **Guides**: [quickstart](docs/quickstart.md), [Python SDK](docs/sdk.md) and [command line](docs/cli.md). Each keeps what works
   today apart from what is planned, and tests run their examples and compare output, options, exit codes and signatures.

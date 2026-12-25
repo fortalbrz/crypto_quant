@@ -28,7 +28,7 @@ from typing import Any, Literal, cast, get_args
 import pandas as pd
 
 from crypto_quant.errors import AmbiguousSpecError, DataNotFoundError, SchemaError
-from crypto_quant.models import conform, empty_frame, utc
+from crypto_quant.models import _is_venue, conform, empty_frame, utc
 
 __all__ = [
     "AssetClass",
@@ -58,7 +58,6 @@ logger = logging.getLogger(__name__)
 Kind = Literal["spot", "perp", "future", "option", "token"]
 AssetClass = Literal["crypto", "stable", "wrapped", "tradfi", "index", "premarket"]
 
-_VENUE = re.compile(r"[a-z0-9_]+")
 _LISTING = re.compile(r"[1-9][0-9]*")
 _BASES = ("venue", "first_seen")
 
@@ -112,7 +111,8 @@ def make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str:
     """Build an ``instrument_id``.
 
     Args:
-        venue: Lower-case letters, digits and ``_``.
+        venue: Lower-case letters, digits and ``_``, not starting with ``_``, not ``"none"`` and no Windows device
+            name; the store takes the same venues.
         kind: One of ``Kind``.
         symbol: As the venue writes it: printable characters other than ``:``, ``#`` and blanks.
         listing: 1 for the first listing of the symbol at the venue, which is not written.
@@ -123,7 +123,7 @@ def make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str:
     Raises:
         SchemaError: A part that an id cannot hold.
     """
-    named = _VENUE.fullmatch(venue) and kind in get_args(Kind) and _is_symbol(symbol)
+    named = _is_venue(venue) and kind in get_args(Kind) and _is_symbol(symbol)
     try:
         shown = repr(listing)
     except ValueError:  # more digits than Python turns into text
@@ -156,7 +156,7 @@ def parse_id(instrument_id: str) -> tuple[str, Kind, str, int]:
         except ValueError:  # more digits than Python turns into a number
             listing = 0
         written = listing > 1 if mark else True
-        if _VENUE.fullmatch(venue) and kind in get_args(Kind) and _is_symbol(symbol) and written:
+        if _is_venue(venue) and kind in get_args(Kind) and _is_symbol(symbol) and written:
             return venue, cast("Kind", kind), symbol, listing
     raise SchemaError(f"not an instrument id: {instrument_id!r}")
 

@@ -37,8 +37,8 @@ KEYS = {
     "open_interest": "instrument_id period_end",
     "option_quotes": "instrument_id period_end",
     "trades": "instrument_id venue_trade_id",
-    "series": "series_id period_end",
-    "asset_daily": "asset_id period_end",
+    "series": "venue series_id period_end",
+    "asset_daily": "venue asset_id period_end",
     "venue_status": "venue period_end item",
     "book_snapshots": "instrument_id period_end side level",
     "downloads": "url retrieved_at",
@@ -441,3 +441,28 @@ def test_only_the_system_clock_reads_the_clock():
         for function, _ in clock_reads(path.read_text(encoding="utf-8"))
     ]
     assert found == [("crypto_quant/models.py", "SystemClock.now")]
+
+
+@pytest.mark.parametrize("table", [name for name, schema in TABLES.items() if "instrument_id" in schema.columns])
+@pytest.mark.parametrize("wrong", ["bybit:perp:AAAUSDT", "binanceus:perp:AAAUSDT", "AAAUSDT"])
+def test_an_instrument_of_another_venue_is_refused(table, wrong):
+    row = filled_row(table)
+    if "instrument_id" not in row or "venue" not in row:
+        return
+    rows = pd.concat([row, row.assign(instrument_id=wrong)], ignore_index=True)
+    with pytest.raises(SchemaError, match=r"column instrument_id.*venue.*position 1"):
+        conform(table, rows)
+
+
+@pytest.mark.parametrize("unit", ["s", "us"])
+@pytest.mark.parametrize("seconds", [253_402_300_800, -62_135_596_801], ids=["year 10000", "year 0"])
+def test_a_stamp_outside_the_years_1_to_9999_is_refused(unit, seconds):
+    far = pd.Series(pd.to_datetime([seconds], unit="s", utc=True)).dt.as_unit(unit)
+    with pytest.raises(SchemaError, match=r"column ts_raw.*years 1 to 9999"):
+        conform("funding", filled_row("funding").assign(ts_raw=far))
+
+
+def test_the_first_and_last_stamp_and_a_missing_one_are_kept():
+    for stamp in (datetime(1, 1, 1, tzinfo=UTC), datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC), None):
+        rows = filled_row("funding").assign(ts_raw=pd.Series([stamp], dtype="datetime64[us, UTC]"))
+        assert conform("funding", rows).ts_raw.isna().tolist() == [stamp is None]
