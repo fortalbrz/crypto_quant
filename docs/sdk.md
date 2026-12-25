@@ -1636,9 +1636,9 @@ Two rules say what else counts as a value of the `Env`:
 
 - **A value that is a URL** (`scheme://...`) counts with its parts: the user, the password, each segment of the path and each
   value of the query, and the fragment, of at least 6 characters. Never the scheme or the host, so a message still says where it
-  failed. A list counts with each of its items, between blanks, commas, semicolons or quotes `"`, and a value of several lines,
-  such as a PEM key, with each line, also when it stands in one line with a literal `\n` between; its `-----BEGIN ...-----` and
-  `-----END ...-----` lines stay.
+  failed. **A list** counts with each of its items, between blanks, commas, semicolons or quotes `"`, and with the parts of each of
+  its URLs. **A value of several lines**, such as a PEM key, counts with each line, also when it stands in one line with a literal
+  `\n` between; its `-----BEGIN ...-----` and `-----END ...-----` lines stay.
 - **A variable of the real environment whose name is that of a secret** is known from the start, asked for or not: a part of the
   name between underscores is or ends in `KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`,
   `MNEMONIC`, `PRIVATE` or `AUTH`, also in the plural and with digits after it, in any case (`API_KEY`, `APIKEY`, `API_KEYS`,
@@ -1655,6 +1655,8 @@ What the filter cannot do:
 - Every other value of `.env` is hidden wherever it stands, also an ordinary word or a host name. A value is found by its letters
   and digits, whatever signs stand between them: the value `100000` also hides `10:00:00`.
 - Beyond the two rules only a value as a whole is found: a message that holds another part of a key shows that part.
+- A value that stands directly after a bare `%`, begins with two hexadecimal digits and is itself escaped can stay.
+- In a value that is a URL, a user name in small letters with a dot, whose password begins with `/`, can be taken for the host.
 - A secret in another coding, such as the base64 of `user:password` or a hash, is not found.
 
 **`CheckResult(name: str, passed: bool, detail: str)`**

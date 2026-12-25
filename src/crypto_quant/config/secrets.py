@@ -25,12 +25,13 @@ __all__ = [
 
 LIVE_ACCOUNT = "CRYPTO_QUANT_LIVE_ACCOUNT"  # one of the opt-ins for live: only the real environment may set it
 _LOGGER = logging.getLogger(__name__)
-_URL_VALUE = re.compile(r"[a-z][a-z0-9+.-]*://(.*)", re.IGNORECASE | re.DOTALL)
-_HOST = re.compile(r"(localhost|[\w-]+(?:\.[\w-]+)+)(:\d*)?")
+_URL_VALUE = re.compile(r"([a-z][a-z0-9+.-]*)://(.*)", re.IGNORECASE | re.DOTALL)
+# A host has a dot. In small letters only: a user can be a token, which has dots and capitals.
+_HOST = re.compile(r"(localhost|[a-z0-9-]+(?:\.[a-z0-9-]+)+)(:\d*)?")
 _ARMOUR = re.compile(r"-----(BEGIN|END) [^-]*-----")  # the first and the last line of a PEM key, which are no secret
-_BETWEEN = re.compile(
-    r"""(?:[\s,;"]|\\[rn])+"""
-)  # the items of a list and the lines of a key, also written in one line
+_LINES = re.compile(r"[\r\n]+|(?:\\[rn])+")  # also of a key that is written in one line
+_ITEMS = re.compile(r"""(?:[\s,;"]|\\[rn])+""")
+_FURTHER_URL = re.compile(_ITEMS.pattern + r"(?=[a-z][a-z0-9+.-]*://)", re.IGNORECASE)
 # A word of a secret at the end of a part of a name between underscores, as in API_KEY, APIKEY, API_KEYS and API_KEY2.
 _SECRET_NAME = re.compile(
     r"(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|MNEMONIC|PRIVATE|AUTH)S?\d*(_|$)", re.IGNORECASE
@@ -119,31 +120,44 @@ class Env:
 
 
 def _parts(value: str) -> set[str]:
-    """A value and what of it can show alone: the items of a list, the lines of a key, and the parts of each URL."""
-    items = set(_BETWEEN.split(_ARMOUR.sub(" ", value)))
-    if value.count("://") == 1:
-        items.add(value)  # one URL, of which a password can hold what stands between the items of a list
-    urls = [url[1] for url in map(_URL_VALUE.match, items) if url]
-    # A line "KEY==" gives the value "=...": the name was a padded key.
-    return {value, value.strip(), value.lstrip("=")}.union(items, *map(_url_parts, urls))
+    """A value and what of it can show alone: its lines, the items of a list, and the parts of each URL.
+
+    A finer split is added to a coarser one: the pieces of a password that holds a comma can be too short to search.
+    The scheme and the host of a URL are left out: an error has to say where it happened.
+    """
+    whole = value.strip().lstrip("=")  # a line "KEY==" gives the value "=": the name was a padded key
+    bare = _ARMOUR.sub("\n", value)
+    items = {*_ITEMS.split(bare)}
+    found = {*map(str.strip, _LINES.split(bare)), *items}
+    shown = set()
+    for url in map(_URL_VALUE.match, {whole, *_FURTHER_URL.split(whole.rstrip(' "]}')), *items}):
+        if url:
+            parts, hosts = _url_parts(url[2])
+            found |= parts
+            shown |= {_plain(name) for name in (url[1], *hosts)}
+    # A wrong reading of a URL can leave the end of a password with "@" and the host.
+    return {value, whole, *(part for part in found if _plain(part.rpartition("@")[2]) not in shown)}
 
 
-def _url_parts(url: str) -> set[str]:
-    """What of a URL, given without its scheme, may be a key; never the host: an error has to say where it happened."""
+def _url_parts(url: str) -> tuple[set[str], set[str]]:
+    """What of a URL, given without its scheme, may be a key, and what may be its host."""
     parts: set[str] = set()
     hosts: set[str] = set()
-    # A user or a password that is not encoded can hold "/", "?" and "#", and a path or a query can hold "@". So each
-    # "@" that may end the password is tried: the last one before the path, before the query, and of all.
-    for text in (re.split(r"[/?#]", url)[0], re.split(r"[?#]", url)[0], url):
-        at = text.rfind("@")
+    # A user or a password that is not encoded can hold "/", "?", "#" and "@", and a path or a query can hold "@". So
+    # the URL is read without a user, and with each "@" as the end of the password.
+    for at in (-1, *(found.start() for found in re.finditer(r"@", url))):
         user, _, password = url[: max(at, 0)].partition(":")
-        address, *asked = re.split(r"[?#&]", url[at + 1 :])
-        host, *segments = address.split("/")
-        parts |= {user, password, *segments, *(pair.partition("=")[2] or pair for pair in asked)}
-        parts.add(url[at + 1 :].partition("#")[2])
+        address = url[at + 1 :]
+        host, *segments = re.split(r"[?#]", address)[0].split("/")
+        query, fragment = address.partition("?")[2], address.partition("#")[2]
+        # A value of the query can hold "?" or "#" too, so it is taken up to the "#", past it, and between all signs.
+        first, *pieces = re.split(r"[?#&]", address)
+        asked = [*query.partition("#")[0].split("&"), *query.split("&"), *pieces]
+        parts |= {user, password, *segments, *first.split("/")[1:], fragment}
+        parts |= {pair.partition("=")[2] or pair for pair in asked}
         if name := _HOST.fullmatch(host):
-            hosts |= {_plain(name[1]), _plain(host)}
-    return {part for part in parts if _plain(part) not in hosts}
+            hosts |= {name[1], host}
+    return parts, hosts
 
 
 def _plain(text: str) -> str:

@@ -1046,6 +1046,22 @@ SHOWN_ALONE = {
     ),
     "a list of keys": ("Ka4815162342,Kb4815162342; Kc4815162342", ["Ka4815162342", "Kb4815162342", "Kc4815162342"]),
     "a list as JSON": (json.dumps(["Ka4815162342", "Kb4815162342"]), ["Ka4815162342", "Kb4815162342"]),
+    "lines of short words": ("ab12 cd34 ef56\ngh78 ij90 kl12", ["ab12 cd34 ef56", "gh78 ij90 kl12"]),
+    "short words in one line": ("ab12 cd34\\r\\ngh78 ij90", ["ab12 cd34", "gh78 ij90"]),
+    "a password with a comma in a list": (
+        "https://me:Pa,481,52@a.example/x,https://b.example:8545/y ; https://c.example",
+        ["Pa,481,52"],
+    ),
+    "a query with marks": ("https://a.example/x?k=ab1?cd2#ef3&n=1", ["ab1?cd2#ef3", "ab1?cd2", "ef3&n=1"]),
+    "a segment with marks": ("https://a.example/v2/ab1&cd2;ef3/x", ["ab1&cd2;ef3"]),
+    "an at in every part": (
+        "https://user48:P@4?815@a.example/a@bc12/x?k=d@ef34",
+        ["user48", "P@4?815", "a@bc12", "d@ef34"],
+    ),
+    "a token as user": ("https://eyJh48.eyJz15.Sf_l16:/23@a.example/x", ["eyJh48.eyJz15.Sf_l16"]),
+    "a list of URLs as JSON": (json.dumps(["https://a.example/x", "https://b.example/p#a?b;1&?"]), ["a?b;1&?"]),
+    "a list of padded keys": ("=3lW/1,=4mX/2", ["=3lW/1", "=4mX/2"]),
+    "a padded key": ("==Pk4815162342,4", ["Pk4815162342,4"]),
     "a key in one line": (IN_ONE_LINE.format("\\n"), [KEY_LINE, "q8Zinvented4815162342de"]),
     "a key in one line of Windows": (IN_ONE_LINE.format("\\r\\n"), [KEY_LINE, "q8Zinvented4815162342de"]),
     "a key with blanks": (IN_ONE_LINE.format(" "), [KEY_LINE, "q8Zinvented4815162342de"]),
@@ -1075,10 +1091,12 @@ def test_the_hosts_of_a_value_and_the_frame_of_a_key_stay(value):
         "https://me:pa?@node.example",
         "http://localhost:8545/x?t=a:b@c",
         "http://10.11.12.13:8545/?t=a:b@c",
+        "https://node.example/ https://localhost:8545/,wss://10.11.12.13:8545",
+        "https://node.example:8545,https://me:pw@localhost:8545",
     ],
 )
 def test_the_host_of_a_url_with_an_at_elsewhere_stays(value):
-    text = "cannot reach node.example or node.example:8545, localhost:8545, 10.11.12.13:8545"
+    text = "cannot reach node.example or node.example:8545, localhost:8545, 10.11.12.13:8545 by https: or wss:"
     assert clean_text(text, Env({}, {"RPC_URL": value})) == text
 
 
