@@ -5,8 +5,8 @@ cross margin is checked (8.3), how often option trades are recorded (7.3 and 6.3
 `valid_from_basis` (6.3), and the key `[recorder] option_assets` (13.1). Five more were accepted later that day: late block
 trades and the columns of three tables (6.3), what the recorder reads back (7.3), the type of `stops` (10) and the tables of
 plugins (13.1). The author accepted these on 2026-12-25: `venue` in the key of `series` and `asset_daily`, two versions of a settlement and the
-monthly merge of small files (6.1, 6.3), a notice on the terms of the Binance archive and Yahoo always refused (7.2), and four
-additions for M1 (13.1, 13.4).
+monthly merge of small files (6.1, 6.3), a source for PTAX (6.3, 7.1), a notice on the terms of the Binance archive and Yahoo
+always refused (7.2), both addresses of KyberSwap (12.1), and new options and one key (13.1, 13.4).
 
 This document is the contract for releases 0.1, 0.1.1 and 0.2 (milestones M0 to M5b). Milestones M5c to M8 are an outline: each
 gets its own short spec when its turn comes. Evidence lives in the [research notes](../../research/), mainly the
@@ -249,7 +249,7 @@ Common columns in every table except `downloads` and `coverage`: `venue, instrum
 | `liquidations` | instrument_id, period_end, venue_event_id | side, qty_base, price, completeness (full, sampled, unknown) |
 | `downloads` | url, retrieved_at | bytes, sha256, terms_version, rows |
 | `coverage` | item, venue, scope, start, end, retrieved_at | state (done, gap), reason, detail, rows, bytes: what was asked for and what came back; read by `data gaps`, `--resume` and the recorder |
-| `ptax` | period_end | buy, sell (BRL per USD), bulletin |
+| `ptax` | venue, period_end | buy, sell (BRL per USD), bulletin |
 | `tax_events` | event_id | operation, asset_out, qty_out, asset_in, qty_in (decimal text), price, fee, fee_asset, usd_value, usd_source, ptax_sell, ptax_date, rate_rule, brl_value, brl_fee, legal_entity, country, custodian, tax_regime, venue_ref, local_day |
 
 - `price_type`: trade, mark, index, premium, and settlement with a `preliminary` or `final` marker (CME); an intraday settlement
@@ -296,6 +296,8 @@ class OptionChainSource(Source, Protocol):
     def option_chain(self, asset_id) -> Batch: ...                 # a live snapshot
 class SeriesSource(Source, Protocol):
     def series(self, series_id, start, end) -> Batch: ...
+class PtaxSource(Source, Protocol):
+    def ptax(self, start, end) -> Batch: ...
 class InstrumentSource(Source, Protocol):
     def instruments(self) -> Batch: ...
 class AssetSource(Source, Protocol):
@@ -988,6 +990,9 @@ comes from the journal and the chain, never from the signer. A new wallet writes
 
 - `KyberQuoter`: the public API V1 (`GET /{chain}/api/v1/routes`, then `POST /{chain}/api/v1/route/build`). The
   `routeSummary` is posted back unchanged. `slippageTolerance` is always sent, since leaving it out means zero tolerance.
+  KyberSwap calls the address without a key its previous one and asks new projects to request a key by e-mail. The quoter serves
+  both: with a key in the variable that `[execution.kyberswap] api_key_env` names it uses the keyed address, without one the
+  public address. [author]
 - `TxGuard`: a pure function `(intent, call, reference, chain state) -> Approved | Denied(reasons)`.
 - `MetaMaskPage`: the first `Signer`, a short-lived local page started by the CLI, separate from the HTTP API. Its routes map
   one to one to the methods of the desk.
@@ -1233,6 +1238,7 @@ api_secret_env = "BINANCE_API_SECRET"
 [execution.kyberswap]
 enabled = false
 accept_terms = ""
+api_key_env = "KYBERSWAP_API_KEY"       # the NAME of the variable; it may be unset
 chains = ["base", "polygon"]
 slippage_bps = 50
 max_slippage_bps = 100                  # the schema accepts no value above 100
@@ -1340,7 +1346,10 @@ Added by me: the commands `data licences`, `portfolio`, `trade stop` and `record
 `resume`; the options `trade halt --flatten` and `--run`, `trade resume --all` and `--instrument`, `trade reconcile --close` and
 `--accept-opening`, `wallet swap --live`, `wallet allowance --acknowledge`, `carry --forecast`, `vol --target`, `record --stream`,
 `data fetch --source`, `--table`, `--start` and `--for`, and `records export --month`. [default] Added on 2026-12-25 [author]:
-`data fetch --instrument`, `--price-type` and `--interval`, without which no bars can be asked for.
+`data fetch --instrument`, `--price-type` and `--interval`, without which no bars can be asked for; and for the engines: `backtest` with `--strategy`, `--instrument` or `--universe`,
+`--start`, `--end`, `--mode`, `--band`, `--out`, `--allow-gaps`, `--synthetic`; `sweep` with the same and `--lookback`; `validate`
+with `--trials`; `simulate` with those of `backtest` and `--no-stops`, `--compare`, `--scenario`, `--yes` (runs although the
+estimate of memory is high). No option loosens a guard.
 
 - Common options: `--config`, `--dry-run`, `--resume`, `--json`. Exit codes are stable and documented: 0 done, 1 failed, 2
   wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard.
@@ -1600,7 +1609,11 @@ recorder, live trading and the wallet. Docs tests run the code of the quick star
 | Cross margin | checked once per instant, after all marks of that instant (8.3) |
 | Recording of option trades | every 12 hours (7.3) |
 | Additions from the plans of M0 | table `coverage`, column `valid_from_basis`, key `[recorder] option_assets` |
-| Answers of 2026-12-25 | Binance archive: address of the terms and a notice, no date (7.2); `venue` in two keys (6.3); monthly merge of small files (6.3); for M1: three options of `data fetch`, `[providers.csv] folder`, both versions of a settlement, Yahoo refused |
+| Answers of 2026-12-25 | Binance archive: address of the terms and a notice, no date (7.2); `venue` in two keys (6.3); monthly merge of small files (6.3); for M1: three options of `data fetch`, `[providers.csv] folder`, both versions of a settlement, Yahoo refused; `PtaxSource` and `venue` in the key of `ptax`; options of the engines (13.4) |
+| Recording Deribit although its terms ban "systematic or automated data collection" | yes, at the author's own risk, for personal use; nothing is asked before the author types the date |
+| KyberSwap address | both, with and without a key (12.1) |
+| Momentum rule of M2, fixed before any result | 14 days; each Monday buys the best fifth and sells the worst fifth, equal weights, half of the capital on each side |
+| Specs of M5c to M8 | written now, for approval; no code of them before that |
 | Keys and accounts | all code is built and tested without them; what never ran against the real service is labelled `experimental` |
 | Heartbeat, stop distance | Healthchecks.io; 10 % |
 | Numbers of the personal file (16.2, row 10) | given by the author and kept in that file, not here |
