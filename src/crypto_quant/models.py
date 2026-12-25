@@ -73,7 +73,7 @@ def utc(value: datetime) -> datetime:
 
 
 # A venue is the name of a folder. Windows keeps the device names, and "none" is the folder of tables without a venue.
-_VENUE = re.compile(r"(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|none)\Z)[a-z0-9][a-z0-9_-]*")
+_VENUE = re.compile(r"(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9]|none)\Z)[a-z0-9][a-z0-9_]*")
 
 
 def _is_venue(name: str) -> bool:

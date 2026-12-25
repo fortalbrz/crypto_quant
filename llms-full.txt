@@ -257,7 +257,7 @@ PriceRule = Tick(size) | SignificantFigures(n, max_decimals)
 FundingSchedule(interval_h, cap, floor, interest, payment_price "mark" | "oracle")     FeeSchedule(maker, taker, read_on)
 Tier(up_to, rate, amount)
 make_id(venue, kind, symbol, listing=1)     parse_id(instrument_id) -> (venue, kind, symbol, listing)
-  The venue of an id is a venue of the store without "-": not starting with "_", not "none", no Windows device name.
+  The venue of an id is a venue of the store: [a-z0-9][a-z0-9_]*, not "none" and no Windows device name.
 canonical(Decimal) -> the one text of a number: "0.01000000" -> "0.01", "1E+2" -> "100", every zero "0"
 to_rows(specs, source=, basis="venue" | "first_seen", now=) -> rows of the table instruments, pit "seen"
 A stored row is a version: "seen at retrieved_at: from valid_from until valid_to, these values".
@@ -317,10 +317,10 @@ open_store(settings) -> Store  paths.store, read with paths.extra_stores
   Outside Windows the month, venue, table and root folders (and the parents of new ones) are synced after the renames; a failed
   sync is a StorageError with the files there. A file system that cannot sync a folder (errno EINVAL, ENOTSUP, EOPNOTSUPP)
   gives one warning per Store and no error.
-  A venue: [a-z0-9][a-z0-9_-]*, not "none" and no Windows device name; else SchemaError. venue= on a table without that column,
+  A venue: [a-z0-9][a-z0-9_]*, not "none" and no Windows device name; else SchemaError. venue= on a table without that column,
   an unknown table or column, columns given as one text, a naive stamp: SchemaError. A root that is not a folder: ConfigError.
-  Duplicates of a key are resolved when reading: a final bar, then pit "seen", then the latest retrieved_at, then own store first
-  and file name; first_seen_at is the earliest: it dates the key, not the value, and an earlier value of a changed row stays on
+  Duplicates of a key are resolved when reading: a final bar, then pit "seen", then the latest retrieved_at (in coverage: done
+  before gap, then reason, then detail, in the order of text), then own store first and file name; first_seen_at is the earliest: it dates the key, not the value, and an earlier value of a changed row stays on
   disk but is not returned. Versioned tables (instruments, series, asset_daily) are unique on key + retrieved_at
   and return every version: pick one with as_of, or Specs.at. Two contents under one version: one is kept, with a warning that
   names one key.
@@ -337,20 +337,23 @@ Interval = tuple[datetime, datetime]      half open, [start, end); results are i
 subtract(whole, parts) -> tuple of (start, end)     of int or datetime; sorted, disjoint stretches of whole that no part
   covers; parts in any order, overlapping, empty or outside. A whole without length is returned unless start <= t < end of a part.
 Coverage(store)                    the table coverage; reads no clock: now is the retrieved_at of the rows
-  .mark(item, venue, scope, interval, rows=, bytes=, now=)     done; rows 0 is an answer; a count below zero or an interval
-    without length: SchemaError
+  .mark(item, venue, scope, interval, rows=, bytes=, now=)     done; rows 0 is an answer; a count that is no integer (bool and
+    float are none) or below zero, or an interval without length: SchemaError
   .mark_gaps(item, venue, scope, gaps, now=)    Gap objects; one row per interval: the first reason, detail "reason: detail; ...";
     none: no write
   .missing(item, venue, scope, interval) -> tuple of (start, end)    what is not done (a gap is missing); reads only the months
     that the interval touches
-  .gaps(item=None) -> DataFrame      item, venue, scope, start, end, reason, detail, retrieved_at; what is not done since,
+  .gaps(item=None, since=None) -> DataFrame      item, venue, scope, start, end, reason, detail, retrieved_at; what is not done since,
     disjoint per (item, venue, scope), sorted. Done wins whatever the order in time; among gaps the latest now, then reason and
-    detail. An instant gap has its own row unless a done stretch holds it
+    detail. An instant gap has its own row unless a done stretch holds it. Neighbouring gaps with the same reason, detail and
+    now are one stretch. since: only rows from its month on; a joined gap is cut at the edge of that month
   .last_end(item, venue, scope, since=None) -> datetime | None      greatest end of what is done, from the month of since on;
-    holes before it are not seen there: missing finds them
+    holes before it are not seen there: missing finds them. With since, None can also mean "done, but earlier"
   A row is split at the edges of UTC months (rows and bytes stand on the first piece); gaps() joins the pieces. A call writes
-  with one append. The key is item, venue, scope, start, end, retrieved_at: do not mark one stretch done and as a gap, or as a
-  gap in two calls, with one now. A reversed interval or a stamp without a time zone: SchemaError.
+  with one append. The key is item, venue, scope, start, end, retrieved_at, and one row of a key is read: done before gap, then
+  reason and detail in the order of text, so of two mark_gaps calls with one now the second reason is not kept. A reversed
+  interval, a stamp without a time zone, and in mark, mark_gaps, missing and last_end an item or scope that is blank or no
+  text: SchemaError.
 
 # --- providers (providers/) --- [planned: base, registry, synthetic M0b; binance, deribit M0c; others M1; databento, tardis M3b;
 #     bitstamp, chainlink M5b]

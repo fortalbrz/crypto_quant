@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from crypto_quant import storage
 from crypto_quant.coverage import Coverage, subtract
 from crypto_quant.errors import SchemaError
 from crypto_quant.models import Gap, GapReason, empty_frame
@@ -344,6 +345,118 @@ def test_the_other_methods_refuse(store, coverage):
 def test_mark_gaps_without_a_gap_writes_nothing(store, coverage):
     coverage.mark_gaps("trades", "v", "AAA", iter(()), now=T0)
     assert not store.root.exists()
+
+
+# --- two rows with one key ---
+
+NAMES = pytest.mark.parametrize("names", [("0" * 8, "f" * 8), ("f" * 8, "0" * 8)], ids=["first", "last"])
+
+
+def named(monkeypatch, names):
+    """Give the next files these random parts, so that the order of the files is set and not left to chance."""
+    parts = iter(names)
+    monkeypatch.setattr(storage.secrets, "token_hex", lambda size: next(parts))
+
+
+@NAMES
+@pytest.mark.parametrize("done_first", [True, False], ids=["done first", "gap first"])
+@pytest.mark.parametrize(
+    ("done", "asked", "left"),
+    [((H0, H1), (H0, H1), []), ((JAN + HOUR, FEB + HOUR), (FEB, FEB + HOUR), [])],
+    ids=["one stretch", "a shared piece of a month"],
+)
+def test_of_done_and_gap_with_one_key_done_is_read(store, coverage, monkeypatch, names, done_first, done, asked, left):
+    named(monkeypatch, [names[0]] * 2 + [names[1]] * 2 if done[0].month != done[1].month else names)
+    calls = [lambda: mark(coverage, done), lambda: gap(coverage, Gap(asked[0], asked[1], "error"))]
+    for call in calls if done_first else calls[::-1]:
+        call()
+    assert records(coverage.gaps()) == left
+    assert coverage.missing("trades", "v", "AAA", done) == ()
+    for venue in (None, "v"):
+        assert "gap" not in store.read("coverage", venue=venue, columns=["state"])["state"].tolist()
+
+
+@NAMES
+@pytest.mark.parametrize("reverse", [False, True], ids=["as written", "reversed"])
+@pytest.mark.parametrize(
+    ("one", "other", "kept"),
+    [
+        (("geo", "a"), ("error", "b"), ("error", "error: b")),
+        (("error", "b"), ("error", "a"), ("error", "error: a")),
+    ],
+    ids=["reason", "detail"],
+)
+def test_of_two_gaps_with_one_key_the_first_in_text_order_is_read(
+    store, coverage, monkeypatch, names, reverse, one, other, kept
+):
+    named(monkeypatch, names)
+    for reason, detail in (one, other)[:: -1 if reverse else 1]:
+        gap(coverage, Gap(H0, H1, reason, detail))
+    assert records(coverage.gaps()) == [(H0, H1, *kept)]
+    for venue in (None, "v"):
+        found = store.read("coverage", venue=venue, columns=["detail"])
+        assert found["detail"].tolist() == [kept[1]]
+
+
+# --- since ---
+
+
+def test_gaps_since_reads_from_the_month_of_since(store, coverage):
+    gap(coverage, Gap(JAN, JAN + HOUR, "geo"))
+    gap(coverage, Gap(FEB - HOUR, FEB + HOUR, "error"), Gap(MAR, MAR + HOUR, "error", "x"))
+    assert records(coverage.gaps(since=FEB + 9 * HOUR)) == [
+        (FEB, FEB + HOUR, "error", "error"),
+        (MAR, MAR + HOUR, "error", "error: x"),
+    ]
+    assert records(coverage.gaps("trades", since=MAR)) == [(MAR, MAR + HOUR, "error", "error: x")]
+    assert len(coverage.gaps(since=APR)) == 0
+    assert len(coverage.gaps("bars", since=JAN)) == 0
+    min((store.root / "coverage").rglob("month=2026-01/*.parquet")).write_bytes(b"damaged")
+    coverage.gaps(since=FEB)
+    assert store.unreadable() == ()
+    with pytest.raises(SchemaError):
+        coverage.gaps(since=H0.replace(tzinfo=None))
+
+
+# --- what a call takes ---
+
+
+@pytest.mark.parametrize("count", [True, np.bool_(False), 1.0, np.float64(2), "1", None, pd.NA, np.timedelta64(1, "s")])
+@pytest.mark.parametrize("name", ["rows", "bytes"])
+def test_a_count_that_is_no_integer_is_refused(store, coverage, name, count):
+    counts = {"rows": 1, "bytes": 1, name: count}
+    with pytest.raises(SchemaError, match="integer"):
+        coverage.mark("trades", "v", "AAA", (H0, H1), now=T0, **counts)
+    assert not store.root.exists()
+
+
+def test_a_numpy_integer_is_a_count(store, coverage):
+    coverage.mark("trades", "v", "AAA", (H0, H1), rows=np.int64(3), bytes=np.uint32(9), now=T0)
+    assert stored(store)[["rows", "bytes"]].to_numpy().tolist() == [[3, 9]]
+
+
+@pytest.mark.parametrize("name", ["", "  ", "\t\n", None, 1])
+@pytest.mark.parametrize("which", ["item", "scope"])
+def test_an_item_or_scope_without_a_name_is_refused(store, coverage, which, name):
+    keys = {"item": "trades", "venue": "v", "scope": "AAA", which: name}
+    calls = [
+        lambda: coverage.mark(**keys, interval=(H0, H1), rows=1, bytes=1, now=T0),
+        lambda: coverage.mark_gaps(**keys, gaps=[Gap(H0, H1, "error")], now=T0),
+        lambda: coverage.mark_gaps(**keys, gaps=[], now=T0),
+        lambda: coverage.missing(**keys, interval=(H0, H1)),
+        lambda: coverage.last_end(**keys),
+    ]
+    for call in calls:
+        with pytest.raises(SchemaError, match=which):
+            call()
+    assert not store.root.exists()
+
+
+def test_missing_of_the_last_possible_instant(coverage):
+    last = datetime.max.replace(tzinfo=UTC)
+    assert coverage.missing("trades", "v", "AAA", (last, last)) == ((last, last),)
+    mark(coverage, (last - HOUR, last))
+    assert coverage.missing("trades", "v", "AAA", (last, last)) == ((last, last),)
 
 
 # --- against a slow and simple oracle ---

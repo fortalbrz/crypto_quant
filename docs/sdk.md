@@ -892,8 +892,8 @@ specifications yourself.
 **`make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str`**
 
 Builds an `instrument_id`: venue, kind and symbol. A second listing of the same symbol for another coin gets `#2`. Raises `SchemaError`
-for a part that an id cannot hold. The venue is one that the [store](#crypto_quantstorage) accepts, without `-`: lower-case
-letters, digits and `_`, not starting with `_`, not `none` and no Windows device name.
+for a part that an id cannot hold. The venue is one that the [store](#crypto_quantstorage) accepts: lower-case letters, digits
+and `_`, not starting with `_`, not `none` and no Windows device name.
 
 **`parse_id(instrument_id: str) -> tuple[str, Kind, str, int]`**
 
@@ -1198,14 +1198,15 @@ folder, and for a folder of `extra` that does not exist. An extra store without 
 - `.append(table: str, frame: pd.DataFrame) -> tuple[Path, ...]` checks the rows with `conform` and writes one file for each venue
   and month. Each file is there complete or not at all, but the call as a whole is not atomic. Rows appended twice are read once,
   so calling again after a failure is safe. A frame without rows writes nothing. Raises `SchemaError` for rows that do not fit or a
-  venue that cannot name a folder (lower-case letters, digits, `_` and `-`; not `none` or a Windows device name), and
+  venue that cannot name a folder (lower-case letters, digits and `_`, not starting with `_`; not `none` or a Windows device name), and
   `StorageError` when the disk refuses. Outside Windows the folders are synced too; if that fails, the files are there, the call
   raises `StorageError`, and calling again is safe. A file system that cannot sync a folder gives one warning and no error.
 - `.append_batch(table: str, batch: Batch) -> tuple[Path, ...]` appends the frame of a [`Batch`](#crypto_quantmodels) and then its
   downloads, also when the frame is empty. Errors as `append`.
 - `.read(table: str, *, venue: str | None = None, start: datetime | None = None, end: datetime | None = None, columns: Sequence[str] | None = None) -> pd.DataFrame`
   returns the rows with the types and order of `conform`, from `start` (included) to `end` (excluded) on the time column of the
-  table. Duplicates of a key are resolved: a final bar first, then `pit = "seen"`, then the latest download; `first_seen_at` is the
+  table. Duplicates of a key are resolved: a final bar first, then `pit = "seen"`, then the latest download; in `coverage`, done
+  before a gap, then `reason` and `detail` in the order of text. `first_seen_at` is the
   earliest. It says since when the key is known, not the value: an earlier value of a row that changed stays on disk and is not
   returned. The tables `instruments`, `series` and `asset_daily` keep every version. In `trades` only the rows inside the range
   compete. `columns` changes no row. Raises `SchemaError` for an unknown table or column, a wrong venue, `venue` on a table
@@ -1261,22 +1262,25 @@ Raises `SchemaError` for a reversed interval or a stamp without a time zone.
 The record in `store`; rows of its extra stores count too. It reads no clock: `now` is the `retrieved_at` of the rows.
 
 - `.mark(item: str, venue: str, scope: str, interval: Interval, *, rows: int, bytes: int, now: datetime) -> None` records a
-  stretch as done. Zero `rows` is an answer. Raises `SchemaError` for a count below zero, an interval without length or
-  reversed, or a stamp without a time zone.
+  stretch as done. Zero `rows` is an answer. Raises `SchemaError` for a count that is no integer or below zero, an interval
+  without length or reversed, or a stamp without a time zone.
 - `.mark_gaps(item: str, venue: str, scope: str, gaps: Iterable[Gap], *, now: datetime) -> None` records the
   [`Gap`](#crypto_quantmodels) values of an answer. Gaps of one interval become one row, with the first reason and a `detail` that
   lists each. No gap, no write.
 - `.missing(item: str, venue: str, scope: str, interval: Interval) -> tuple[Interval, ...]` gives what is not done; a gap is
   missing too. It reads only the months that the interval touches.
-- `.gaps(item: str | None = None) -> pd.DataFrame` gives what did not come and is not done since, with the columns item, venue,
+- `.gaps(item: str | None = None, *, since: datetime | None = None) -> pd.DataFrame` gives what did not come and is not done since, with the columns item, venue,
   scope, start, end, reason, detail and retrieved_at. Done wins over a gap, whatever was written first. Where gaps lie over each
   other, the latest `now` gives reason and detail. A gap that is an instant has its own row, unless a done stretch holds it.
+  Neighbouring gaps with the same reason, detail and `now` are shown as one stretch, also when they were given as several.
+  With `since`, only rows that start in or after its month are read, so a joined gap is cut at the edge of that month.
 - `.last_end(item: str, venue: str, scope: str, *, since: datetime | None = None) -> datetime | None` gives the greatest end of
-  what is done, or None. With `since`, only rows from that month on are read. It does not see holes before that end: `missing`
-  finds them.
+  what is done, or None. With `since`, only rows from that month on are read, and None means nothing done since that month, which
+  can also be "done, but earlier": ask again without `since`. It does not see holes before that end: `missing` finds them.
 
-One of two rows with the same interval and `now` is read, so do not mark one stretch done and as a gap, or as a gap in two calls,
-with one `now`.
+In `mark`, `mark_gaps`, `missing` and `last_end`, a blank `item` or `scope`, or one that is no text, raises `SchemaError`; `gaps` takes any `item`.
+One of two rows with the same interval and `now` is read: a done one before a gap, then the first reason and detail in the order
+of text. So mark the gaps of one stretch in one call: of two calls with one `now`, the second reason is not kept.
 
 ```python
 from crypto_quant.coverage import Coverage, subtract

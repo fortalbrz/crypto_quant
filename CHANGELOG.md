@@ -26,7 +26,7 @@ All notable changes to this project are documented here. The format follows
   `DataArgumentError`.
 - **Store** (`crypto_quant.storage`): the tables as Parquet files that are only added, read with read-only copies
   (`paths.extra_stores`), each row once; damaged files are skipped and reported, and what cannot be read now is a
-  `StorageError`. `Settings.paths` reads a list of paths; `Settings.path` refuses an empty one. `conform` refuses stamps
+  `StorageError`; a venue is `[a-z0-9][a-z0-9_]*`, no Windows device name and not `none`. `Settings.paths` reads a list of paths; `Settings.path` refuses an empty one. `conform` refuses stamps
   outside the years 1 to 9999 and ids of another venue, and `venue` is part of the key of `series` and `asset_daily`.
 - **Coverage** (`crypto_quant.coverage`): what was asked for and what came back (`Coverage`, `subtract`), so that a
   hole in the data is known and never looks like a zero.

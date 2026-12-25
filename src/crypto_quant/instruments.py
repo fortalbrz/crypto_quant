@@ -103,10 +103,6 @@ def _decimal(text: object) -> Decimal:
     raise SchemaError(f"not the text of a number: {text!r}")
 
 
-def _is_id_venue(venue: str) -> bool:
-    return _is_venue(venue) and "-" not in venue
-
-
 def _is_symbol(symbol: str) -> bool:
     return bool(symbol) and symbol.isprintable() and not any(c in ":#" or c.isspace() for c in symbol)
 
@@ -115,8 +111,8 @@ def make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str:
     """Build an ``instrument_id``.
 
     Args:
-        venue: A venue of the store without ``-``: lower-case letters, digits and ``_``, not starting with ``_``,
-            not ``"none"`` and no Windows device name.
+        venue: Lower-case letters, digits and ``_``, not starting with ``_``, not ``"none"`` and no Windows device
+            name; the store takes the same venues.
         kind: One of ``Kind``.
         symbol: As the venue writes it: printable characters other than ``:``, ``#`` and blanks.
         listing: 1 for the first listing of the symbol at the venue, which is not written.
@@ -127,7 +123,7 @@ def make_id(venue: str, kind: Kind, symbol: str, listing: int = 1) -> str:
     Raises:
         SchemaError: A part that an id cannot hold.
     """
-    named = _is_id_venue(venue) and kind in get_args(Kind) and _is_symbol(symbol)
+    named = _is_venue(venue) and kind in get_args(Kind) and _is_symbol(symbol)
     try:
         shown = repr(listing)
     except ValueError:  # more digits than Python turns into text
@@ -160,7 +156,7 @@ def parse_id(instrument_id: str) -> tuple[str, Kind, str, int]:
         except ValueError:  # more digits than Python turns into a number
             listing = 0
         written = listing > 1 if mark else True
-        if _is_id_venue(venue) and kind in get_args(Kind) and _is_symbol(symbol) and written:
+        if _is_venue(venue) and kind in get_args(Kind) and _is_symbol(symbol) and written:
             return venue, cast("Kind", kind), symbol, listing
     raise SchemaError(f"not an instrument id: {instrument_id!r}")
 

@@ -48,6 +48,8 @@ _DELAYS = (0.01, 0.02, 0.05, 0.1, 0.2)
 _DAMAGE = (errno.EIO,)
 # What a file system says that cannot sync a folder, such as some network shares.
 _NO_FOLDER_SYNC = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
+# What decides between rows of one key that no preference tells apart: the first in ascending order.
+_TIES = {"coverage": ("state", "reason", "detail")}  # "done" before "gap"
 _SYNC_FOLDERS = os.name != "nt"  # Windows opens no folder; there the file system keeps the names
 
 
@@ -173,8 +175,9 @@ class Store:
 
         A versioned table is unique on its key plus ``retrieved_at``: every version is returned. In another table one
         row of each key is kept: a final bar before an open one (and before one without the flag), then
-        ``pit = "seen"`` before ``"rule"``, then the latest ``retrieved_at``. What is still equal is decided by a fixed
-        order: the own store first, then the name of the file. ``first_seen_at`` is the earliest of all duplicates: it
+        ``pit = "seen"`` before ``"rule"``, then the latest ``retrieved_at``. In ``coverage``, a done row is then before
+        a gap, then ``reason`` and ``detail`` in the order of text. What is still equal is decided by a fixed order: the
+        own store first, then the name of the file. ``first_seen_at`` is the earliest of all duplicates: it
         says since when the key is known, not since when the value that is returned is. An earlier value of a row that
         changed stays on disk and is not returned.
 
@@ -215,7 +218,8 @@ class Store:
 
         key = list(dict.fromkeys((*schema.key, "retrieved_at") if schema.versioned else schema.key))
         preference = [] if schema.versioned else [c for c in ("is_final", "pit", "retrieved_at") if c in schema.columns]
-        needed = {*names, *key, *preference, schema.time_column} | ({"first_seen_at"} & set(schema.columns))
+        ties = list(_TIES.get(table, ()))
+        needed = {*names, *key, *preference, *ties, schema.time_column} | ({"first_seen_at"} & set(schema.columns))
         if schema.versioned:  # to tell a copy from another content under the same version, every column is needed
             needed = set(schema.columns)
         decoded = [name for name in schema.columns if name in needed]
@@ -240,7 +244,7 @@ class Store:
         for name, kind in schema.columns.items():
             if name in rows and pa.types.is_timestamp(kind):
                 rows[name] = rows[name].dt.tz_convert(UTC)  # pyarrow gives another zone object, equal to UTC
-        return _resolve(table, rows, key, preference)[names]
+        return _resolve(table, rows, key, preference, ties)[names]
 
     def unreadable(self) -> tuple[Path, ...]:
         """The damaged files that the reads of this object skipped and did not read well since, sorted.
@@ -409,7 +413,7 @@ def open_store(settings: Settings) -> Store:
 
 def _check_venue(venue: str) -> None:
     if not isinstance(venue, str) or not _is_venue(venue):
-        raise SchemaError(f"not a venue: {venue!r}; use lower-case letters, digits, '_' and '-'")
+        raise SchemaError(f"not a venue: {venue!r}; use lower-case letters, digits and '_'")
 
 
 def _write(folder: Path, rows: pd.DataFrame, schema: TableSchema, written: list[tuple[Path, Path]]) -> None:
@@ -535,13 +539,14 @@ def _between(table: pa.Table, column: str, start: datetime | None, end: datetime
     return table
 
 
-def _resolve(table: str, rows: pd.DataFrame, key: list[str], preference: list[str]) -> pd.DataFrame:
+def _resolve(table: str, rows: pd.DataFrame, key: list[str], preference: list[str], ties: list[str]) -> pd.DataFrame:
     """Sort by the key, keep the best row of each and give it the earliest ``first_seen_at``.
 
     ``rows`` come in the fixed order of the files, which the stable sort keeps among equal rows.
     """
     # Descending: True before False, "seen" before "rule", the latest download first. Missing flags come last.
-    order = rows.sort_values(key + preference, ascending=[True] * len(key) + [False] * len(preference), kind="stable")
+    ascending = [True] * len(key) + [False] * len(preference) + [True] * len(ties)
+    order = rows.sort_values(key + preference + ties, ascending=ascending, kind="stable")
     repeated = order.duplicated(key).to_numpy()
     if not repeated.any():
         return order.reset_index(drop=True)

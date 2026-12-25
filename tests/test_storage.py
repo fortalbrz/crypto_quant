@@ -421,7 +421,9 @@ def test_venue_on_a_table_without_that_column_is_an_error(store):
         store.read("downloads", venue="binance")
 
 
-@pytest.mark.parametrize("venue", ["../x", "a/b", "", "CON", "con", "lpt9", "com1", "none", "Binance", "a\n", "_a"])
+@pytest.mark.parametrize(
+    "venue", ["../x", "a/b", "", "CON", "con", "lpt9", "com1", "none", "Binance", "a\n", "_a", "a-b"]
+)
 def test_a_venue_is_never_a_path(store, bars, venue):
     with pytest.raises(SchemaError, match="not a venue"):
         store.append("bars", at_venue(bars, venue))
@@ -430,9 +432,9 @@ def test_a_venue_is_never_a_path(store, bars, venue):
     assert not store.root.exists()
 
 
-def test_venues_with_digits_dashes_and_underscores_are_fine(store, bars):
-    store.append("bars", at_venue(bars, "0x_a-b"))
-    assert len(store.read("bars", venue="0x_a-b")) == len(bars)
+def test_venues_with_digits_and_underscores_are_fine(store, bars):
+    store.append("bars", at_venue(bars, "0x_a_b"))
+    assert len(store.read("bars", venue="0x_a_b")) == len(bars)
 
 
 def test_range_is_half_open_and_needs_a_time_zone(store, bars):

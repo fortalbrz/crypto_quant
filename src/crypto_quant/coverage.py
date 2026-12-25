@@ -6,8 +6,9 @@ happened. Done wins over a gap, whatever was written first.
 
 A row lies wholly in the UTC month of its start: a longer stretch is split at the edges of the months when it is
 written, so that a question about some days reads only their months. The key of a row is item, venue, scope, start, end
-and ``retrieved_at``, and one of two rows with the same key is read: do not mark one stretch done and as a gap with one
-``now``, nor as a gap in two calls with one ``now``.
+and ``retrieved_at``, and one of two rows with the same key is read: a done one before a gap, then the first ``reason``
+and ``detail`` in the order of text. So mark the gaps of one stretch in one call: of two calls with one ``now``, the
+second reason is not kept.
 """
 
 from __future__ import annotations
@@ -15,11 +16,12 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from heapq import heappop, heappush
 from itertools import pairwise
 from typing import cast
 
+import numpy as np
 import pandas as pd
 
 from crypto_quant.errors import SchemaError
@@ -33,6 +35,7 @@ _Why = tuple[str, str, datetime]  # reason, detail, retrieved_at
 
 _GAP_COLUMNS = ["item", "venue", "scope", "start", "end", "reason", "detail", "retrieved_at"]
 _TICK = timedelta(microseconds=1)
+_LAST = datetime.max.replace(tzinfo=UTC)
 
 
 def subtract[T: (int, datetime)](whole: tuple[T, T], parts: Iterable[tuple[T, T]]) -> tuple[tuple[T, T], ...]:
@@ -92,26 +95,29 @@ class Coverage:
     ) -> None:
         """Record a stretch as done: it was asked and answered.
 
-        The state is not part of the key of a row, so do not mark a stretch done and as a gap with one ``now``: one of
-        the two would be read. This also holds for the pieces of months: done ``(Jan 15, Feb 15)`` and a gap
-        ``(Feb 1, Feb 15)`` share the key of February.
+        Done wins over a gap, also over one with the same stretch and ``now``.
 
         Args:
             item: What was asked, such as ``"option_trades"``.
             venue: Who was asked.
             scope: For which instrument, asset or other part of the venue.
             interval: ``(start, end)`` with a length.
-            rows: How many rows came; zero is an answer.
-            bytes: How many bytes came.
+            rows: How many rows came, an integer; zero is an answer.
+            bytes: How many bytes came, an integer.
             now: When it was asked.
 
         Raises:
-            SchemaError: A stamp without a time zone, an interval without length or reversed, a count below zero, a
-                venue that cannot be one. A refusal of the disk is a ``StorageError``.
+            SchemaError: A stamp without a time zone, an interval without length or reversed, a count that is no
+                integer or below zero, an item or scope that is blank or no text, a venue that cannot be one. A refusal
+                of the disk is a ``StorageError``.
         """
+        _check_names(item, scope)
         start, end = _checked(interval)
         if start == end:
             raise SchemaError(f"nothing is done in an interval without length, at {start.isoformat()}")
+        for count in (rows, bytes):  # NumPy counts a timedelta64 among its integers
+            if not isinstance(count, (int, np.integer)) or isinstance(count, (bool, np.timedelta64)):
+                raise SchemaError(f"a count is an integer, not {count!r}")
         if rows < 0 or bytes < 0:
             raise SchemaError(f"a count below zero: rows {rows}, bytes {bytes}")
         pieces: list[tuple] = [(low, high, "done", None, None, None, None) for low, high in _by_month(start, end)]
@@ -124,18 +130,19 @@ class Coverage:
         Gaps of the same interval become one row: the reason of the first, and a ``detail`` that lists each as
         ``"reason: detail"``, or ``"reason"`` without a detail.
 
-        The state is not part of the key of a row, so do not mark a stretch done and as a gap with one ``now``, also
-        not where only their pieces of one month are the same. Nor mark it as a gap in two calls with one ``now``: the
-        gaps of one stretch belong in one call.
+        The gaps of one stretch belong in one call: of two calls with one ``now``, one row is read, that with the first
+        reason and detail in the order of text, and the second reason is not kept. A done stretch with the same ``now``
+        is read before a gap.
 
         Args:
             item: What was asked.
             venue: Who was asked.
             scope: For which instrument, asset or other part of the venue.
             gaps: As a ``Batch`` returns them; one may be an instant.
-            now: When it was asked. A ``now`` without a time zone and a venue that cannot be one are a
-                ``SchemaError``, a refusal of the disk is a ``StorageError``.
+            now: When it was asked. A ``now`` without a time zone, an item or scope that is blank or no text and a
+                venue that cannot be one are a ``SchemaError``, a refusal of the disk is a ``StorageError``.
         """
+        _check_names(item, scope)
         retrieved = utc(now)
         asked: defaultdict[Interval, list[Gap]] = defaultdict(list)
         for gap in gaps:  # after the split, so that two gaps never give two rows with one key
@@ -160,27 +167,36 @@ class Coverage:
             interval: ``(start, end)``.
 
         Returns:
-            As ``subtract`` gives them, in UTC. It raises what ``subtract`` and ``Store.read`` raise.
+            As ``subtract`` gives them, in UTC. An item or scope that is blank or no text is a ``SchemaError``; it
+            raises what ``subtract`` and ``Store.read`` raise.
         """
+        _check_names(item, scope)
         start, end = _checked(interval)
         # An instant is held by a row that starts at it, which a read up to `end` would leave out.
-        done = self._done(item, venue, scope, start=_month(start), end=end if start < end else end + _TICK)
+        reach = end
+        if start == end:
+            reach = end + _TICK if end < _LAST else None  # nothing is later than the last stamp
+        done = self._done(item, venue, scope, start=_month(start), end=reach)
         return subtract((start, end), zip(_stamps(done["start"]), _stamps(done["end"]), strict=True))
 
-    def gaps(self, item: str | None = None) -> pd.DataFrame:
+    def gaps(self, item: str | None = None, *, since: datetime | None = None) -> pd.DataFrame:
         """What was asked, did not come and is not done since.
 
         Args:
             item: Only this item.
+            since: Read only from the month of this stamp on: a row that starts before that month does not count, so a
+                joined gap is cut at the edge of that month.
 
         Returns:
             The columns item, venue, scope, start, end, reason, detail and retrieved_at, sorted by item, venue, scope
             and start. The stretches of one item, venue and scope do not overlap; where several gaps lie over one, the
             latest ``now`` gives reason and detail, then the first of reason and detail in the order of text. An
-            instant has a row of its own, also inside a longer gap, unless a done stretch holds it. It raises what
-            ``Store.read`` raises.
+            instant has a row of its own, also inside a longer gap, unless a done stretch holds it. Neighbouring gaps
+            with the same reason, detail and ``now`` are shown as one stretch, also when they were given as several. A
+            ``since`` without a time zone is a ``SchemaError``; it raises what ``Store.read`` raises.
         """
-        rows = self._store.read("coverage")
+        first = None if since is None else _month(utc(since))
+        rows = self._store.read("coverage", start=first)
         if item is not None:
             rows = rows[rows["item"] == item]
         done: defaultdict[tuple[str, str, str], list[Interval]] = defaultdict(list)
@@ -212,9 +228,12 @@ class Coverage:
             since: Read only from the month of this stamp on: a row that starts before that month does not count.
 
         Returns:
-            The end in UTC, or None if nothing is done there. A ``since`` without a time zone is a ``SchemaError``;
-            it raises what ``Store.read`` raises.
+            The end in UTC, or None if nothing is done there. With ``since``, None means nothing done since that month,
+            which can also be "done, but earlier": ask again without ``since`` to tell the two apart. An item or scope
+            that is blank or no text and a ``since`` without a time zone are a ``SchemaError``; it raises what
+            ``Store.read`` raises.
         """
+        _check_names(item, scope)
         first = None if since is None else _month(utc(since))
         ends = _stamps(self._done(item, venue, scope, start=first)["end"])
         return max(ends, default=None)
@@ -239,6 +258,12 @@ def _checked[T: (int, datetime)](interval: tuple[T, T]) -> tuple[T, T]:
     if end < start:
         raise SchemaError(f"an interval ends ({end}) before it starts ({start})")
     return start, end
+
+
+def _check_names(item: str, scope: str) -> None:
+    for what, name in (("item", item), ("scope", scope)):
+        if not isinstance(name, str) or not name.strip():
+            raise SchemaError(f"{what} is a text that is not blank, not {name!r}")
 
 
 def _in_utc[T](value: T) -> T:
