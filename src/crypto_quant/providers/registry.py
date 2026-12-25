@@ -268,13 +268,18 @@ def all_licences() -> Mapping[str, Licence]:
     """The licence of every source of every provider, by ``"provider:family"``."""
     return MappingProxyType(
         {
-            f"{name}:{family}": licence
+            source: licence
             for name, entry in providers().items()
-            if isinstance(entry.licences, Mapping)
-            for family, licence in entry.licences.items()
-            if isinstance(licence, Licence)
+            for source, licence in _licences_of(name, entry).items()
         }
     )
+
+
+def _licences_of(name: str, entry: ProviderEntry) -> dict[str, Licence]:
+    """The licences of one entry, by ``"provider:family"``; what is no licence is left out."""
+    if not isinstance(entry.licences, Mapping):
+        return {}
+    return {f"{name}:{family}": found for family, found in entry.licences.items() if isinstance(found, Licence)}
 
 
 @dataclass(frozen=True)

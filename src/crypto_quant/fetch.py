@@ -8,9 +8,13 @@ loses nothing, and nothing is called done that was not read. ``store_window`` do
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from fractions import Fraction
+from math import ceil
+from types import MappingProxyType
 from typing import Literal
 
 import pandas as pd
@@ -36,6 +40,8 @@ logger = logging.getLogger(__name__)
 OPTION_TRADES = "option_trades"  # the item of ``coverage``: the rows are in the table ``trades``
 _DAY = timedelta(days=1)
 
+type _Day = dict[str, list[Interval]]  # by scope, what is missing of one UTC day
+
 
 @dataclass(frozen=True)
 class Estimate:
@@ -57,6 +63,7 @@ class FetchReport:
     days_left: int  # that were not asked in this run and are still missing
     stopped: Literal["", "estimate", "disk", "failures"]
     first_rows: Mapping[str, datetime]  # by scope, the earliest ``period_end`` that this run got; none, no entry
+    failed_days: Mapping[str, tuple[datetime, datetime]]  # after "failures": the scope, its first and last failed day
 
 
 @dataclass(frozen=True)
@@ -68,23 +75,32 @@ class Stored:
     gaps: tuple[Gap, ...]
 
 
-def estimate(first_bytes: int, first: timedelta, whole: timedelta, free: int, min_free: int) -> Estimate:
-    """Say how much a download needs, from its first part, which is on the disk already.
+def estimate(parts: Iterable[tuple[int, timedelta, timedelta]], free: int, min_free: int) -> Estimate:
+    """Say how much a download needs, from its first days, which are on the disk already.
+
+    Each scope has its own rate: the bytes for the time that was asked. One that was not asked yet takes the largest
+    rate of the others.
 
     Args:
-        first_bytes: What the first part took.
-        first: How long that part is; above zero.
-        whole: How long everything is, the first part included.
+        parts: For each scope, the bytes that it took so far, the time that was asked of it for them, and the time that
+            is still missing.
         free: The bytes that are free now.
         min_free: The bytes that have to stay free.
 
     Returns:
         The estimate, rounded up; allowed when ``min_free`` stays free.
+
+    Raises:
+        ValueError: Nothing was asked of any scope, so there is no rate.
     """
-    tick = timedelta(microseconds=1)  # integers: a product of bytes and a timedelta overflows
-    expected = -(-first_bytes * (whole // tick) // (first // tick))
-    after = free - (expected - first_bytes)
-    return Estimate(expected, after, after >= min_free)
+    tick = timedelta(microseconds=1)  # exact: a float of so many bytes is not
+    scopes = [(size, asked // tick, left // tick) for size, asked, left in parts]
+    rates = [Fraction(size, asked) for size, asked, _ in scopes if asked]
+    if not rates:
+        raise ValueError("nothing was asked, so there is no rate to estimate with")
+    more = ceil(sum(left * (Fraction(size, asked) if asked else max(rates)) for size, asked, left in scopes))
+    after = free - more
+    return Estimate(sum(size for size, _, _ in scopes) + more, after, after >= min_free)
 
 
 def store_window(
@@ -163,7 +179,9 @@ def fetch_trades(
         settle: How long after a trade the venue may still publish it. The last ``settle`` before ``now`` is stored and
             never recorded as done.
         estimate_days: How many days the estimate is measured on; at least 1.
-        max_failed_days: After so many days in a row without an answer for one scope, the run ends; at least 1.
+        max_failed_days: After so many failed days in a row of one scope, the run ends; at least 1. A failed day was
+            asked whole, gave no row and has a gap other than "empty"; a day of which only a part is missing never
+            is one. Days are in a row when they are neighbours in the calendar.
         min_free_gb: Below this free space, in 10**9 bytes, nothing is asked for.
         confirm: Gets the estimate and says whether to go on.
         free_bytes: The free space of the disk of the store, such as ``store.free_bytes``; asked before every day.
@@ -182,33 +200,35 @@ def fetch_trades(
     settled, min_free = now - settle, round(min_free_gb * 10**9)
     days = _missing_days(Coverage(store), source.name, scopes, start, min(utc(end), now))
     total = sum(map(len, days.values()))
-    rows = size = done = sampled = sample = 0
+    rows = size = done = 0
+    sample = _Sample()
     asked = False
     gaps: list[Gap] = []
-    failed: dict[str, int] = {}
+    failed: dict[str, tuple[datetime, datetime]] = {}  # by scope, the first and the last of its failed days in a row
     first_rows: dict[str, datetime] = {}
+    failed_days: dict[str, tuple[datetime, datetime]] = {}
     stopped: Literal["", "estimate", "disk", "failures"] = ""
-    for number, parts in enumerate(days.values()):
+    for number, (day, parts) in enumerate(days.items()):
         free = free_bytes()
         if free < min_free:
             stopped = "disk"
             left = list(days.values())[number:]
             gaps += _no_room(store, source.name, left, settled, now, f"less than {min_free_gb:g} GB free")
             break
-        if sampled == estimate_days and not asked:
+        if sample.days == estimate_days and not asked:
             asked = True
-            measured = timedelta(days=sampled)
-            if not confirm(estimate(sample, measured, measured + (len(days) - number) * _DAY, free, min_free)):
+            if not confirm(estimate(sample.with_rest(list(days.values())[number:]), free, min_free)):
                 stopped = "estimate"
                 break
-        day_rows = day_size = 0
+        day_rows = 0
+        day_sizes = dict.fromkeys(parts, 0)
         for scope, windows in parts.items():
             silent = True
             for window in windows:
                 batch = source.trades(scope, *window)
                 stored = store_window(store, source.name, scope, window, batch, settled=settled, now=now)
                 day_rows += stored.rows
-                day_size += stored.bytes
+                day_sizes[scope] += stored.bytes
                 gaps += stored.gaps
                 silent &= not stored.rows and any(gap.reason != "empty" for gap in batch.gaps)
                 if stored.rows:
@@ -216,26 +236,51 @@ def fetch_trades(
                     first_rows[scope] = min(first, first_rows.get(scope, first))
             done += 1
             progress(done, total)
-            failed[scope] = failed.get(scope, 0) + 1 if silent else 0
-            if failed[scope] == max_failed_days:
-                stopped = "failures"
-                logger.warning("%s gave no answer for %s on %d days in a row", source.name, scope, max_failed_days)
-                break
+            before = failed.pop(scope, None)
+            if silent and windows == [(day, day + _DAY)]:
+                first = before[0] if before is not None and before[1] == day - _DAY else day
+                failed[scope] = first, day
+                if (day - first) // _DAY + 1 == max_failed_days:
+                    stopped, failed_days = "failures", {scope: (first, day)}
+                    logger.warning("no answer for %s on each day from %s to %s", scope, first.date(), day.date())
+                    break
         rows += day_rows
-        size += day_size
-        if sampled or day_rows:  # days before the first one with data say nothing about the size
-            sample += day_size
-        sampled += bool(day_rows) and sampled < estimate_days
+        size += sum(day_sizes.values())
+        sample.add(parts, day_sizes, bool(day_rows))
         if stopped:
             break
-    return FetchReport(rows, size, tuple(gaps), done, total - done, stopped, first_rows)
+    return FetchReport(rows, size, tuple(gaps), done, total - done, stopped, first_rows, failed_days)
+
+
+class _Sample:
+    """The first days that have data, on which the estimate is measured."""
+
+    def __init__(self) -> None:
+        self.days = 0  # on which a scope gave a row
+        self._sizes: defaultdict[str, int] = defaultdict(int)
+        self._times: dict[str, timedelta] = {}  # that were asked of each scope
+
+    def add(self, parts: _Day, sizes: Mapping[str, int], has_rows: bool) -> None:
+        """Count a day; those before the first one with data say nothing about the size."""
+        if not (self.days or has_rows):
+            return
+        self.days += has_rows
+        for scope, size in sizes.items():
+            self._sizes[scope] += size
+        self._times = _lengths([parts], self._times)
+
+    def with_rest(self, days: Iterable[_Day]) -> list[tuple[int, timedelta, timedelta]]:
+        """What ``estimate`` asks for, when these days are left."""
+        left, none = _lengths(days), timedelta()
+        scopes = {**self._times, **left}
+        return [(self._sizes[scope], self._times.get(scope, none), left.get(scope, none)) for scope in scopes]
 
 
 def _missing_days(
     coverage: Coverage, venue: str, scopes: Iterable[str], start: datetime, end: datetime
-) -> dict[datetime, dict[str, list[Interval]]]:
+) -> dict[datetime, _Day]:
     """What is not done of a period: by UTC day, the oldest first, and by scope, the stretches of that day."""
-    days: dict[datetime, dict[str, list[Interval]]] = {}
+    days: dict[datetime, _Day] = {}
     for scope in dict.fromkeys(scopes):
         for low, high in coverage.missing(OPTION_TRADES, venue, scope, (start, end)):
             day = _midnight(low)
@@ -243,6 +288,15 @@ def _missing_days(
                 days.setdefault(day, {}).setdefault(scope, []).append((max(low, day), min(high, day + _DAY)))
                 day += _DAY
     return dict(sorted(days.items()))
+
+
+def _lengths(days: Iterable[_Day], before: Mapping[str, timedelta] = MappingProxyType({})) -> dict[str, timedelta]:
+    """By scope, how long the stretches of some days are together, added to what was there before."""
+    found = dict(before)
+    for parts in days:
+        for scope, windows in parts.items():
+            found[scope] = sum((high - low for low, high in windows), found.get(scope, timedelta()))
+    return found
 
 
 def _is_begun(coverage: Coverage, venue: str, scopes: Iterable[str], start: datetime, end: datetime) -> bool:
@@ -274,9 +328,7 @@ def _cut(gaps: Iterable[Gap], start: datetime, end: datetime) -> Iterator[Gap]:
             yield replace(gap, start=low, end=high)
 
 
-def _no_room(
-    store: Store, venue: str, days: Iterable[Mapping[str, list[Interval]]], settled: datetime, now: datetime, why: str
-) -> list[Gap]:
+def _no_room(store: Store, venue: str, days: Iterable[_Day], settled: datetime, now: datetime, why: str) -> list[Gap]:
     """Record what is left of each scope as a gap "disk", days that touch as one."""
     logger.warning("nothing more is asked for: %s", why)
     left: dict[str, list[Gap]] = {}

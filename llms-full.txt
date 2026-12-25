@@ -466,14 +466,15 @@ fetch_trades(source, store, scopes=, start=, end=, now=, settle=, estimate_days=
   progress=) -> FetchReport     by keyword, no default. Asks what coverage.missing gives up to min(end, now), one UTC day after the other,
   oldest first, all scopes of a day before the next; venue = source.name. free_bytes() before each day: below min_free_gb * 10**9 nothing is
   asked, the rest is a gap "disk" per scope. confirm(Estimate) once, after estimate_days UTC days with a row (empty days before do not
-  count) when days are left; False ends. max_failed_days days in a row in one scope with no row and a gap other than "empty" end the run;
-  days never asked stay missing, no gap. (now - settle, now) is stored, never done, never a gap. An exception of the source passes.
-FetchReport(rows, bytes, gaps, days_done, days_left, stopped, first_rows)     a day = one UTC day of one scope; stopped "" | "estimate" |
-  "disk" | "failures"; first_rows: scope -> earliest period_end of this run
+  count) when days are left; False ends. max_failed_days failed days in a row (calendar neighbours) of one scope end the run: a failed day was
+  asked whole, gave no row and has a gap other than "empty"; a part of a day never counts. Days never asked stay missing, no gap. (now - settle, now) is stored, never done, never a gap. An exception of the source passes.
+FetchReport(rows, bytes, gaps, days_done, days_left, stopped, first_rows, failed_days)     a day = one UTC day of one scope; stopped "" |
+  "estimate" | "disk" | "failures"; first_rows: scope -> earliest period_end of this run; failed_days: after "failures", scope -> (first, last)
 store_window(store, venue, scope, window, batch, settled=, now=) -> Stored     one window: append_batch, then mark_gaps, then mark of the
   window without its gaps up to settled. Gaps are cut to the window; one without length there counts for all of it.
 Stored(rows, bytes, gaps)     bytes on the disk; after settled only gaps other than "empty"
-estimate(first_bytes, first, whole, free, min_free) -> Estimate(bytes_expected, bytes_free_after, allowed)     linear, rounded up
+estimate(parts, free, min_free) -> Estimate(bytes_expected, bytes_free_after, allowed)     parts: per scope (bytes so far, time asked for
+  them, time still missing); each at its own rate, one that was not asked at the largest of the others; rounded up once
 
 # --- providers (providers/) --- [planned: others M1; databento, tardis M3b; bitstamp, chainlink M5b]
 They fetch from venues and public sources (design 7.2).
@@ -590,7 +591,8 @@ data           [implemented] data fetch --source NAME --table trades --start YYY
                  fetch: the past of the options of [recorder] option_assets x option_settlements, up to now; only deribit serves it. Start it once,
                  as soon as the user has accepted the terms: the oldest day is lost every day. A period whose first UTC day has a record needs
                  --resume (else exit 2). --dry-run: reads coverage only, builds nothing, works before the terms are accepted. The last 8 hours
-                 are asked again each time. Exit 0 all, 4 gaps or failures, 5 estimate or disk, 2 wrong use, 3 configuration and terms, 1 disk.
+                 are asked again each time. Exit 0 all, 4 gaps or failures, 5 estimate or disk, 2 wrong use, 3 configuration and terms, 1 disk or
+                 an error of the source (its text without the values of .env, no traceback).
                  status: per table rows, first, last, bytes, unreadable footers (not a full check). gaps: Coverage.gaps. licences: per
                  source storage, retention, automated, stored (whether the venue has rows; null: not known), terms.
                [M0c] record (--stream with M8), schedule     [M1] data fetch --for NOTEBOOK

@@ -19,14 +19,17 @@ from crypto_quant._redact import clean
 from crypto_quant.cli import config_cmds, provider_cmds
 from crypto_quant.cli._app import ConfigOption, JsonOption, app, guard, print_json
 from crypto_quant.config.loader import Settings, load_settings
+from crypto_quant.config.secrets import Env
 from crypto_quant.coverage import Coverage, Interval, subtract
-from crypto_quant.errors import ConfigError, DataNotFoundError
+from crypto_quant.errors import ConfigError, CryptoQuantError, DataNotFoundError, SchemaError, StorageError
 from crypto_quant.fetch import OPTION_TRADES, Estimate, FetchReport, _is_begun, _missing_days, fetch_trades
-from crypto_quant.models import TABLES, SystemClock
+from crypto_quant.instruments import InstrumentSpec
+from crypto_quant.licence import Licence
+from crypto_quant.models import TABLES, Batch, SystemClock
 from crypto_quant.providers import registry
 from crypto_quant.providers.base import TradeSource
 from crypto_quant.providers.deribit import BLOCK_DELAY, option_scopes
-from crypto_quant.storage import open_store
+from crypto_quant.storage import Store, open_store
 
 data_app = typer.Typer(help="Fetch data and look at what is stored.", no_args_is_help=True)
 app.add_typer(data_app, name="data")
@@ -35,7 +38,8 @@ _NOT_DATA = ("downloads", "coverage")  # tables about the fetching: also a sourc
 _STOPPED: Mapping[str, str] = {
     "estimate": "refused: after this download, less than [recorder] min_free_gb would stay free",
     "disk": "stopped: less than [recorder] min_free_gb is free on the disk of the store",
-    "failures": "stopped: no answer on [recorder] max_failed_days days in a row",
+    "failures": "stopped: no answer for {scope} on each day from {first} to {last}. Try later, choose a later --start, "
+    "or raise [recorder] max_failed_days",
 }
 
 
@@ -83,20 +87,24 @@ def fetch(
                 scope: (sum(scope in day for day in days), coverage.missing(OPTION_TRADES, source, scope, (first, now)))
                 for scope in scopes
             }
-            refusal = registry._standing(source, entry, settings, today).refusal
+            with _foreign(settings.env):
+                refusal = registry._standing(source, entry, settings, today).refusal
             show = partial(_show_plan, plan, refusal, again if begun else begin)
         else:
-            registry._table_for_factory(source, entry, settings, today)  # what the file does not allow ends here
+            with _foreign(settings.env):
+                registry._table_for_factory(source, entry, settings, today)  # what the file does not allow ends here
             if begun and not resume:
                 _wrong_use(f"this download was begun before; to go on with it, add --resume: {again}")
             if entry.network:  # before the factory: it may already ask
                 provider_cmds._announce(source, as_json, stdout)
-            provider = registry.build(source, settings, {source: entry}, today=today)
-            if not isinstance(provider, TradeSource):
+            with _foreign(settings.env):
+                provider = registry.build(source, settings, {source: entry}, today=today)
+                asked = _Asked(provider, settings.env) if isinstance(provider, TradeSource) else None
+            if asked is None:
                 _wrong_use(f"{source} is no source of trades")
             try:
                 report = fetch_trades(
-                    provider,
+                    asked,
                     store,
                     scopes=scopes,
                     start=first,
@@ -111,10 +119,13 @@ def fetch(
                     progress=progress,
                 )
             except DataNotFoundError as error:  # the source does not know the scope
-                _wrong_use(f"{clean(str(error), settings.env)}; [recorder] asks for {', '.join(scopes)}")
+                progress.end()
+                _wrong_use(f"{error}; [recorder] asks for {', '.join(scopes)}")
+            except (SchemaError, StorageError) as error:  # of our store, which may name what stands in a row
+                raise type(error)(settings.env.redact(str(error))) from None
             finally:
                 progress.end()
-            show = partial(_show_report, report, seen, _begins(coverage, source, report, first), again)
+            show = partial(_show_report, report, seen, _begins(store, source, report, first), again, settings.env)
     show(as_json)
     if report is None:
         return
@@ -195,6 +206,14 @@ def licences(config: ConfigOption = None, as_json: JsonOption = False) -> None:
     with guard(), _settings_of(config, as_json) as settings:
         store = open_store(settings)
         venues = {venue for table in TABLES if table not in _NOT_DATA for venue in store.summary(table).venues}
+        failed: dict[str, str] = {}
+        entries = {**registry._BUILT_IN, **registry._plugins(failed=failed)}
+        found: dict[str, Licence] = {}
+        for name, entry in entries.items():
+            try:
+                found |= registry._licences_of(name, entry)
+            except Exception as error:  # whatever an entry of somebody else holds
+                failed[name] = _text_of(error)
         rows = [
             {
                 "source": clean(name, settings.env),
@@ -204,8 +223,12 @@ def licences(config: ConfigOption = None, as_json: JsonOption = False) -> None:
                 "stored": _is_stored(name.partition(":")[0], venues),
                 "terms": clean(licence.terms_url, settings.env),
             }
-            for name, licence in registry.all_licences().items()
+            for name, licence in found.items()
         ]
+        for name in sorted(
+            failed.keys() - dict(settings.unchecked)
+        ):  # of the others, loading the settings has said why
+            _ui.error(f"plugin {name!r}: {clean(failed[name], settings.env)}")
     if as_json:
         print_json(rows)
         return
@@ -221,6 +244,42 @@ def _settings_of(config: Path | None, as_json: bool) -> Generator[Settings]:
     path = config_cmds._located(config, may_offer=not as_json)  # it may ask: standard output is still its own
     with redirect_stdout(sys.stderr):
         yield load_settings(path)
+
+
+def _text_of(error: BaseException) -> str:
+    """What an error of somebody else says, not yet cleaned."""
+    try:
+        return str(error) if isinstance(error, CryptoQuantError) else f"{type(error).__name__}: {error}"
+    except Exception:  # its text is code of somebody else too
+        return f"{type(error).__name__}, whose text cannot be read"
+
+
+@contextmanager
+def _foreign(env: Env) -> Generator[None]:
+    """Around the code of a provider: whatever it raises becomes an error of the package with a cleaned text.
+
+    A configuration error and data that is not there stay what they are, for the exit code. Ctrl+C passes.
+    """
+    try:
+        yield
+    except KeyboardInterrupt:
+        raise
+    except BaseException as error:
+        kinds = (ConfigError, DataNotFoundError)
+        kind = next((kind for kind in kinds if isinstance(error, kind)), CryptoQuantError)
+        raise kind(clean(_text_of(error), env)) from None
+
+
+class _Asked:
+    """A source of trades, asked with ``_foreign`` around it; ``fetch_trades`` needs no more of it."""
+
+    def __init__(self, source: TradeSource, env: Env) -> None:
+        self.name, self.licences = source.name, source.licences
+        self._source, self._env = source, env
+
+    def trades(self, scope: InstrumentSpec | str, start: datetime, end: datetime) -> Batch:
+        with _foreign(self._env):
+            return self._source.trades(scope, start, end)
 
 
 def _wrong_use(message: str) -> NoReturn:
@@ -260,8 +319,12 @@ def _entry(source: str, table: str, settings: Settings) -> registry.ProviderEntr
     entry = registry._BUILT_IN.get(source) or registry._plugins({source}, failed).get(source)
     if entry is None or source in failed:
         raise ConfigError(f"the provider {source!r} cannot be used: {clean(failed.get(source, ''), settings.env)}")
-    if table not in entry.tables:
-        _wrong_use(f"{source} does not serve the table {table}; it serves {', '.join(entry.tables)}")
+    tables = entry.tables
+    if not isinstance(tables, (tuple, list, set, frozenset)) or not all(isinstance(one, str) for one in tables):
+        raise ConfigError(f"the provider {source!r} is broken: its tables are not a list of names")
+    if table not in tables:
+        served = clean(", ".join(tables), settings.env)
+        _wrong_use(f"{source} does not serve the table {table}; it serves {served}")
     return entry
 
 
@@ -283,15 +346,26 @@ class _Progress:
             self._open = False
 
 
-def _begins(coverage: Coverage, venue: str, report: FetchReport, start: datetime) -> dict[str, datetime]:
-    """By scope, the day of the first trade, when it is not the first day and the venue had nothing before it."""
+def _begins(store: Store, venue: str, report: FetchReport, start: datetime) -> dict[str, datetime]:
+    """By scope, the day of the first trade, when it is not the first day and the venue had nothing before it.
+
+    Nothing means that every stretch from ``start`` on is an empty gap or done without a row, and that no row is on
+    record before that day. The count of a window stands on its first stretch, so a later one of 0 rows proves nothing
+    alone; a piece without a count is not known.
+    """
     found = {}
-    gaps = coverage.gaps(OPTION_TRADES, since=start)
+    gaps, marks = Coverage(store).gaps(OPTION_TRADES, since=start), store.read("coverage", venue=venue)
     empty = gaps[(gaps["venue"] == venue) & (gaps["reason"] == "empty")]
+    done = marks[(marks["item"] == OPTION_TRADES) & (marks["state"] == "done")]
     for scope, stamp in report.first_rows.items():
         day = stamp.replace(hour=0, minute=0, second=0, microsecond=0)
-        here = empty[empty["scope"] == scope]
-        if start < day and not subtract((start, day), zip(here["start"], here["end"], strict=True)):
+        before = done[(done["scope"] == scope) & (done["start"] < day)]
+        nothing = pd.concat([empty[empty["scope"] == scope], before[before["rows"].eq(0).fillna(False)]])
+        if (
+            start < day
+            and not before["rows"].gt(0).any()
+            and not subtract((start, day), zip(nothing["start"], nothing["end"], strict=True))
+        ):
             found[scope] = day
     return found
 
@@ -330,11 +404,25 @@ def _show_plan(plan: Mapping[str, tuple[int, Sequence[Interval]]], refusal: str,
 
 
 def _show_report(
-    report: FetchReport, seen: Sequence[Estimate], begins: Mapping[str, datetime], command: str, as_json: bool
+    report: FetchReport,
+    seen: Sequence[Estimate],
+    begins: Mapping[str, datetime],
+    command: str,
+    env: Env,
+    as_json: bool,
 ) -> None:
     if as_json:
         document: dict[str, Any] = asdict(report)
-        document["gaps"] = [asdict(gap) | {"start": _iso(gap.start), "end": _iso(gap.end)} for gap in report.gaps]
+        document["gaps"] = [
+            {
+                "start": _iso(gap.start),
+                "end": _iso(gap.end),
+                "reason": clean(gap.reason, env),
+                "detail": clean(gap.detail, env),
+            }
+            for gap in report.gaps
+        ]
+        document["failed_days"] = {scope: [*map(_day, ends)] for scope, ends in report.failed_days.items()}
         document["first_rows"] = {scope: _iso(stamp) for scope, stamp in report.first_rows.items()}
         document["data_begins"] = {scope: _day(day) for scope, day in begins.items()}
         document["estimate"] = asdict(seen[0]) if seen else None
@@ -348,7 +436,8 @@ def _show_report(
     if report.gaps:
         _ui.warn(f"gaps: {len(report.gaps)}; `crypto-quant data gaps` lists them, those that touch as one")
     if report.stopped:
-        _ui.problem(_STOPPED[report.stopped])
+        scope, (low, high) = next(iter(report.failed_days.items()), ("", (None, None)))
+        _ui.problem(_STOPPED[report.stopped].format(scope=scope, first=_day(low), last=_day(high)))
     if report.days_left:
         _ui.info(f"to go on: {command}")
 

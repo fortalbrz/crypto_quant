@@ -1031,10 +1031,10 @@ error: deribit is off: write enabled = true in [providers.deribit] of .../config
 ```
 
 With `--json`, the document has `rows`, `bytes`, `gaps`, `days_done`, `days_left`, `stopped` (`""`, `"estimate"`, `"disk"` or `"failures"`),
-`first_rows` (the first trade of each scope that this run got), `data_begins`, `estimate` (or `null`) and `continue`, the command that goes on
-(or `null`). With `--dry-run` it is `{"scopes": {name: {"days": 4, "missing": [...]}}, "to_do": ..., "command": ...}`.
+`first_rows` (the first trade of each scope that this run got), `failed_days` (after `"failures"`, the scope with its first and last day
+without an answer), `data_begins`, `estimate` (or `null`) and `continue`, the command that goes on (or `null`). With `--dry-run` it is `{"scopes": {name: {"days": 4, "missing": [...]}}, "to_do": ..., "command": ...}`.
 
-**Exit codes:** 0 everything was loaded; 1 the disk refused; 2 wrong use: no such source or table, a day that is none, is today or lies in
+**Exit codes:** 0 everything was loaded; 1 the disk refused, or the code of the source failed; 2 wrong use: no such source or table, a day that is none, is today or lies in
 the future, or a download that was begun and no `--resume`; 3 the configuration, also terms that are not accepted; 4 with gaps, or the
 source stopped answering; 5 too little free space.
 
@@ -1161,6 +1161,7 @@ stored: whether the store holds rows of the venue, from whichever of its sources
 - `automated`: whether the terms, as we read them, allow a program to fetch the data. This is not legal advice.
 - `stored` looks at the venue and not at the source: both sources of Binance give the same answer. For a plugin it can be `not known`, because
   its venue may have another name.
+- A plugin that cannot be read is named on standard error, and the exit code stays 0.
 
 **Exit codes:** 0 done; 1 a folder cannot be read now; 3 the configuration file is missing or wrong.
 

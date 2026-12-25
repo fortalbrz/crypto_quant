@@ -1357,17 +1357,19 @@ stored before the next one is asked. No value has a default: the shipped ones ar
 - `free_bytes` is asked before each day. Below `min_free_gb` (in 10^9 bytes) nothing is asked of the source, and what is left of each
   scope is recorded as a gap `disk`.
 - `confirm` gets one `Estimate`, after the first `estimate_days` days on which a scope gave a row, when days are left. False ends the run.
-- After `max_failed_days` days in a row on which one scope gave no row and a gap other than `empty`, the run ends. Days that were not
-  asked for stay missing.
+- After `max_failed_days` failed days in a row of one scope, the run ends. A failed day was asked whole, gave no row and has a gap other
+  than `empty`. A day of which only a part is missing is never one, so an old gap that cannot be healed does not keep a run from the new days.
+  Days are in a row when they are neighbours in the calendar. Days that were not asked for stay missing.
 - `progress` gets the days that are done and the days in all.
 
 An exception of the source passes; the days before it are stored. Raises `ValueError` when `estimate_days` or `max_failed_days` is below
 1, and what `Store` and `Coverage` raise.
 
-**`FetchReport(rows: int, bytes: int, gaps: tuple[Gap, ...], days_done: int, days_left: int, stopped: Literal["", "estimate", "disk", "failures"], first_rows: Mapping[str, datetime])`**
+**`FetchReport(rows: int, bytes: int, gaps: tuple[Gap, ...], days_done: int, days_left: int, stopped: Literal["", "estimate", "disk", "failures"], first_rows: Mapping[str, datetime], failed_days: Mapping[str, tuple[datetime, datetime]])`**
 
 A day is one UTC day of one scope. `days_done` were asked and recorded, as done or as a gap; `days_left` were not asked and are still
 missing. `bytes` are those of the files. `first_rows` has the earliest `period_end` of each scope that gave a row in this run.
+After `"failures"`, `failed_days` has the scope that did not answer, with its first and its last failed day; else it is empty.
 
 **`store_window(store: Store, venue: str, scope: str, window: Interval, batch: Batch, *, settled: datetime, now: datetime) -> Stored`**
 
@@ -1379,20 +1381,22 @@ window. What lies after `settled` is stored and not recorded.
 
 What it wrote. After `settled`, only gaps other than `empty` are in `gaps`.
 
-**`estimate(first_bytes: int, first: timedelta, whole: timedelta, free: int, min_free: int) -> Estimate`**
+**`estimate(parts: Iterable[tuple[int, timedelta, timedelta]], free: int, min_free: int) -> Estimate`**
 
-How much a download needs, from the bytes that its first part took, which is on the disk already.
+How much a download needs, from its first days, which are on the disk already. `parts` has for each scope the bytes that it took so far, the
+time that was asked of it for them and the time that is still missing. Each scope goes on at its own rate, bytes for the time asked; one that
+was not asked yet takes the largest rate of the others. Raises `ValueError` when nothing was asked.
 
 **`Estimate(bytes_expected: int, bytes_free_after: int, allowed: bool)`**
 
-`bytes_expected` is for the whole, the first part included, rounded up. `allowed` says whether `min_free` stays free.
+`bytes_expected` is for the whole, the first days included, rounded up. `allowed` says whether `min_free` stays free.
 
 ```python
 from crypto_quant.fetch import OPTION_TRADES, estimate, fetch_trades, store_window
 from crypto_quant.providers.synthetic import SyntheticProvider, World
 
 week = timedelta(days=7)
-size = estimate(7, week, 10 * week, free=100, min_free=30)
+size = estimate([(7, week, 9 * week)], free=100, min_free=30)
 assert (size.bytes_expected, size.bytes_free_after, size.allowed) == (70, 37, True)
 
 

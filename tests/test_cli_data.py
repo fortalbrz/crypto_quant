@@ -2,24 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import sys
 from dataclasses import replace
+from functools import partial
 from types import MappingProxyType, SimpleNamespace
+from typing import Any, cast
 
 import pytest
+import typer
 
 from crypto_quant.cli import data_cmds
 from crypto_quant.coverage import Coverage
-from crypto_quant.errors import DataNotFoundError
+from crypto_quant.errors import ConfigError, ConfigExistsError, DataNotFoundError, StorageError
+from crypto_quant.fetch import FetchReport
 from crypto_quant.licence import Licence
-from crypto_quant.models import TABLES, Gap
+from crypto_quant.models import TABLES, Batch, Gap, empty_frame
 from crypto_quant.providers import registry
 from crypto_quant.storage import Store
 from tests.conftest import edit, run
 from tests.table_samples import filled_row
-from tests.tape import ALLOWED, D0, DAY, GB, HOUR, Tape, failure, serve
+from tests.tape import ALLOWED, D0, DAY, GB, HOUR, Tape, failure, serve, trade
 
 NOW = D0 + 3 * DAY + 20 * HOUR  # 2026-01-08 20:00
 FETCH = ("data", "fetch", "--source", "deribit", "--table", "trades")
@@ -97,6 +102,7 @@ def test_a_fetch_as_json(project, tape, store):
         "days_left": 0,
         "stopped": "",
         "first_rows": dict.fromkeys(SCOPES, "2026-01-05T05:00:00+00:00"),
+        "failed_days": {},
         "data_begins": {},
         "estimate": None,
         "continue": None,
@@ -122,6 +128,75 @@ def test_gaps_give_exit_code_4_and_the_day_on_which_the_data_begins(project, tap
     assert json.loads(run(*WEEK, "--resume", "--json").stdout)["data_begins"] == {}  # only a gap was asked again
 
 
+def others_only(*numbers, scope="BTC_USDC"):
+    """The venue answers with trades of other coins alone: no row and no gap, on these days for one scope."""
+
+    def answer(asked, start, end):
+        return Batch(empty_frame("trades")) if asked == scope and (start - D0) // DAY in numbers else None
+
+    return answer
+
+
+def test_days_with_trades_of_other_coins_only_are_before_the_data_too(project, tape):
+    tape.answer = others_only(0, 1)
+    result = run(*WEEK)
+    assert result.exit_code == 0, result.output
+    assert lines(result)[-1] == "BTC_USDC: the data begins on 2026-01-07; the venue gave no trade before it"
+
+
+def test_an_empty_day_and_one_with_other_coins_are_both_before_the_data(project, tape):
+    tape.born = {"BTC_USDC": D0 + 2 * DAY}
+    tape.answer = others_only(1)
+    assert json.loads(run(*WEEK, "--json").stdout)["data_begins"] == {"BTC_USDC": "2026-01-07"}
+
+
+@pytest.mark.parametrize("day", [0, 1])
+def test_a_resume_after_the_first_day_with_data_does_not_say_that_it_begins(project, tape, day):
+    def killed(scope, start, end):
+        if start == D0 + (day + 1) * DAY:
+            raise KeyboardInterrupt
+        return others_only(*range(day))(scope, start, end)
+
+    tape.answer = killed  # BTC_USDC has data on this day, and the run ends after it
+    assert run(*WEEK).exit_code != 0
+    tape.answer = others_only()
+    document = json.loads(run(*WEEK, "--resume", "--json").stdout)
+    assert document["first_rows"]["BTC_USDC"] == (D0 + (day + 1) * DAY + 5 * HOUR).isoformat()
+    assert document["data_begins"] == {}
+
+
+def test_a_day_with_a_row_and_a_gap_is_not_before_the_data(project, tape):
+    def answer(scope, start, end):
+        if start != D0:
+            return others_only(1)(scope, start, end)
+        noon = start + 12 * HOUR  # one row in the morning; what is done after the gap has 0 rows on record
+        return Batch(trade(scope, start + 5 * HOUR), (Gap(noon, noon + HOUR, "empty", "x"),))
+
+    tape.answer = answer
+    run(*WEEK)
+    tape.answer = lambda scope, start, end: None if end - start > HOUR else failure(start, end, "empty")
+    assert json.loads(run(*WEEK, "--resume", "--json").stdout)["data_begins"] == {}
+
+
+def test_a_stretch_that_was_not_asked_or_has_no_count_is_not_known_to_be_empty(store):
+    mark = partial(Coverage(store).mark, "option_trades", bytes=1, now=NOW)
+
+    def begins(day):
+        report = FetchReport(1, 1, (), 1, 0, "", dict.fromkeys(("BTC", "ETH"), day + HOUR), {})
+        return data_cmds._begins(store, "deribit", report, D0)
+
+    mark("deribit", "BTC", (D0, D0 + DAY), rows=0)
+    mark("elsewhere", "BTC", (D0 + DAY, D0 + 2 * DAY), rows=0)
+    assert begins(D0 + 2 * DAY) == {}
+    mark("deribit", "BTC", (D0 + DAY, D0 + 30 * DAY), rows=0)
+    assert begins(D0 + 2 * DAY) == {"BTC": D0 + 2 * DAY}
+    assert begins(D0 + 28 * DAY) == {}  # the count of that stretch stands on its part in January
+    mark("elsewhere", "BTC", (D0 - 9 * DAY, D0 - 8 * DAY), rows=1)
+    assert begins(D0 + 2 * DAY) == {"BTC": D0 + 2 * DAY}
+    mark("deribit", "BTC", (D0 - 9 * DAY, D0 - 8 * DAY), rows=1)
+    assert begins(D0 + 2 * DAY) == {}  # it began before the start
+
+
 def test_a_failure_before_the_first_trade_does_not_say_that_the_data_begins(project, tape):
     tape.born = dict.fromkeys(SCOPES, D0 + 2 * DAY)
     tape.answer = lambda scope, start, end: failure(start, end) if (scope, start) == ("BTC", D0) else None
@@ -140,7 +215,10 @@ def test_a_venue_that_does_not_answer_gives_exit_code_4_and_the_command_that_goe
     result = run(*WEEK)
     assert result.exit_code == 4, result.output
     assert lines(result)[-2:] == [
-        "stopped: no answer on [recorder] max_failed_days days in a row",
+        (
+            "stopped: no answer for BTC on each day from 2026-01-05 to 2026-01-07. Try later, choose a later --start, "
+            "or raise [recorder] max_failed_days"
+        ),
         f"to go on: {AGAIN}",
     ]
     assert len(tape.asked) == 9  # two days of four scopes, and the first scope of the third day
@@ -149,8 +227,9 @@ def test_a_venue_that_does_not_answer_gives_exit_code_4_and_the_command_that_goe
 def test_the_values_of_the_file_reach_the_run(project, tape):
     edit(project, "max_failed_days = 3", "max_failed_days = 1")
     tape.answer = lambda scope, start, end: failure(start, end)
-    run(*WEEK)
+    document = json.loads(run(*WEEK, "--json").stdout)
     assert len(tape.asked) == 1
+    assert document["failed_days"] == {"BTC": ["2026-01-05", "2026-01-05"]}
 
 
 def test_an_estimate_that_does_not_fit_gives_exit_code_5(project, tape, space):
@@ -467,6 +546,215 @@ def test_licences(project, store, monkeypatch):
     assert "a plugin that talks" in result.stderr
     assert "| not known |" in lines(result)[6]
     assert lines(result)[-1].startswith("stored: whether the store holds rows of the venue")
+
+
+# --- the text of somebody else ---
+
+SECRET = "sesame-4711-opens"  # invented
+OTHER = ("data", "fetch", "--source", "other", "--table", "trades", "--start", "2026-01-05")
+
+
+@pytest.fixture
+def secret(project):
+    """A secret in the ``.env`` file beside the configuration."""
+    (project / ".env").write_text(f"SOME_API_KEY={SECRET}\n", encoding="utf-8")
+    return SECRET
+
+
+def hidden(result, caplog, *, code=1):
+    """What the command said, after a look for the secret and for an error that would end in a traceback."""
+    said = result.stdout + result.stderr + caplog.text
+    assert SECRET not in said
+    assert "***" in said
+    assert result.exception is None or isinstance(result.exception, SystemExit)
+    assert result.exit_code == code, result.output
+    return said
+
+
+def deribit(monkeypatch, **changes):
+    entry = replace(registry._BUILT_IN["deribit"], **changes)
+    monkeypatch.setattr(registry, "_BUILT_IN", MappingProxyType({**registry._BUILT_IN, "deribit": entry}))
+    return entry
+
+
+class MuteError(Exception):
+    """Its text cannot be read."""
+
+    def __str__(self) -> str:
+        """Raise, as a broken class of somebody else may."""
+        raise RuntimeError(SECRET)
+
+
+RAISED = [
+    (RuntimeError, 1),
+    (SystemExit, 1),
+    (StorageError, 1),
+    (typer.Exit, 1),
+    (asyncio.CancelledError, 1),
+    (ConfigError, 3),
+    (ConfigExistsError, 3),
+]
+
+
+@pytest.mark.parametrize(("kind", "code"), [*RAISED, (DataNotFoundError, 2)])
+def test_what_a_source_raises_is_cleaned_and_ends_in_a_message(project, tape, secret, caplog, kind, code):
+    def answer(scope, start, end):
+        if start > D0:
+            raise kind(f"refused: {SECRET}")
+
+    tape.answer = answer
+    result = run(*WEEK)
+    hidden(result, caplog, code=code)
+    assert "error: " in result.stderr
+    assert "refused: ***" in result.stderr or kind is typer.Exit  # its text is a number
+    assert len(tape.asked) == 5
+
+
+@pytest.mark.parametrize(("kind", "code"), [*RAISED, (DataNotFoundError, 1)])
+def test_what_a_factory_raises_is_cleaned_and_ends_in_a_message(project, secret, caplog, monkeypatch, kind, code):
+    def factory(table, env, limits):
+        raise kind(f"refused: {SECRET}")
+
+    deribit(monkeypatch, factory=factory)
+    result = run(*WEEK)
+    assert "error: " in result.stderr
+    hidden(result, caplog, code=code)
+
+
+def test_an_error_whose_text_cannot_be_read_ends_in_a_message(project, tape, secret):
+    def answer(scope, start, end):
+        raise MuteError
+
+    tape.answer = answer
+    result = run(*WEEK)
+    assert (result.exit_code, SECRET in result.output) == (1, False)
+    assert "MuteError" in result.stderr
+
+
+@pytest.mark.parametrize("where", ["factory", "trades"])
+def test_ctrl_c_passes(project, tape, monkeypatch, where):
+    def stop(*_):
+        raise KeyboardInterrupt
+
+    if where == "factory":
+        deribit(monkeypatch, factory=stop)
+    tape.answer = stop
+    result = run(*WEEK)
+    assert "error: " not in result.stderr
+    assert result.exit_code == 130
+
+
+def test_a_refusal_of_the_store_keeps_its_message(project, tape, monkeypatch, secret):
+    def refuse(self, table, frame):
+        raise StorageError("cannot write /data/store?x: the disk is full")
+
+    monkeypatch.setattr(Store, "append", refuse)
+    result = run(*WEEK)
+    assert result.exit_code == 1
+    assert result.stderr.splitlines()[-1] == "error: cannot write /data/store?x: the disk is full"
+
+
+def test_rows_that_the_store_refuses_are_named_without_a_secret(project, tape, secret, caplog):
+    tape.answer = lambda scope, start, end: Batch(trade(scope, start).assign(venue=SECRET, instrument_id=f"{SECRET}:x"))
+    assert "not a venue: '***'" in hidden(run(*WEEK), caplog)
+
+
+@pytest.mark.parametrize("options", [(), ("--json",)])
+def test_the_text_of_a_gap_is_cleaned(project, tape, secret, caplog, options):
+    said = f"status 401 for {SECRET}"
+    tape.answer = lambda scope, start, end: Batch(empty_frame("trades"), (Gap(start, end, "error", said),))
+    result = run(*WEEK, *options)
+    assert SECRET not in result.output + caplog.text
+    assert result.exit_code == 4
+    if options:
+        assert json.loads(result.stdout)["gaps"][0]["detail"] == "status 401 for ***"
+        hidden(result, caplog, code=4)
+    for more in options, ("--item", "option_trades", *options):
+        hidden(run("data", "gaps", *more), caplog, code=0)
+
+
+def test_the_reason_of_a_gap_is_cleaned(project, tape, secret, caplog):
+    reason = cast("Any", SECRET)  # nothing checks it when a gap is made
+    tape.answer = lambda scope, start, end: Batch(empty_frame("trades"), (Gap(start, end, reason),))
+    assert json.loads(run(*WEEK, "--json").stdout)["gaps"][0]["reason"] == "***"
+
+
+def test_a_source_whose_name_cannot_be_read_ends_in_a_message(project, secret, caplog, monkeypatch):
+    def refuse(self):
+        raise RuntimeError(SECRET)
+
+    nameless = type("Nameless", (Tape,), {"name": property(refuse)})
+    deribit(monkeypatch, factory=lambda *_: nameless())
+    hidden(run(*WEEK), caplog)
+
+
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)])
+def test_a_plugin_that_cannot_be_loaded_is_named_without_a_secret(project, secret, caplog, monkeypatch, dry):
+    install(monkeypatch, ImportError(f"no key {SECRET}"))
+    assert "no key ***" in hidden(run(*OTHER, *dry), caplog, code=3)
+
+
+class Odd(dict):
+    """A mapping of a plugin that raises when it is read."""
+
+    def items(self):
+        raise RuntimeError(SECRET)
+
+    values = items
+
+
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)])
+def test_keys_of_a_plugin_that_cannot_be_read_end_in_a_message(project, secret, caplog, monkeypatch, dry):
+    install(monkeypatch, replace(registry._BUILT_IN["deribit"], keys=Odd(a=1)))
+    hidden(run(*OTHER, *dry), caplog)
+
+
+@pytest.mark.parametrize("dry", [(), ("--dry-run",)])
+def test_the_tables_of_a_plugin_are_cleaned(project, secret, caplog, monkeypatch, dry):
+    install(monkeypatch, replace(registry._BUILT_IN["deribit"], tables=("bars", SECRET)))
+    assert "other does not serve the table trades; it serves bars, ***" in hidden(run(*OTHER, *dry), caplog, code=2)
+
+
+@pytest.mark.parametrize("tables", [None, "trades", (1, "trades"), 5])
+def test_tables_of_a_plugin_that_are_no_names_end_in_a_message(project, monkeypatch, tables):
+    install(monkeypatch, replace(registry._BUILT_IN["deribit"], tables=tables))
+    result = run(*OTHER)
+    assert result.exit_code == 3, result.output
+    assert "the provider 'other' is broken: its tables are not a list of names" in result.stderr
+
+
+@pytest.mark.parametrize("options", [(), ("--json",)])
+def test_licences_name_a_plugin_that_cannot_be_loaded_without_a_secret(project, secret, caplog, monkeypatch, options):
+    install(monkeypatch, ImportError(f"no key {SECRET}"))
+    result = run("data", "licences", *options)
+    assert "error: plugin 'other': it cannot be loaded: ImportError: no key ***" in result.stderr
+    hidden(result, caplog, code=0)
+    assert "deribit:rest" in result.stdout
+
+
+def test_a_plugin_that_the_file_names_is_reported_once(project, secret, caplog, monkeypatch):
+    path = project / "config.toml"
+    path.write_text(path.read_text(encoding="utf-8") + "\n[providers.other]\nenabled = true\n", encoding="utf-8")
+    install(monkeypatch, ImportError(f"no key {SECRET}"))
+    result = run("data", "licences")
+    assert hidden(result, caplog, code=0).count("no key ***") == 1  # by the loading of the file, in the log
+
+
+@pytest.mark.parametrize("field", ["terms_url", "family"])  # a Licence checks the other texts
+def test_each_text_of_a_licence_is_cleaned(project, secret, caplog, monkeypatch, field):
+    address = "https://example.invalid/terms/" + (SECRET if field == "terms_url" else "")
+    licence = Licence(storage="allowed", terms_url=address, read_on=D0.date())
+    family = SECRET if field == "family" else "api"
+    install(monkeypatch, replace(registry._BUILT_IN["deribit"], licences={family: licence}))
+    for options in (), ("--json",):
+        hidden(run("data", "licences", *options), caplog, code=0)
+
+
+def test_licences_that_cannot_be_read_do_not_stop_the_list(project, secret, caplog, monkeypatch):
+    install(monkeypatch, replace(registry._BUILT_IN["deribit"], licences=Odd(a=1)))
+    result = run("data", "licences")
+    assert "plugin 'other': " in hidden(result, caplog, code=0)
+    assert "deribit:rest" in result.stdout
 
 
 # --- all of them ---
