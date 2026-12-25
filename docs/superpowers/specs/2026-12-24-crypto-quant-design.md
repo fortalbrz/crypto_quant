@@ -1243,6 +1243,9 @@ shipped value; the tables `[providers.okx]` and `[fees.<venue>]`.
   max_daily_cost` for the costs of a day and `[execution.kyberswap] max_gas_usd` for one transaction, `"unset"` until the user
   gives them (11.3, 12.3); who does not swap writes 0 or leaves the table out. Each is checked before the money is spent. The
   sums are in the limit store, for all processes of the machine, and survive a restart.
+- **A wait that a venue asks for is held for `[http] max_hold_s` (86400) at most.** A longer `Retry-After` is held for this time only: an
+  absurd value would otherwise shut a source off until the process ends. It is not below `max_wait_s`, the longest wait that
+  a call still waits for. [default]
 - **An option may replace a value for one call**, inside the same bounds, and the result records the value that was used.
   For a limit, a guard or a cap it can only be stricter than the file.
 - A value that this document names without a number gets its key, default and bound in the plan of its milestone, by the
@@ -1291,7 +1294,7 @@ seed = 20260101
 
 [http]                                  # every request that we send ourselves; a venue that allows less gets less
 requests_per_second = 5                 # to one provider; 0.1 to 20
-connect_timeout_s = 5                   # seconds; 1 to 60
+connect_timeout_s = 5                   # seconds, also for the TLS handshake and for each sending; 1 to 60
 read_timeout_s = 60                     # seconds without a byte; 1 to 300
 request_max_s = 300                     # seconds for one try in all; longer than read_timeout_s, up to 3600
 max_body_mb = 256                       # MiB of one answer; 1 to 2048
@@ -1300,6 +1303,7 @@ backoff_s = 1                           # seconds before the first of them, doub
 rate_limit_wait_s = 10                  # seconds after a 429 or 418 that does not say how long; 1 to 600, not above max_wait_s
 rate_limit_tries = 5                    # calls that end in a 429 or 418; 1 to 10
 max_wait_s = 120                        # seconds; when a venue asks for a longer wait, it is a gap at once; 1 to 3600
+max_hold_s = 86400                      # seconds; the longest time that such a wait is held; not below max_wait_s, up to 604800
 clock_warn_s = 60                       # seconds between our clock and the one in an answer before a warning; 1 to 3600
 
 [data]                                  # first source, then fallbacks; two sources are never spliced
@@ -1884,7 +1888,7 @@ Third round, 2026-12-25. "Changes" are those of this document that a spec lists;
 | Six guards | `price_collar`, `reference_max_age_s`, `clock_warn_ms`, `clock_block_ms`, `clock_max_age_min`, `peer_max_age_s`: stricter allowed, looser refused (13.1) |
 | OKX as a source | public data, by name only, off until the date is typed; off for good if its terms forbid automated access (7.2) |
 | Additions from the plans of M3a and M4 | the options of 13.4, the module `premium.py` (5.1), the optional table `[fees.<venue>]` (13.1) |
-| Difference to the simulation | halts in live, only alerts in paper and demo (10) |
+| Difference to the simulation | halts in live, only alerts in the paper run of M4 (the same for demo is a default, 10) |
 | Strategy of the 14 days of M4 | `trend` (17) |
 | Hyperliquid | the package may read an agent key under the seven conditions of the spec of M5c, with a new wallet that holds only the money of that run; the author makes the real deposit that the testnet asks for when that part is finished |
 | Deribit | one sub-account per run in place of isolated margin |

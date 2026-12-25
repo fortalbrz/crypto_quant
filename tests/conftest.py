@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 import requests.adapters
 import typer.rich_utils
+from requests.utils import select_proxy
 from typer.testing import CliRunner, Result
+from urllib3.util import parse_url
 
 from crypto_quant.cli._app import app
 from crypto_quant.config.loader import profile_text
@@ -33,9 +35,18 @@ def _no_forced_colour(monkeypatch):
     monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
 
 
+@pytest.fixture
+def local_ports():
+    """The ports on 127.0.0.1 of the servers that the test started; only these can be reached."""
+    return set()
+
+
 @pytest.fixture(autouse=True)
-def blocked_requests(request, monkeypatch):
+def blocked_requests(request, monkeypatch, local_ports):
     """A test without the mark ``live`` cannot send a request; the list holds the addresses that were tried.
+
+    A server of the test itself can be reached: a request whose first hop, the proxy or else the host, is 127.0.0.1
+    on a port of ``local_ports``. Any other port of this machine stays closed: a proxy there would lead anywhere.
 
     The sending raises, and the test fails at its end too, because the client of the providers swallows errors.
 
@@ -47,7 +58,12 @@ def blocked_requests(request, monkeypatch):
         yield blocked
         return
 
+    real = requests.adapters.HTTPAdapter.send
+
     def send(adapter, prepared, *args, **kwargs):
+        hop = parse_url(select_proxy(prepared.url, kwargs.get("proxies")) or prepared.url)
+        if hop.host == "127.0.0.1" and hop.port in local_ports:
+            return real(adapter, prepared, *args, **kwargs)
         blocked.append(prepared.url)
         raise AssertionError(f"a test without the mark live sent a request to {prepared.url}")
 

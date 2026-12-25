@@ -14,11 +14,12 @@ import pytest
 from crypto_quant.config import doctor
 from crypto_quant.config.doctor import Change, Repair, read_bytes, repair, write_atomic, write_with_backup
 from crypto_quant.config.loader import profile_text
-from crypto_quant.config.schema import SCHEMA, validate
+from crypto_quant.config.schema import SCHEMA, Key, validate
 from crypto_quant.errors import ConfigError, ConfigMissingError
-from tests.config_samples import SAMPLE, SAMPLE_TEXT
+from tests.config_samples import HTTP_TEXT, RECORDER_TEXT, SAMPLE, SAMPLE_TEXT
 
 NOW = datetime(2026, 12, 24, 13, 5, 9, tzinfo=UTC)
+SHIPPED_ON = {"binance"}
 
 
 def fix(text, profile=SAMPLE_TEXT, schema=SAMPLE):
@@ -115,19 +116,64 @@ def test_the_profile_holds_the_inactive_value_of_every_protected_key(schema, pro
         "protective_stop": True,
     }
     data = tomllib.loads(profile)
-    tables = [(schema.root, data)]
-    tables += [(keys, data[name]) for name, keys in schema.tables.items()]
-    tables += [
-        (keys, data[group][name])
-        for group, entries in schema.named.items()
-        for name, keys in entries.items()
-        if name in data.get(group, {})
-    ]
-    protected = [(name, table[name]) for keys, table in tables for name, key in keys.items() if key.protected]
+    # The author ships these sources on (design 7.2); doctor still adds them switched off.
+    for name in SHIPPED_ON if schema is SCHEMA else ():
+        assert data["providers"][name]["enabled"] is True
+        data["providers"][name]["enabled"] = False
+    protected = _protected(schema, data)
     assert protected
     for name, value in protected:
         assert type(value) is type(inactive[name])
         assert value == inactive[name]
+
+
+def _protected(schema, data):
+    """The name and value of each protected key of a profile."""
+    tables = [(schema.root, data)]
+    tables += [(keys, data[name]) for name, keys in schema.tables.items()]
+    tables += [
+        (entries.get(name, entries.get("*")) or {}, table)
+        for group, entries in schema.named.items()
+        for name, table in data.get(group, {}).items()
+    ]
+    return [(name, table[name]) for keys, table in tables for name, key in keys.items() if key.protected]
+
+
+def test_the_inactive_values_are_checked_in_tables_of_any_name():
+    any_name = {"*": {"enabled": Key("bool", "On", protected=True)}, "known": {}}
+    schema = replace(SAMPLE, root={}, tables={}, named={"runs": any_name})
+    assert _protected(schema, {"runs": {"mine": {"enabled": True}, "known": {}}}) == [("enabled", True)]
+
+
+# A profile that has a source switched on, as the shipped one has.
+ON = SAMPLE_TEXT.replace("enabled = false", "enabled = true")
+TABLE = SAMPLE_TEXT[SAMPLE_TEXT.index("[providers.deribit]") : SAMPLE_TEXT.index("[http]")]
+
+
+def test_an_absent_named_table_is_offered_switched_off():
+    fixed = fix(SAMPLE_TEXT.replace(TABLE, ""), ON)
+    assert tomllib.loads(fixed.text) == tomllib.loads(SAMPLE_TEXT)
+    assert fixed.changes == (Change("providers.deribit", None, "added the table [providers.deribit], switched off"),)
+    assert fixed.left == ()
+
+
+def test_a_named_table_without_enabled_is_not_switched_on():
+    fixed = fix(SAMPLE_TEXT.replace("enabled = false\n", ""), ON)
+    assert tomllib.loads(fixed.text)["providers"]["deribit"]["enabled"] is False
+    assert [c.path for c in fixed.changes] == ["providers.deribit.enabled"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [("providers.deribit]", "providers.deribitt]"), ("[providers.deribit]", "[provider.deribit]")]
+)
+def test_no_table_is_offered_beside_a_misspelling_of_it(old, new):
+    broken = SAMPLE_TEXT.replace(old, new)
+    assert fix(broken, ON).text == broken
+
+
+def test_no_table_is_offered_to_a_newer_file():
+    newer = SAMPLE_TEXT.replace(TABLE, "").replace("config_version = 1", "config_version = 2")
+    assert fix(newer, ON).text == newer
 
 
 def test_a_missing_key_goes_below_the_last_key_of_its_table():
@@ -163,9 +209,7 @@ def test_a_missing_table_is_added_with_its_comments():
 def test_an_empty_file_gets_every_table():
     fixed = fix("")
     assert fixed.left == ()
-    assert tomllib.loads(fixed.text) == {
-        name: value for name, value in tomllib.loads(SAMPLE_TEXT).items() if name != "providers"
-    }
+    assert tomllib.loads(fixed.text) == tomllib.loads(SAMPLE_TEXT)
 
 
 @pytest.mark.parametrize(
@@ -330,6 +374,8 @@ def test_a_file_without_a_last_line_break(ending):
 def test_a_table_written_in_parts_through_dotted_keys():
     broken = SAMPLE_TEXT.split("[providers.deribit]")[0] + (
         "[providers]\nderibit.enabled = false\nderibit.acept_terms = ''\nderibit.api_key_env = ''\n"
+        + HTTP_TEXT
+        + RECORDER_TEXT
     )
     fixed = fix(broken)
     assert fixed.text == broken
@@ -367,7 +413,7 @@ def test_a_key_that_the_profile_does_not_have_is_left():
 
 
 def test_a_table_that_the_profile_does_not_have_is_left():
-    broken = SAMPLE_TEXT.split("[limits]")[0]
+    broken = SAMPLE_TEXT.split("[limits]")[0] + TABLE + HTTP_TEXT + RECORDER_TEXT
     fixed = fix(broken, profile_text())
     assert fixed.text == broken
     assert ("missing_table", "limits") in codes(fixed)

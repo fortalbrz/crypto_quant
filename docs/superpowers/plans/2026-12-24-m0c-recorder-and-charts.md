@@ -25,7 +25,7 @@ All constraints of M0a and M0b hold. In addition:
 - "HTTP 451 means `geo`"; "429 and 418 wait"; "an empty 200 is a gap"; "403 means `geo` too".
 - "`schedule` prints the timer, cron or Task Scheduler definition and installs nothing."
 - Volatility is a fraction in the store. A zero or missing bid, ask or volatility is NaN.
-- Deribit limits: `get_instruments` 1 per second, others 20 per second; this package asks for at most 5 per second.
+- Deribit limits: `get_instruments` 1 per second, others 20 per second. They are facts of the connector; the pace is `[http] requests_per_second`, 5 as shipped.
 - The `User-Agent` is `crypto-quant/<version>` and carries nothing about the user.
 - Tests use no network. Tests that do carry the marker `live` and never run in CI.
 
@@ -45,7 +45,7 @@ All constraints of M0a and M0b hold. In addition:
 - **A gap is a missing answer or a missing part of it.** Something odd about one symbol (an unknown type or name, a perpetual without a funding row) is a warning in the log that names it, and the item is still done. Otherwise one odd symbol would keep a daily item due at every hour and silence the heartbeat for ever.
 - **Option trades are sealed after 8 hours**: `coverage` marks them as done only up to 8 hours before the read, under the item name `option_trades`, for the recorder and for `data fetch`. The next read starts at the last sealed moment, so late block trades enter by themselves.
 - **The recorder reads back at most 7 days**; what is older is a gap `missed`, which `data fetch` fills after its estimate. Without a last read it takes the last 24 hours, which `www` still serves.
-- **A trading perpetual without a funding interval** is stored without a schedule and reported. No interval is assumed.
+- **A perpetual without a funding interval** that has not ended is left out and reported, without a gap, so that its stored version stays. No interval is assumed.
 - **Spot pairs that are not trading when first seen** are left out; the archive of M1 brings the dead ones with their dates.
 - `config_version` stays 1: M0 is one release.
 
@@ -113,7 +113,7 @@ def test_an_absurd_wait_is_a_gap_at_once():                          # Retry-Aft
 
 def test_a_400_keeps_the_error_of_the_venue(): ...                   # reason "error", status 400, error_body["error"]["code"]
 
-def test_pace(): ...            # 3 calls at 5 per second with a fake clock: the sleeps sum to at least 0.4 s
+def test_pace(): ...            # 3 calls at 5 per second, the shipped `[http] requests_per_second`, with a fake clock: the sleeps sum to at least 0.4 s
 def test_user_agent_says_nothing_about_the_user():
     assert sent_headers()["User-Agent"] == f"crypto-quant/{crypto_quant.__version__}"
 def test_the_download_is_recorded():                                 # bytes and sha256 of the body as received
@@ -150,7 +150,7 @@ def test_the_download_is_recorded():                                 # bytes and
 | `underlyingType` `COIN`; `EQUITY`, `HK_EQUITY`, `KR_EQUITY`, `TW_EQUITY`, `CN_EQUITY`, `COMMODITY`, `FX`; `INDEX`; `PREMARKET` | crypto, stable or wrapped by the asset map; `tradfi`; `index`; `premarket` |
 | an `underlyingType` or `contractType` nobody knows | that symbol left out, a warning that names it, no gap, the others kept |
 | `fundingInfo` row with 4 hours, cap and floor | `FundingSchedule(4, cap, floor, None, "mark")` |
-| trading perpetual absent from `fundingInfo` | `funding_schedule` None, a warning with the symbol, no gap |
+| perpetual absent from a good `fundingInfo` | `deliveryDate` ahead: left out, a warning with the symbol, no gap; passed: kept, `funding_schedule` None |
 | `fundingInfo` failed | perpetuals left out, one gap; spot kept: a missing schedule must not look like a change |
 | `NOTIONAL` (spot) and `MIN_NOTIONAL` (futures) filters | `min_notional` from `minNotional` and from `notional` |
 | status 0; 1 | `venue_status` row `normal`; `maintenance` |

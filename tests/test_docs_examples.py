@@ -19,6 +19,7 @@ from crypto_quant.cli import config_cmds
 from crypto_quant.cli._app import app
 from crypto_quant.config.loader import profile_text
 from tests.conftest import run
+from tests.tape import ALLOWED, D0, DAY, GB, HOUR, Tape, failure, serve
 from tests.test_docs import blocks, command_paths, headed, public_modules, read, works_today
 
 CLI, START = "docs/cli.md", "docs/quickstart.md"
@@ -36,8 +37,11 @@ class Example(NamedTuple):
     code: int
     edits: dict[str, str] | None = {}  # what replaces what in the shipped profile; None: there is no file
     typed: str | None = None  # what the user types in a terminal; None: there is no terminal
+    before: str | None = None  # a command that ran before
+    free: int = 1000 * GB  # what the disk says it has
 
 
+FETCH = "data fetch --source deribit --table trades --start 2026-01-05"
 EXAMPLES = [
     Example(CLI, "Call the program", "--version", 0, None),
     Example(CLI, "In a terminal and in a script", "config show", 3, None, "n\n"),
@@ -75,6 +79,17 @@ EXAMPLES = [
     Example(CLI, "providers list", "providers list --json", 0),
     Example(CLI, "providers test", "providers test synthetic", 0),
     Example(CLI, "providers test", "providers test binanse", 2),
+    Example(CLI, "data fetch", f"{FETCH} --dry-run", 0),
+    Example(CLI, "data fetch", FETCH, 4, ALLOWED),
+    Example(CLI, "data fetch", FETCH, 2, ALLOWED, None, FETCH),
+    Example(CLI, "data fetch", FETCH, 5, {**ALLOWED, "estimate_days = 7": "estimate_days = 2"}, None, None, 5 * GB),
+    Example(CLI, "data fetch", FETCH, 3),
+    Example(CLI, "data status", "data status", 0, ALLOWED, None, FETCH),
+    Example(CLI, "data gaps", "data gaps", 0, ALLOWED, None, FETCH),
+    Example(CLI, "data gaps", "data gaps --item option_trades --json", 0, ALLOWED, None, FETCH),
+    Example(CLI, "data licences", "data licences", 0, ALLOWED, None, FETCH),
+    Example(START, "Load the past of the options", FETCH, 4, ALLOWED),
+    Example(START, "Load the past of the options", "data status", 0, ALLOWED, None, FETCH),
     Example(START, "Test the data providers", "providers list", 0),
     Example(START, "Step 3: the package", "--version", 0, None),
     Example(START, "Step 1: run `init`", "init --defaults", 0, None),
@@ -92,10 +107,23 @@ def as_in_a_guide(output: str, folder: str, name: str = "...") -> list[str]:
     """The lines of an output, with what differs from one machine to the next written as the guides write it."""
     escaped = json.dumps(folder + os.sep)[1:-1]  # as a JSON document holds it
     text = output.replace(escaped, f"{name}/").replace(folder + os.sep, f"{name}/")
-    text = re.sub(r"bak-\d{8}-\d{6}", "bak-(time)", text)
     # What is said of git and of the disk depends on the machine; the shipped file is shown once, elsewhere.
     known = {line for line in profile_text().splitlines() if line}
-    return [line.rstrip() for line in text.splitlines() if not re.search(r"  (git|disk): ", line) and line not in known]
+    return [masked(line) for line in text.splitlines() if not re.search(r"  (git|disk): ", line) and line not in known]
+
+
+def masked(line: str) -> str:
+    """A line without what depends on the time and on how pyarrow packs a file."""
+    line = re.sub(r"bak-\d{8}-\d{6}", "bak-(time)", line.rstrip())
+    line = re.sub(r"\d+ bytes", "(size) bytes", line)
+    return re.sub(r"^(\| (?:trades|downloads|coverage) .*\|) +\d+ (\| +\d+ \|)$", r"\1 (size) \2", line)
+
+
+def invented_trades() -> Tape:
+    """The source of the guides: one coin begins two days later, and one day of another fails."""
+    source = Tape({"ETH_USDC": D0 + 2 * DAY})
+    source.answer = lambda scope, start, end: failure(start, end) if (scope, start) == ("BTC_USDC", D0 + DAY) else None
+    return source
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda one: f"{one.heading}: {one.command} = {one.code}")
@@ -113,16 +141,21 @@ def test_the_output_in_the_guides_is_that_of_the_program(example, tmp_path, monk
             text = text.replace(old, new, 1)
         (folder / "config.toml").write_text(text, encoding="utf-8")
 
+    serve(monkeypatch, invented_trades(), D0 + 3 * DAY + 20 * HOUR, [example.free])
+    if example.before is not None:
+        run(*example.before.split())
+
     result = run(*example.command.split(), input=example.typed)
 
     assert result.exit_code == example.code, result.output
     shown = headed(example.heading, guide)
     assert shown
-    lines = {re.sub(r"bak-\d{8}-\d{6}", "bak-(time)", line.rstrip()) for line in shown.splitlines()}
+    lines = {masked(line) for line in shown.splitlines()}
     printed = as_in_a_guide(result.output, str(folder), "..." if example.guide == CLI else ".../crypto_quant")
     if example.command.startswith("config") and any(AROUND[0] in line for line in printed):
         assert all(part in headed("Common problems", guide) for part in AROUND)
         printed = [line for line in printed if not any(part in line for part in AROUND)]
+    printed = [line for line in printed if line and line != "code that prints"]  # it comes from the invented source
     assert printed
     assert [line for line in printed if line not in lines] == []
 

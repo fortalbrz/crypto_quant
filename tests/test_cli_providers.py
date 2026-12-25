@@ -11,13 +11,13 @@ from types import MappingProxyType
 import pytest
 
 from crypto_quant.cli import config_cmds, provider_cmds
-from crypto_quant.config.loader import profile_text
 from crypto_quant.config.schema import Key
 from crypto_quant.licence import Licence
 from crypto_quant.providers import registry
 from crypto_quant.providers.base import Probe
 from crypto_quant.providers.registry import ProviderEntry
 from crypto_quant.providers.synthetic import SyntheticProvider
+from tests.config_samples import offline_profile
 from tests.conftest import run
 
 SYNTHETIC_TABLES = [
@@ -49,7 +49,7 @@ class Recorded:
         self.built: list[str] = []
 
     def entry(self, *, factory=None, needs_terms=False, network=True, keys=None, licences=None, tables=()):
-        def build(table, env):
+        def build(table, env, limits):
             self.built.append("built")
             sys.stdout.write("a plugin that talks\n")
             return Bare()
@@ -73,6 +73,15 @@ class Point:
         return self._found
 
 
+OFF = offline_profile()
+
+
+@pytest.fixture
+def project(project):
+    (project / "config.toml").write_text(OFF, encoding="utf-8")
+    return project
+
+
 @pytest.fixture
 def plugins(monkeypatch):
     def install(**found):
@@ -89,7 +98,7 @@ def made():
 
 def allow(folder, name, extra=""):
     path = folder / "config.toml"
-    path.write_text(profile_text() + f"\n[providers.{name}]\nenabled = true\n{extra}", encoding="utf-8")
+    path.write_text(OFF + f"\n[providers.{name}]\nenabled = true\n{extra}", encoding="utf-8")
 
 
 @pytest.mark.parametrize("command", [("providers", "test"), ("test", "providers")])
@@ -202,7 +211,7 @@ def test_a_provider_over_the_network_is_named_as_such(project, plugins, made):
     assert "good is asked over the network" in result.stderr
 
 
-def refuses(table, env):
+def refuses(table, env, limits):
     raise OSError("no key file")
 
 
@@ -241,12 +250,12 @@ def test_a_failed_check_gives_exit_code_1(project, plugins, made):
             {"rest": Licence(storage="allowed", terms_url="https://example.invalid/t", read_on=date(2999, 1, 1))}
         )
 
-    plugins(good=made.entry(factory=lambda table, env: Old(), network=False))
+    plugins(good=made.entry(factory=lambda table, env, limits: Old(), network=False))
     allow(project, "good")
     result = run("providers", "test", "good")
     assert result.exit_code == 1
     assert "  problem  source.licence_record: " in result.stdout
-    assert "good: 1 of 1 checks failed" in result.stdout
+    assert "good: 1 of 2 checks failed" in result.stdout
 
 
 def test_without_a_file_the_exit_code_is_3(empty_folder):
@@ -284,7 +293,7 @@ def test_the_network_note_goes_out_before_the_first_request(flags, project, plug
 
         return written
 
-    def asks(table, env):
+    def asks(table, env, limits):
         events.append("the first request")
         return Bare()
 

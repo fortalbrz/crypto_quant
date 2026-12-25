@@ -669,7 +669,7 @@ class SyntheticProvider:
         every = self.world._trades
         if isinstance(scope, str):
             if scope not in _ASSETS:
-                raise DataNotFoundError(f"the synthetic world has no asset {scope!r}")
+                raise DataNotFoundError(f"the synthetic world has no asset {scope!r}, only {', '.join(_ASSETS)}")
             if scope != "AAA":
                 return _nothing("trades", low, high, "this asset has no options")
             ids = self.world._chain["instrument_id"]

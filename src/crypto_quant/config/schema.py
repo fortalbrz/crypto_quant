@@ -9,6 +9,7 @@ from __future__ import annotations
 import difflib
 import json
 import math
+import operator
 import re
 import tomllib
 import unicodedata
@@ -105,6 +106,35 @@ def _available_mode(data: Mapping[str, Any]) -> Iterator[Issue]:
         yield Issue("bad_value", "mode", None, message)
 
 
+_RELATIONS: Mapping[str, Callable[[float, float], bool]] = MappingProxyType(
+    {"be above": operator.gt, "not be above": operator.le, "not be below": operator.ge}
+)
+
+
+def _http_rule(name: str, relation: str, other: str) -> Callable[[Mapping[str, Any]], Iterator[Issue]]:
+    """A rule for two numbers of ``[http]``; ``name`` is the one that is reported."""
+
+    def rule(data: Mapping[str, Any]) -> Iterator[Issue]:
+        if not _RELATIONS[relation](data["http"][name], data["http"][other]):
+            message = f"http.{name} must {relation} http.{other}. Change one of the two."
+            yield Issue("bad_value", f"http.{name}", None, message)
+
+    return rule
+
+
+def _list_rule(name: str) -> Callable[[Mapping[str, Any]], Iterator[Issue]]:
+    """A rule for a list of ``[recorder]``: it holds something, and nothing twice."""
+
+    def rule(data: Mapping[str, Any]) -> Iterator[Issue]:
+        value = data["recorder"][name]
+        if not value or len(set(value)) < len(value):
+            wrong = "names something twice" if value else "is empty"
+            message = f"recorder.{name} {wrong}. Write each name once, and at least one."
+            yield Issue("bad_value", f"recorder.{name}", None, message)
+
+    return rule
+
+
 def _mode_doc(modes: tuple[str, ...]) -> str:
     """Describe the key ``mode``, with the modes that this release runs."""
     *first, last = modes
@@ -132,9 +162,82 @@ SCHEMA = Schema(
             n_jobs=Key("int", "Number of parallel workers; the results do not depend on it", minimum=1),
             seed=Key("int", "Seed of the random numbers", minimum=0),
         ),
+        http=_frozen(
+            requests_per_second=Key("float", "Requests per second to one provider at most", minimum=0.1, maximum=20),
+            connect_timeout_s=Key(
+                "float", "Seconds for a connect, for the TLS handshake and for each sending", minimum=1, maximum=60
+            ),
+            read_timeout_s=Key("float", "Seconds without a byte of an answer", minimum=1, maximum=300),
+            request_max_s=Key("float", "Seconds for one try in all; above read_timeout_s", maximum=3600),
+            max_body_mb=Key("int", "Largest answer, unpacked, in MiB", minimum=1, maximum=2048),
+            retries=Key("int", "Further tries after a server error or a broken connection", minimum=0, maximum=10),
+            backoff_s=Key(
+                "float",
+                "Seconds before the first further try, doubled for each next one, up to max_wait_s",
+                minimum=0.1,
+                maximum=60,
+            ),
+            rate_limit_wait_s=Key(
+                "float",
+                "Seconds after a 429 or 418 that does not say how long; not above max_wait_s",
+                minimum=1,
+                maximum=600,
+            ),
+            rate_limit_tries=Key("int", "Calls that end in a 429 or 418 before a gap", minimum=1, maximum=10),
+            max_wait_s=Key(
+                "float", "Seconds; a longer wait that a venue asks for is a gap at once", minimum=1, maximum=3600
+            ),
+            max_hold_s=Key(
+                "float",
+                "Seconds; a longer wait that a venue asks for is held for this time only; not below max_wait_s",
+                maximum=604800,
+            ),
+            clock_warn_s=Key(
+                "float",
+                "Seconds that our clock may differ from the time in an answer before a warning",
+                minimum=1,
+                maximum=3600,
+            ),
+        ),
+        recorder=_frozen(
+            option_assets=Key("list[str]", "Coins whose options are recorded and fetched", choices=("BTC", "ETH")),
+            option_settlements=Key(
+                "list[str]",
+                "Which of these options: those settled in the coin, in USDC or both; what is not recorded is lost",
+                choices=("coin", "usdc"),
+            ),
+            min_free_gb=Key(
+                "float",
+                "GB (10^9 bytes) that stay free on the disk; below it nothing is recorded or fetched",
+                minimum=0,
+            ),
+            estimate_days=Key(
+                "int", "Whole days with data that `data fetch` loads before it says how much the rest needs", minimum=1
+            ),
+            max_failed_days=Key(
+                "int", "Whole days in a row without an answer for one scope after which `data fetch` stops", minimum=1
+            ),
+        ),
     ),
-    named=_frozen(),
-    rules=(_available_mode,),
+    named=_frozen(
+        providers=_frozen(
+            binance=_frozen(
+                enabled=Key("bool", "Use the public data of Binance: instruments and venue status", protected=True)
+            ),
+            deribit=_frozen(
+                enabled=Key("bool", "Use the public data of Deribit: option chain and option trades", protected=True),
+                accept_terms=Key("date", "The day on which you read and accepted the terms of Deribit", protected=True),
+            ),
+        )
+    ),
+    rules=(
+        _available_mode,
+        _http_rule("request_max_s", "be above", "read_timeout_s"),
+        _http_rule("rate_limit_wait_s", "not be above", "max_wait_s"),
+        _http_rule("max_hold_s", "not be below", "max_wait_s"),
+        _list_rule("option_assets"),
+        _list_rule("option_settlements"),
+    ),
 )
 
 

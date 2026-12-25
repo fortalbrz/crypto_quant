@@ -2,8 +2,8 @@
 
 Every command of `crypto-quant`, with examples for bash. The guide has two parts:
 
-- [Works today](#works-today): the commands that exist. They write and check one configuration file, and they list and test the
-  data providers. Every example of this part was run, and the output is real.
+- [Works today](#works-today): the commands that exist. They write and check one configuration file, list and test the data providers,
+  and load and show data. Every example of this part was run, and the output is real.
 - [Planned](#planned): what later milestones will add. Nothing of that part can be run yet.
 
 Other guides: [the quickstart](quickstart.md), with the installation, the first configuration and the accounts;
@@ -30,7 +30,8 @@ Other guides: [the quickstart](quickstart.md), with the installation, the first 
   - Commands: [`--version` and `--help`](#--version-and---help), [`init`](#init), [`init --defaults`](#init---defaults),
     [`config show`](#config-show), [`config diff`](#config-diff), [`config profile`](#config-profile), [`doctor`](#doctor),
     [`doctor --check`](#doctor---check), [`doctor --json`](#doctor---json),
-    [`providers list`](#providers-list), [`providers test`](#providers-test), [`test providers`](#test-providers)
+    [`providers list`](#providers-list), [`providers test`](#providers-test), [`test providers`](#test-providers),
+    [`data fetch`](#data-fetch), [`data status`](#data-status), [`data gaps`](#data-gaps), [`data licences`](#data-licences)
   - [Common problems](#common-problems)
   - [Use in a shell script](#use-in-a-shell-script), [use in CI](#use-in-ci)
 - [Planned](#planned): [M0c](#m0c-recorder-and-first-real-data),
@@ -55,6 +56,10 @@ Other guides: [the quickstart](quickstart.md), with the installation, the first 
 | `providers list` | lists the data providers and what your file says about them | no (1) | no (1) |
 | `providers test [NAME]` | runs the contract checks of the data providers | no (1) | no (1) |
 | `test providers [NAME]` | the same command under another name | no (1) | no (1) |
+| `data fetch` | loads the past of a table | yes, in the store | no (1) |
+| `data status` | shows what is stored | no (1) | no (1) |
+| `data gaps` | lists what did not come | no (1) | no (1) |
+| `data licences` | lists what each source allows | no (1) | no (1) |
 
 (1) In a terminal, and only when the file is missing, they offer to run `init`. See
 [In a terminal and in a script](#in-a-terminal-and-in-a-script).
@@ -94,7 +99,7 @@ With `--directory`, uv first goes to the checkout, and `./config.toml` is then t
 
 ### Which configuration file is used
 
-`init`, `config show`, `config diff`, `doctor` and the commands for providers work with one TOML file. The first of these that is given names it:
+`init`, `config show`, `config diff`, `doctor` and the commands for providers and data work with one TOML file. The first of these that is given names it:
 
 1. the option `--config PATH`;
 2. the environment variable `CRYPTO_QUANT_CONFIG`, when it is not empty;
@@ -146,12 +151,12 @@ a chat. No command prints the value of a variable.
 | Code | Meaning | Returned today by |
 |---|---|---|
 | 0 | done | every command |
-| 1 | not done, or a problem found | `init`: you did not agree, or the input ended. `doctor`: a check of the machine found a problem. `providers test`: a check failed, or a provider could not be built. Any command: an unexpected error |
-| 2 | wrong use | an unknown command or option; a group such as `crypto-quant config` without a command, which prints the help; `providers test`: no provider of that name |
-| 3 | configuration | the file is missing, unreadable or wrong, or its `.env` cannot be read; `doctor` left the file wrong; `init`: the folder does not exist; `providers test NAME`: your file does not allow that provider |
-| 5 | something is in the way | `init`: a file, folder or link is already at the path |
+| 1 | not done, or a problem found | `init`: you did not agree, or the input ended. `doctor`: a check of the machine found a problem. `providers test`: a check failed, or a provider could not be built. `data ...`: the disk refused. Any command: an unexpected error |
+| 2 | wrong use | an unknown command or option; a group such as `crypto-quant config` without a command, which prints the help; `providers test`: no provider of that name; `data fetch`: no such source or table, a wrong day, or a download that was begun and no `--resume` |
+| 3 | configuration | the file is missing, unreadable or wrong, or its `.env` cannot be read; `doctor` left the file wrong; `init`: the folder does not exist; `providers test NAME` and `data fetch`: your file does not allow that provider |
+| 4 | done, with gaps | `data fetch`: a part of the data did not come |
+| 5 | something is in the way | `init`: a file, folder or link is already at the path. `data fetch`: too little free space |
 
-- Code 4 is reserved for planned commands. No command returns it today.
 - `config diff` returns 0 also when it finds differences.
 - `doctor` returns 0 also with a line `warn`. Only a line `problem` gives code 1.
 - When uv itself cannot start the program, it returns its own code: 2 for a program that it does not find.
@@ -171,7 +176,8 @@ In PowerShell, write `$LASTEXITCODE` instead of `echo $?`.
 |---|---|---|
 | `init` | asks | asks too, and reads the answers from standard input; when the input ends, it writes nothing (exit code 1) |
 | `doctor` with a wrong file | shows the change and asks | lists what it can repair, writes nothing (exit code 3) |
-| `config show`, `config diff`, `doctor` and the commands for providers, without a file | offer to run `init`, then go on | error, exit code 3 |
+| `doctor` with a right file that lacks an optional table of the profile | offers to add it, switched off, and asks | lists it, writes nothing (exit code 0) |
+| `config show`, `config diff`, `doctor` and the commands for providers and data, without a file | offer to run `init`, then go on | error, exit code 3 |
 | tables | drawn with lines | Markdown |
 | colour | yes | no |
 
@@ -196,7 +202,7 @@ wrong use and the warning about `CRYPTO_QUANT_LIVE_ACCOUNT` in `.env` go to stan
 
 ### JSON output
 
-`config show`, `config diff`, `doctor` and the commands for providers have the option `--json`. They then print one JSON document to standard output, with
+`config show`, `config diff`, `doctor` and the commands for providers and data have the option `--json`. They then print one JSON document to standard output, with
 two spaces of indent and only ASCII characters.
 
 | Command | Document |
@@ -206,6 +212,10 @@ two spaces of indent and only ASCII characters.
 | `doctor --json` | `{"issues": [...], "findings": [...]}`; see [`doctor --json`](#doctor---json) |
 | `providers list --json` | `{name: {"tables": [...], "enabled": true, "terms": ..., "network": false}}` |
 | `providers test --json` | `{name: [{"name": check, "passed": true, "detail": ""}]}` |
+| `data fetch --json` | see [`data fetch`](#data-fetch) |
+| `data status --json` | `{table: {"rows": 0, "first": null, "last": null, "bytes": 0, "unreadable_footers": []}}` |
+| `data gaps --json` | `[{"item": ..., "venue": ..., "scope": ..., "start": ..., "end": ..., "reason": ..., "detail": ..., "asked_at": ...}]` |
+| `data licences --json` | `[{"source": ..., "storage": ..., "retention": ..., "automated": true, "stored": false, "terms": ...}]`; `stored` can be `null` |
 
 **Look at the exit code before you read the document.** With exit code 3, `config show --json` and `config diff --json` print
 no document: standard output is empty and the message is on standard error. `doctor --json` does print a document for a file that
@@ -281,6 +291,11 @@ What do you want to do (study, paper or live) [paper]:
 Folder of the stored data; a relative path starts at the folder of this file [data/store]:
 Where arrays are computed: cpu or cuda (NVIDIA GPU) [cpu]:
 Number of parallel workers; the results do not depend on it [1]:
+Binance is on in this file. Using its data means accepting its terms; read them:
+  https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf
+  https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md
+Deribit is off. To use it, read its terms and type the date in [providers.deribit] yourself:
+  https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE
 the file:
 # crypto-quant, profile paper-free: paper trading with free data, no key and no account.
 ...
@@ -295,6 +310,8 @@ next: crypto-quant doctor
 - `live` is explained and not accepted: this version cannot send any order.
 - With the answer `cuda`, the last lines name the extra to install:
   ``this setup needs the extra gpu: in the source checkout, run `uv sync --inexact --extra gpu` ``.
+- Before it writes, `init` shows the addresses of the terms of Binance, whose public data the file switches on. To use it is to
+  accept them. It shows the address of the terms of Deribit too, which ships off: only you type the date.
 - It never overwrites a file and creates no folder. The folder of the data is not created either.
 - With `n`, with Ctrl+C or when the input ends, it says `nothing was written`.
 
@@ -328,6 +345,11 @@ uv run crypto-quant init --defaults
 
 ```
 file: .../config.toml
+Binance is on in this file. Using its data means accepting its terms; read them:
+  https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf
+  https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md
+Deribit is off. To use it, read its terms and type the date in [providers.deribit] yourself:
+  https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE
 written: .../config.toml
 next: crypto-quant doctor
 ```
@@ -350,7 +372,7 @@ error: there is no folder .../nofolder; init creates none. Create it first.
 
 ### config show
 
-Shows every value of your file. The file must be valid.
+Shows every value of your file, and between which numbers it must lie. The file must be valid.
 
 | Option | Meaning |
 |---|---|
@@ -365,15 +387,35 @@ uv run crypto-quant config show
 ```
 file: .../config.toml
 
-| key                | value        |
-|--------------------|--------------|
-| config_version     | 1            |
-| mode               | "paper"      |
-| paths.store        | "data/store" |
-| paths.extra_stores | []           |
-| compute.device     | "cpu"        |
-| compute.n_jobs     | 1            |
-| compute.seed       | 20260101     |
+| key                            | value            | bound                    |
+|--------------------------------|------------------|--------------------------|
+| config_version                 | 1                |                          |
+| mode                           | "paper"          |                          |
+| paths.store                    | "data/store"     |                          |
+| paths.extra_stores             | []               |                          |
+| compute.device                 | "cpu"            |                          |
+| compute.n_jobs                 | 1                | at least 1               |
+| compute.seed                   | 20260101         | at least 0               |
+| http.requests_per_second       | 5                | at least 0.1, at most 20 |
+| http.connect_timeout_s         | 5                | at least 1, at most 60   |
+| http.read_timeout_s            | 60               | at least 1, at most 300  |
+| http.request_max_s             | 300              | at most 3600             |
+| http.max_body_mb               | 256              | at least 1, at most 2048 |
+| http.retries                   | 3                | at least 0, at most 10   |
+| http.backoff_s                 | 1                | at least 0.1, at most 60 |
+| http.rate_limit_wait_s         | 10               | at least 1, at most 600  |
+| http.rate_limit_tries          | 5                | at least 1, at most 10   |
+| http.max_wait_s                | 120              | at least 1, at most 3600 |
+| http.max_hold_s                | 86400            | at most 604800           |
+| http.clock_warn_s              | 60               | at least 1, at most 3600 |
+| recorder.option_assets         | ["BTC", "ETH"]   |                          |
+| recorder.option_settlements    | ["coin", "usdc"] |                          |
+| recorder.min_free_gb           | 5                | at least 0               |
+| recorder.estimate_days         | 7                | at least 1               |
+| recorder.max_failed_days       | 3                | at least 1               |
+| providers.binance.enabled      | true             |                          |
+| providers.deribit.enabled      | false            |                          |
+| providers.deribit.accept_terms | ""               |                          |
 ```
 
 ```bash
@@ -394,10 +436,50 @@ uv run crypto-quant config show --json
       "device": "cpu",
       "n_jobs": 1,
       "seed": 20260101
+    },
+    "http": {
+      "requests_per_second": 5,
+      "connect_timeout_s": 5,
+      "read_timeout_s": 60,
+      "request_max_s": 300,
+      "max_body_mb": 256,
+      "retries": 3,
+      "backoff_s": 1,
+      "rate_limit_wait_s": 10,
+      "rate_limit_tries": 5,
+      "max_wait_s": 120,
+      "max_hold_s": 86400,
+      "clock_warn_s": 60
+    },
+    "recorder": {
+      "option_assets": [
+        "BTC",
+        "ETH"
+      ],
+      "option_settlements": [
+        "coin",
+        "usdc"
+      ],
+      "min_free_gb": 5,
+      "estimate_days": 7,
+      "max_failed_days": 3
+    },
+    "providers": {
+      "binance": {
+        "enabled": true
+      },
+      "deribit": {
+        "enabled": false,
+        "accept_terms": ""
+      }
     }
   }
 }
 ```
+
+The column `bound` is empty for a key that takes no number or any number. A rule between two keys, such as `http.request_max_s` above
+`http.read_timeout_s`, is not in it: the comments of the file and the [configuration reference](configuration.md) say it. The keys of an
+installed plugin show their bounds too. `--json` has no bounds.
 
 The values are those of the TOML file. Variables of the environment and of `.env` are not shown.
 
@@ -514,12 +596,15 @@ doctor can repair:
   line 13: renamed sede to seed
 --- .../config.toml
 +++ repaired
-@@ -10,4 +10,4 @@
+@@ -10,7 +10,7 @@
  [compute]
  device = "cpu"                          # cpu | cuda
  n_jobs = 1
 -sede = 20260101
 +seed = 20260101
+ 
+ [http]                                  # every request that we send ourselves; a venue that allows less gets less
+ requests_per_second = 5                 # to one provider; 0.1 to 20
 Write these changes? [y/N]: y
 written; the old file is .../config.toml.bak-20261224-215128
 the file and its backup take the access rights of the folder, not those of the old file
@@ -533,6 +618,9 @@ backup.
 **What it repairs:** a misspelled key with one clear match; a number in quotes; a missing key or table, with the value of the
 profile. Comments and order stay.
 
+**What it offers:** an optional table of the profile that your file lacks, such as `[providers.<name>]`, with `enabled = false`.
+A file without it is valid: when nothing else is wrong, a no, `--check` or a script leaves the exit code 0.
+
 **What it leaves to you**, under `you have to decide:`: a name that it does not know, a value that is not allowed, and the key
 `mode`, whose value it never changes. It cannot repair a file that is not valid TOML.
 
@@ -542,7 +630,7 @@ profile. Comments and order stay.
 |---|---|---|
 | `compute` | does the device of `compute.device` work? | `problem` |
 | `store` | can a file be written where `paths.store` is or will be? | `problem` |
-| `disk` | is there at least 5 GB free there? | `warn` |
+| `disk` | are at least `[recorder] min_free_gb` GB (5 as shipped) free there? | `warn` |
 | `git` | does git track the configuration file or the `.env` beside it? | `problem`; `warn` when git gives no answer |
 | `.env` (not on Windows) | can other users read the file? | `warn` |
 | name of a variable | is each variable set that the file names? No key of this version names one | `problem` |
@@ -658,9 +746,11 @@ uv run crypto-quant providers list
 ```
 
 ```
-| name      | tables                                                                                 | enabled | terms      | network |
-|-----------|----------------------------------------------------------------------------------------|---------|------------|---------|
-| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed | no      |
+| name      | tables                                                                                 | enabled | terms        | network |
+|-----------|----------------------------------------------------------------------------------------|---------|--------------|---------|
+| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed   | no      |
+| binance   | instruments, venue_status                                                              | yes     | not needed   | yes     |
+| deribit   | option_quotes, trades                                                                  | no      | not accepted | yes     |
 ```
 
 - `enabled`: `yes` for a provider that needs no table, or whose table says `enabled = true`.
@@ -668,6 +758,9 @@ uv run crypto-quant providers list
   `not accepted`. Only you write the date in `accept_terms`.
 - `network`: whether it uses the network.
 - `synthetic` is an invented market. It needs no network and no table in your file.
+- `binance` gives the public instruments and status of Binance, without a key. The shipped file switches it on.
+- `deribit` gives option chains and option trades, without a key. It ships off: read its terms, then write `enabled = true` and the
+  date in `accept_terms` yourself.
 - A broken plugin is listed with `enabled` `no`, and standard error says why, also when your file names it. The others are not affected. When nothing is known of
   it, its terms count as `not accepted` and it counts as using the network.
 
@@ -691,6 +784,24 @@ uv run crypto-quant providers list --json
     "enabled": true,
     "terms": "not needed",
     "network": false
+  },
+  "binance": {
+    "tables": [
+      "instruments",
+      "venue_status"
+    ],
+    "enabled": true,
+    "terms": "not needed",
+    "network": true
+  },
+  "deribit": {
+    "tables": [
+      "option_quotes",
+      "trades"
+    ],
+    "enabled": false,
+    "terms": "not accepted",
+    "network": true
   }
 }
 ```
@@ -700,7 +811,8 @@ uv run crypto-quant providers list --json
 ### providers test
 
 Runs the [contract checks](sdk.md#crypto_quanttestingdata) that every data provider has to pass. Without a name it tests each
-provider that your file allows, and names the others with the reason.
+provider that your file allows, and names the others with the reason. With the shipped file that includes `binance`, which is
+asked over the network.
 
 | Option | Meaning |
 |---|---|
@@ -776,8 +888,9 @@ uv run crypto-quant providers test synthetic
   ok       venue_status.order_of_times
   ok       venue_status.gap_is_reported
   ok       venue_status.source_named
+  ok       source.name
   ok       source.licence_record
-synthetic: all 64 checks passed
+synthetic: all 65 checks passed
 ```
 
 - A check is named `<table>.<check>`. A line `problem` says what was asked, what was found and what is expected.
@@ -797,7 +910,7 @@ uv run crypto-quant providers test binanse
 ```
 
 ```
-error: there is no provider 'binanse'; known: synthetic.
+error: there is no provider 'binanse'; known: binance, deribit, synthetic.
 ```
 
 **Exit codes:** 0 every check passed; 1 a check failed or a provider could not be built; 2 no provider of that name; 3 the
@@ -813,6 +926,257 @@ uv run crypto-quant test providers synthetic --json
 
 **Exit codes:** 0 every check passed; 1 a check failed or a provider could not be built; 2 no provider of that name; 3 the
 configuration file is missing or wrong, or it does not allow the provider that you name.
+
+### data fetch
+
+Loads the past of a table and stores it, one day after the other, the oldest first. Today that table is `trades`, the trades of the
+options of Deribit.
+
+**Start it once, as soon as you have accepted the terms**: the venue keeps only a certain past, so the oldest day is lost every day.
+How long the first run takes is not known before it: it depends on the number of trades and on `[http] requests_per_second`. You can
+stop it at any moment, with Ctrl+C too, and go on with `--resume`. It may run beside the recorder, when that comes.
+
+| Option | Meaning |
+|---|---|
+| `--source NAME` | the provider: `deribit`; needed |
+| `--table NAME` | the table: `trades`; needed |
+| `--start DAY` | the first day, as `YYYY-MM-DD`, in UTC, before today; needed |
+| `--resume` | go on with a download that was begun |
+| `--dry-run` | print the missing days and ask the source for nothing |
+| `--config PATH` | the configuration file |
+| `--json` | print one JSON document |
+| `--help` | show the help |
+
+There is no option for the end: it loads up to now. What it loads is in `[recorder]` of your file: each coin of `option_assets` with each
+settlement of `option_settlements` is one **scope**, such as `BTC` or `BTC_USDC`. In all output, one day counts once for each scope.
+
+The output below comes from an invented source with a few trades, on a day in January. `--dry-run` works before you accept the terms and
+says what is still to be done:
+
+```bash
+uv run crypto-quant data fetch --source deribit --table trades --start 2026-01-05 --dry-run
+```
+
+```
+| scope    | missing from              | to                        |
+|----------|---------------------------|---------------------------|
+| BTC      | 2026-01-05T00:00:00+00:00 | 2026-01-08T20:00:00+00:00 |
+| BTC_USDC | 2026-01-05T00:00:00+00:00 | 2026-01-08T20:00:00+00:00 |
+| ETH      | 2026-01-05T00:00:00+00:00 | 2026-01-08T20:00:00+00:00 |
+| ETH_USDC | 2026-01-05T00:00:00+00:00 | 2026-01-08T20:00:00+00:00 |
+
+BTC: 4 days are missing, whole or in part
+BTC_USDC: 4 days are missing, whole or in part
+ETH: 4 days are missing, whole or in part
+ETH_USDC: 4 days are missing, whole or in part
+nothing was asked for
+still to be done: deribit is off: write enabled = true in [providers.deribit] of .../config.toml. Only you may accept terms: read them and type the date yourself.
+to load them: crypto-quant data fetch --source deribit --table trades --start 2026-01-05
+```
+
+Without it, the days are loaded:
+
+```bash
+uv run crypto-quant data fetch --source deribit --table trades --start 2026-01-05
+```
+
+```
+deribit is asked over the network
+stored: 26 rows, 124706 bytes
+days: 16 asked, 0 left; a day counts once for each scope
+ETH_USDC: the data begins on 2026-01-07; the venue gave no trade before it
+gaps: 3; `crypto-quant data gaps` lists them, those that touch as one
+```
+
+- Each day is stored and recorded before the next one is asked for. A stop loses at most the day that was being loaded.
+- A day that the source did not answer, and a day for which it has no trade at all, is a **gap**. The run goes on, and ends with exit code 4.
+  [`data gaps`](#data-gaps) shows each with its reason, and `--resume` asks for it again.
+- A day on which only other coins traded is no gap: it is done, with 0 rows. Deribit answers for all options settled in USDC together, so
+  this happens for `BTC_USDC` and `ETH_USDC`.
+- **The last 8 hours are stored and never counted as done**, because Deribit may publish a block trade that late. `--resume` asks for them
+  again. A failure in these hours counts in the line `gaps:` and is not in `data gaps`.
+- After `[recorder] max_failed_days` days in a row without an answer for one scope, the run stops with exit code 4 and names the scope and
+  the days. Only a day that was asked whole counts, and only neighbours in the calendar are in a row. So an old gap of a part of a day that
+  the source can never fill is asked again by each `--resume`, and does not stop it. The days that were not asked for stay missing, without
+  a gap. When it stops, try later, choose a later `--start`, or raise the key.
+- **Keep the clock of your machine right.** When it is ahead of that of Deribit by more than `[http] clock_warn_s`, the last 8 hours are those
+  before the time of the venue, and all after them is a gap `empty`, so nothing is called done too early. The gap is in `data gaps`; it counts
+  in the line `gaps:` when the clock is an hour or more ahead.
+- On a terminal, standard error shows how many days are done.
+- The history of Deribit holds about two years for options settled in the coin; for those in USDC it is not known yet. When the data of a
+  scope begins later than `--start`, one of the last lines names the day. It is said only when the source answered for every day from
+  `--start` to that one, with a gap `empty` or with trades of other coins alone, and no earlier run stored a trade from before it.
+
+**A second start** of the same period needs `--resume`, so that nobody loads it twice by mistake:
+
+```
+error: this download was begun before; to go on with it, add --resume: crypto-quant data fetch --source deribit --table trades --start 2026-01-05 --resume
+```
+
+A download counts as begun when something is recorded for its first day. What the recorder stored on later days does not count: those
+stretches are skipped. For a period of a few days, the recorder can have recorded the first day; then write `--resume` too.
+
+**The size.** After the first `[recorder] estimate_days` days that were loaded whole and have data, the program says once how much this run
+needs. When less than `[recorder] min_free_gb` would stay free, it stops with exit code 5, and what it loaded is kept. Each scope is measured
+for itself; one without a whole day yet counts like the largest of the others. Parts of days, as at the start of a `--resume`, are loaded and
+not measured. A run without that many whole days says nothing:
+
+```
+deribit is asked over the network
+this download needs about 0.1 GB; 4.9 GB would stay free, and at least 5 GB must ([recorder] min_free_gb)
+measured on the oldest 2 days that were loaded whole and have data: a scope whose data begins later is not in it. The free space is looked at again before each day
+stored: 10 rows, 52447 bytes
+days: 8 asked, 8 left; a day counts once for each scope
+gaps: 3; `crypto-quant data gaps` lists them, those that touch as one
+refused: after this download, less than [recorder] min_free_gb would stay free
+to go on: crypto-quant data fetch --source deribit --table trades --start 2026-01-05 --resume
+```
+
+The free space is also asked before each day. When it is below `min_free_gb`, nothing more is asked of the source, the rest is recorded as a
+gap `disk`, and the exit code is 5. Make room, then use the command of the last line.
+
+While the source is off, or its terms are not accepted, nothing is asked of it:
+
+```
+error: deribit is off: write enabled = true in [providers.deribit] of .../config.toml. Only you may accept terms: read them and type the date yourself.
+```
+
+With `--json`, the document has `rows`, `bytes`, `gaps`, `days_done`, `days_left`, `stopped` (`""`, `"estimate"`, `"disk"` or `"failures"`),
+`first_rows` (the first trade of each scope that this run got), `failed_days` (after `"failures"`, the scope with its first and last day
+without an answer), `data_begins`, `estimate` (or `null`) and `continue`, the command that goes on (or `null`). With `--dry-run` it is `{"scopes": {name: {"days": 4, "missing": [...]}}, "to_do": ..., "command": ...}`.
+
+**Exit codes:** 0 everything was loaded; 1 the disk refused, or the code of the source failed; 2 wrong use: no such source or table, a day that is none, is today or lies in
+the future, or a download that was begun and no `--resume`; 3 the configuration, also terms that are not accepted; 4 with gaps, or the
+source stopped answering; 5 too little free space.
+
+### data status
+
+Shows what is stored: rows, first and last day, and bytes of each table, with those of `paths.extra_stores`.
+
+| Option | Meaning |
+|---|---|
+| `--config PATH` | the configuration file |
+| `--json` | print one JSON document |
+| `--help` | show the help |
+
+```bash
+uv run crypto-quant data status
+```
+
+```
+| table     | rows | first day  | last day   | bytes | unreadable footers |
+|-----------|------|------------|------------|-------|--------------------|
+| trades    |   26 | 2026-01-05 | 2026-01-08 | 85347 |                  0 |
+| downloads |   16 | 2026-01-08 | 2026-01-08 | 39359 |                  0 |
+| coverage  |   16 | 2026-01-05 | 2026-01-08 | 52839 |                  0 |
+
+rows: a row that was stored twice counts twice; when it is read, it comes once
+unreadable footers: only the end of each file was read; other damage shows when the rows are read
+```
+
+- It reads only the end of each file, but it opens every file, so it takes longer with their number. `data fetch` adds two to four files for
+  each day of each scope: 200 days of four scopes, about 2,400 files, took 9 seconds on one machine.
+- **It is not a full check**: a file whose end is sound can be damaged before it. Such a file is found, skipped and logged when the rows are
+  read.
+- `first day` and `last day` are those of the time column of the table; for `downloads`, that is when it was fetched.
+- A file with an unreadable end is counted in `bytes`, not in `rows`, and named below the table. Move it away.
+- `trades` holds the rows, `downloads` one row for each answer of a source, and `coverage` what was asked for.
+- With `--json`, the tables without a file are there too, with 0 rows: `{name: {"rows", "first", "last", "bytes", "unreadable_footers"}}`.
+
+**Exit codes:** 0 done, also for an empty store; 1 a file or folder cannot be read now; 3 the configuration file is missing or wrong.
+
+### data gaps
+
+Lists what was asked for, did not come and is not done since, with the reason.
+
+| Option | Meaning |
+|---|---|
+| `--item NAME` | only this item, such as `option_trades` |
+| `--config PATH` | the configuration file |
+| `--json` | print one JSON document |
+| `--help` | show the help |
+
+```bash
+uv run crypto-quant data gaps
+```
+
+```
+| item          | venue   | scope    | start                     | end                       | reason | detail            | asked_at                  |
+|---------------|---------|----------|---------------------------|---------------------------|--------|-------------------|---------------------------|
+| option_trades | deribit | BTC_USDC | 2026-01-06T00:00:00+00:00 | 2026-01-07T00:00:00+00:00 | error  | error: status 500 | 2026-01-08T20:00:00+00:00 |
+| option_trades | deribit | ETH_USDC | 2026-01-05T00:00:00+00:00 | 2026-01-07T00:00:00+00:00 | empty  | empty: no trade   | 2026-01-08T20:00:00+00:00 |
+```
+
+- `reason` is one of `empty` (the source has nothing there), `error`, `rate_limit`, `geo` (it refuses your country), `terms`, `retired` (the source was
+  switched off), `missed` and `disk` (too little free space).
+- Gaps that touch, of one run and with the same reason, are one line.
+- `empty` can be right: before the first trade of a coin there is nothing. It stays a gap, because nobody can tell it from data that was lost.
+- What was never asked for is not in this list. `data fetch --dry-run` shows it.
+
+```bash
+uv run crypto-quant data gaps --item option_trades --json
+```
+
+```
+[
+  {
+    "item": "option_trades",
+    "venue": "deribit",
+    "scope": "BTC_USDC",
+    "start": "2026-01-06T00:00:00+00:00",
+    "end": "2026-01-07T00:00:00+00:00",
+    "reason": "error",
+    "detail": "error: status 500",
+    "asked_at": "2026-01-08T20:00:00+00:00"
+  },
+  {
+    "item": "option_trades",
+    "venue": "deribit",
+    "scope": "ETH_USDC",
+    "start": "2026-01-05T00:00:00+00:00",
+    "end": "2026-01-07T00:00:00+00:00",
+    "reason": "empty",
+    "detail": "empty: no trade",
+    "asked_at": "2026-01-08T20:00:00+00:00"
+  }
+]
+```
+
+**Exit codes:** 0 done, also when there are gaps; 1 a file or folder cannot be read now; 3 the configuration file is missing or wrong.
+
+### data licences
+
+Lists what each source allows, and which of them have rows in your store: when you close an account, `retention` says what you must delete.
+
+| Option | Meaning |
+|---|---|
+| `--config PATH` | the configuration file |
+| `--json` | print one JSON document |
+| `--help` | show the help |
+
+```bash
+uv run crypto-quant data licences
+```
+
+```
+| source          | storage | retention | automated | stored | terms                                                                                                                               |
+|-----------------|---------|-----------|-----------|--------|-------------------------------------------------------------------------------------------------------------------------------------|
+| synthetic:world | allowed | perpetual | yes       | no     | https://github.com/fortalbrz/crypto_quant/blob/main/LICENSE                                                                         |
+| binance:rest    | local   | unknown   | yes       | no     | https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf |
+| binance:archive | local   | unknown   | yes       | no     | https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md                                                  |
+| deribit:rest    | local   | unknown   | yes       | yes    | https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE                          |
+
+stored: whether the store holds rows of the venue, from whichever of its sources
+```
+
+- `storage`: `allowed`, `local` (keep it on your own machines) or `none`.
+- `retention`: `perpetual`, `while_account_open`, `delete_on_cancel` or `unknown`. `unknown` means that the terms do not say it, or that we did not find it: read them.
+- `automated`: whether the terms, as we read them, allow a program to fetch the data. This is not legal advice.
+- `stored` looks at the venue and not at the source: both sources of Binance give the same answer. For a plugin it can be `not known`, because
+  its venue may have another name.
+- A plugin that cannot be read is named on standard error, and the exit code stays 0.
+
+**Exit codes:** 0 done; 1 a folder cannot be read now; 3 the configuration file is missing or wrong.
 
 ### Common problems
 
@@ -1043,29 +1407,17 @@ venues, limits and alerts, and `doctor` will bring an older file up to date. `do
 |---|---|
 | `record` | take one snapshot of each item of `[recorder]` that is due, store it, and end; a timer calls it every hour |
 | `schedule [--kind ...]` | print the timer for `systemd`, `cron` or `windows`; it installs nothing |
-| `data fetch` | download the past of one table |
-| `data status` | show rows, first and last day, bytes and unreadable files of each table |
-| `data gaps` | list what is missing, with the reason |
-| `data licences` | list what you must delete when an account is closed |
 
-Options of `data fetch`: `--source`, `--table`, `--start`; `--resume` continues an earlier start; `--dry-run` prints the missing
-days and asks for nothing.
+`data fetch`, `data status`, `data gaps` and `data licences` [work today](#data-fetch).
 
 ```text
 planned: M0c - not available yet
 crypto-quant record
 crypto-quant schedule --kind systemd
-crypto-quant data fetch --source deribit --table trades --start 2025-01-01 --dry-run
-crypto-quant data fetch --source deribit --table trades --start 2025-01-01
-crypto-quant data fetch --source deribit --table trades --start 2025-01-01 --resume
-crypto-quant data status
-crypto-quant data gaps --json
-crypto-quant data licences
 ```
 
 - The recorder has no item in the shipped file: you choose them.
 - [Deribit](quickstart.md#deribit) stays off until **you** accept its terms.
-- `data fetch` first loads one week, prints the expected size, and refuses (exit code 5) when the disk would become too full.
 - Exit codes of `record` in the plan: 0 all due items done, 4 some failed or were missed, 1 nothing done or no room on the disk,
   3 configuration.
 

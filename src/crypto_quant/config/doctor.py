@@ -87,7 +87,8 @@ def repair(text: str, schema: Schema, profile: str) -> Repair:
     """Repair what can be repaired without a decision of the user.
 
     In this order: rename a misspelled key, take the quotes from a number or bool, add a missing key or table with
-    the value and comment of the profile, bring an old version up to date.
+    the value and comment of the profile, offer each named table of the profile that is absent, bring an old version
+    up to date. A named table, and a missing ``enabled`` in one, is added with ``enabled = false``.
 
     Args:
         text: The file, without a byte order mark.
@@ -286,7 +287,8 @@ def _replace_file(target: Path, data: bytes) -> None:
 def _fix(text: str, schema: Schema, profile: str, changes: list[Change]) -> str:
     text = _rename(text, schema, changes)
     text = _convert(text, schema, changes)
-    return _add(text, schema, profile, changes)
+    text = _add(text, schema, profile, changes)
+    return _offer(text, schema, profile, changes)
 
 
 def _rename(text: str, schema: Schema, changes: list[Change]) -> str:
@@ -395,12 +397,53 @@ def _add(text: str, schema: Schema, profile: str, changes: list[Change]) -> str:
         if block is None or at is None:  # not in the profile, or a table without a header of its own
             continue
         expected = tomllib.loads(text)
-        _table(expected, table)[parts[-1]] = _table(shipped, table)[parts[-1]]
+        value = _table(shipped, table)[parts[-1]]
+        if parts[0] in schema.named and parts[-1] == "enabled":  # doctor switches no source on
+            block, value = _switched_off(block), False
+        _table(expected, table)[parts[-1]] = value
         candidate = _join(_insert(lines, at, block))
         if _holds(candidate, expected):
             text = candidate
             changes.append(Change(issue.path, None, what))
     return text
+
+
+def _offer(text: str, schema: Schema, profile: str, changes: list[Change]) -> str:
+    """Add, switched off, each named table that the profile has and the file does not.
+
+    Such a table may be absent, so the file is valid without it (design 13.1).
+    """
+    data = tomllib.loads(text)
+    if data.get("config_version") != schema.version:  # a newer file is left alone
+        return text
+    meant = _misspelled(validate(data, text, schema))
+    shipped = tomllib.loads(profile)
+    source = _lines(profile)
+    source_statements = _statements(source)
+    for group, entries in schema.named.items():
+        for name in entries:
+            expected = tomllib.loads(text)
+            present = expected.setdefault(group, {})
+            block = _table_block(source, source_statements, (group, name))
+            if block is None or (group,) in meant or (group, name) in meant:
+                continue
+            if not isinstance(present, dict) or name in present:
+                continue
+            table = shipped[group][name]
+            present[name] = {**table, "enabled": False} if "enabled" in table else table
+            lines = _lines(text)
+            if lines and lines[-1].strip():
+                lines.append("")
+            candidate = _join([*lines, *_switched_off(block)])
+            if _holds(candidate, expected):
+                text = candidate
+                path = join_path((group, name))
+                changes.append(Change(path, None, f"added the table [{path}], switched off"))
+    return text
+
+
+def _switched_off(lines: Sequence[str]) -> list[str]:
+    return [re.sub(r"^(\s*enabled\s*=\s*)true\b", r"\1false", line) for line in lines]
 
 
 def _upgrade(text: str, schema: Schema, changes: list[Change]) -> str:

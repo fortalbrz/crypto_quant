@@ -18,6 +18,7 @@ Order of the author, 2026-12-25. The rule stands in design 13.1, with the extrac
 | `http.rate_limit_wait_s` | number | s | `10` | 1 to 600, not above max_wait_s | 7.1 | M0c |
 | `http.rate_limit_tries` | int | calls | `5` | 1 to 10 | 7.1 | M0c |
 | `http.max_wait_s` | number | s | `120` | 1 to 3600 | 7.1 | M0c |
+| `http.max_hold_s` | number | s | `86400` | not below max_wait_s, to 604800 | 7.1 | M0c |
 | `http.clock_warn_s` | number | s | `60` | 1 to 3600 | 7.1 | M0c |
 | `recorder.option_settlements` | list[str] | how the options settle | `["coin", "usdc"]` | coin, usdc; one or both | 7.3 | M0c |
 | `recorder.option_chain_every_h` | int | h | `1` | a divisor of 24 | 7.3 | M0c |
@@ -28,6 +29,7 @@ Order of the author, 2026-12-25. The rule stands in design 13.1, with the extrac
 | `recorder.read_back_days` | int | days | `7` | at least 1 | 7.3 | M0c |
 | `recorder.first_read_h` | int | h | `24` | 1 to 24 | 7.3 | M0c |
 | `recorder.estimate_days` | int | days | `7` | at least 1 | 7.3 | M0c |
+| `recorder.max_failed_days` | int | days | `3` | at least 1 | 7.3 | M0c |
 | `recorder.start_minute` | int | minute | `2` | 0 to 59 | 7.3 | M0c |
 | `quality.funding_offset_s` | number | s | `60` | 0 to 3600 | 6.3 | M1 |
 | `quality.reference_venues` | int | venues | `2` | at least 2 | 6.4 | M1 |
@@ -134,9 +136,9 @@ config_show: a bounded key shows its bound
 |---|---|
 | constraints | "at most 5 per second" is `[http] requests_per_second`, and holds for one provider (13.1). A connector with two hosts has one `Http` for each and never asks both at the same time or in turns; one that did would share the pace between them. The venue limits stay as facts |
 | 1 | built; (b) follows as Task 1b. In its Step 3 and `Interfaces` the numbers become key names |
-| 2, 3 | factories take `(table, env, limits)`. In Task 3, 24 h (host) and 8 h (block trades) stay facts of Deribit; the 60 s of `usOut` are `[http] clock_warn_s`, the eleventh key of the table and field of `HttpLimits`, added in Task 3 with its line in `SAMPLE_TEXT` |
+| 2, 3 | factories take `(table, env, limits)`. In Task 3, 24 h (host) and 8 h (block trades) stay facts of Deribit; the 60 s of `usOut` are `[http] clock_warn_s`, the twelfth key of the table and field of `HttpLimits`, added in Task 3 with its line in `SAMPLE_TEXT` |
 | 3 and 5, options in USDC | `[recorder] option_settlements`, `["coin", "usdc"]` as shipped, decides which options `option_chain` asks for. With `usdc`, the connector also asks for `currency=USDC` and keeps the rows of the asset that was asked, two calls more in a slot for two coins; `parse_option` learns `BTC_USDC-5JAN27-100000-C`, which `test_option_name` refuses today. A factory sees only `[providers.deribit]`, so the recorder reads the key and gives it to the connector. A half that fails is a gap with a scope of its own, and the other half is stored. `option_chain(asset_id)` keeps its signature (spec of M6, 5.1). Tests: `["coin"]` makes no call for USDC; both; `["usdc"]` alone; an empty list and an unknown word are refused; one half fails |
-| 3, 4 and 5, trades in USDC | `option_settlements` decides also which trades are fetched, by the recorder and by `data fetch`. With `usdc`, one more pass with `currency=USDC`, `kind=option`; the rows of coins that are not in `option_assets` are left out without a warning for each. `trades(scope, start, end)` keeps its signature, and each half has its own scope in `coverage`, so that one done half never hides a missing one. To check while building: that the history host answers for `currency=USDC`, and from which day. If it does not, that half is a gap with its reason, and the user is told. Tests: both halves; one half fails and only that one is asked again; paging in the USDC half; a USDC option of another coin |
+| 3, 4 and 5, trades in USDC | `option_settlements` decides also which trades are fetched, by the recorder and by `data fetch`. With `usdc`, one more pass with `currency=USDC`, `kind=option`; the rows of coins that are not in `option_assets` are left out without a warning for each. `trades(scope, start, end)` keeps its signature, and each half has one scope for each coin in `coverage` (in USDC: `BTC_USDC`, `ETH_USDC`), so that one done half never hides a missing one and a coin added later is asked for. To check while building: that the history host answers for `currency=USDC`, and from which day. If it does not, that half is a gap with its reason, and the user is told. Tests: both halves; one half fails and only that one is asked again; paging in the USDC half; a USDC option of another coin |
 | 4, the back-fill of two years | the user starts it once, as soon as the date stands in `[providers.deribit]`: the oldest day is lost every day. No agent types the date. The guide says so in its first lines, and Task 8 lists it among the steps of the user |
 | 4 | `estimate_days` replaces "a week" in `fetch_trades` (argument without default) and in its tests; `[recorder]` gets `estimate_days` |
 | 5 | `Item` loses `every`: `slot(now, every)` gets it from `<item>_every_h`; `settle` stays (it follows from the 8 h). `MAX_BACK` goes: `window(last_end, now, read_back, first_read)`. New keys: four `..._every_h`, `read_back_days`, `first_read_h`. Tests: another value of each key changes the slot or the window; `option_trades_every_h = 24` and `option_chain_every_h = 5` are refused. `ping` uses the time-outs of `[http]`. `doctor` reads `min_free_gb`, `MIN_FREE_BYTES` goes |

@@ -478,7 +478,14 @@ def _licence_record(source: base.Source, today: date) -> None:
             _fail(asked, f"{family}: read_on {licence.read_on}", f"a date that is not after {today}")
 
 
-def data_checks(source: base.Source, probe: base.Probe, *, now: datetime) -> tuple[Check, ...]:
+def _named(source: base.Source, entry: str) -> None:
+    if source.name != entry:
+        _fail("the source", f"the name {source.name!r}", f"{entry!r}, the name of its entry, which stands in the store")
+
+
+def data_checks(
+    source: base.Source, probe: base.Probe, *, now: datetime, entry: str | None = None
+) -> tuple[Check, ...]:
     """The checks of a source, by the protocols that it follows. Nothing is asked until a check runs.
 
     Args:
@@ -486,15 +493,18 @@ def data_checks(source: base.Source, probe: base.Probe, *, now: datetime) -> tup
         probe: The window and the things to ask for; a None in it leaves out the checks that need it.
         now: The time of the check, aware; it decides only whether a licence is dated in the future. It is not the clock
             of the source.
+        entry: The name under which the source is or will be registered; None leaves out the check "source.name".
 
     Returns:
-        The checks, named "<table>.<check>", and last "source.licence_record". A ``now`` without a time zone is a
-        ``SchemaError``.
+        The checks, named "<table>.<check>", and last those of the source: "source.name" and "source.licence_record". A
+        ``now`` without a time zone is a ``SchemaError``.
     """
-    return _data_checks(source, probe, now, None)
+    return _data_checks(source, probe, now, None, entry)
 
 
-def _data_checks(source: base.Source, probe: base.Probe, now: datetime, env: Env | None) -> tuple[Check, ...]:
+def _data_checks(
+    source: base.Source, probe: base.Probe, now: datetime, env: Env | None, entry: str | None = None
+) -> tuple[Check, ...]:
     """``data_checks``, for a caller that knows the values that no text may show."""
     today = utc(now).astimezone(_EAST).date()
     tables: dict[str, list[_Ask]] = {}
@@ -519,6 +529,8 @@ def _data_checks(source: base.Source, probe: base.Probe, now: datetime, env: Env
             ("naive_time_refused", windowed, partial(_naive_time_refused, asks, probe)),
         ]
         checks += [Check(f"{table}.{name}", run) for name, applies, run in found if applies]
+    if entry is not None:
+        checks.append(Check("source.name", partial(_named, source, entry)))
     checks.append(Check("source.licence_record", partial(_licence_record, source, today)))
     return tuple(Check(check.name, _guarded(check.run, env)) for check in checks)
 

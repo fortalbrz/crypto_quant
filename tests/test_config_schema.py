@@ -11,8 +11,9 @@ import tomlkit
 
 from crypto_quant.config import schema as schema_module
 from crypto_quant.config.schema import SCHEMA, Issue, Key, Schema, find_line, validate
-from tests.config_samples import SAMPLE, SAMPLE_TEXT
+from tests.config_samples import HTTP_TEXT, RECORDER_TEXT, SAMPLE, SAMPLE_TEXT
 
+WITHOUT_PROVIDERS = SAMPLE_TEXT.split("\n[providers.deribit]")[0] + HTTP_TEXT + RECORDER_TEXT
 TODAY = date(2026, 12, 24)
 SECRET = "hunter2"  # what a user might paste in the wrong place
 
@@ -122,7 +123,7 @@ def test_an_unknown_name_of_a_named_table(extra, expected):
 
 def test_a_star_accepts_any_name():
     schema = replace(SAMPLE, named={"runs": {"*": {"strategy": Key("str", "Which strategy")}}})
-    text = SAMPLE_TEXT.split("\n[providers.deribit]")[0]
+    text = WITHOUT_PROVIDERS
     assert codes(text + '\n[runs."my run"]\nstrategy = "trend"\n', schema) == []
     assert codes(text + '\n[runs."my run"]\n', schema) == [("missing_key", 'runs."my run".strategy')]
 
@@ -134,8 +135,8 @@ def test_a_star_accepts_any_name():
             SAMPLE_TEXT.replace("\n[guards]\nprotective_stop = true\n", "").replace("\n[paths]", "guards = 1\n[paths]"),
             "guards",
         ),
-        (SAMPLE_TEXT.split("\n[providers.deribit]")[0].replace("\n[paths]", "providers = 1\n[paths]"), "providers"),
-        (SAMPLE_TEXT.split("\n[providers.deribit]")[0] + "\n[providers]\nderibit = 1\n", "providers.deribit"),
+        (WITHOUT_PROVIDERS.replace("\n[paths]", "providers = 1\n[paths]"), "providers"),
+        (WITHOUT_PROVIDERS + "\n[providers]\nderibit = 1\n", "providers.deribit"),
         (SAMPLE_TEXT.replace('store = "data/store"', "store = {}"), "paths.store"),
     ],
 )
@@ -390,6 +391,6 @@ def test_find_line_gives_nothing_when_the_parser_gives_up_on_nesting(monkeypatch
 
 
 def test_the_deepest_key_that_tomllib_accepts_is_an_unknown_table():
-    text = SAMPLE_TEXT + ".".join(["a"] * 1000) + " = 1\n"  # inside [providers.deribit]
+    text = SAMPLE_TEXT + ".".join(["a"] * 1000) + " = 1\n"  # inside [recorder]
     (issue,) = issues(text)
-    assert (issue.code, issue.path, issue.line) == ("unknown_table", "providers.deribit.a", len(text.splitlines()))
+    assert (issue.code, issue.path, issue.line) == ("unknown_table", "recorder.a", len(text.splitlines()))

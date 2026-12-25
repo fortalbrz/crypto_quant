@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, Self, runtime_checkable
 
 from crypto_quant.instruments import InstrumentSpec
 from crypto_quant.licence import Licence
@@ -21,6 +21,7 @@ __all__ = [
     "BookHistorySource",
     "BookSource",
     "FundingSource",
+    "HttpLimits",
     "InstrumentSource",
     "OpenInterestSource",
     "OptionChainSource",
@@ -136,3 +137,29 @@ class Probe:
     asset_id: str | None
     series_id: str | None
     open_interest_interval: timedelta | None
+
+
+@dataclass(frozen=True)
+class HttpLimits:
+    """The table ``[http]`` of the file: how a provider asks. No field has a default; the file holds them.
+
+    The pace is that to one provider: one with two hosts asks them one after the other, or shares the pace between them.
+    """
+
+    requests_per_second: float
+    connect_timeout_s: float
+    read_timeout_s: float
+    request_max_s: float
+    max_body_mb: int
+    retries: int
+    backoff_s: float
+    rate_limit_wait_s: float
+    rate_limit_tries: int
+    max_wait_s: float
+    max_hold_s: float
+    clock_warn_s: float
+
+    @classmethod
+    def of(cls, table: Mapping[str, Any]) -> Self:
+        """Take the values of the checked table ``[http]``, such as ``settings.table("http")``."""
+        return cls(**table)

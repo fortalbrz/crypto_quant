@@ -24,7 +24,7 @@ import pytest
 from crypto_quant import _redact
 from crypto_quant._redact import clean as clean_text
 from crypto_quant.cli.provider_cmds import _failed_build
-from crypto_quant.config.loader import load_settings, profile_text
+from crypto_quant.config.loader import load_settings
 from crypto_quant.config.schema import Key
 from crypto_quant.config.secrets import Env
 from crypto_quant.errors import ConfigError
@@ -36,13 +36,14 @@ from crypto_quant.providers.registry import ProviderEntry, build
 from crypto_quant.providers.synthetic import SyntheticProvider
 from crypto_quant.testing import ContractFailure, data_checks, run_checks
 from crypto_quant.testing.data import _data_checks, _run_checks
+from tests.config_samples import SHIPPED, offline_profile
 from tests.conftest import run
 
 SECRET = "Inv3nted/Key+4815162342"
 NOW = datetime(2026, 12, 25, tzinfo=UTC)
 LICENCE = Licence(storage="allowed", terms_url="https://example.invalid/terms", read_on=date(2026, 12, 1))
 DAY = datetime(2024, 1, 10, tzinfo=UTC)
-SOURCE = registry._BUILT_IN["synthetic"].factory({}, None)  # pyrefly: ignore[bad-argument-type]
+SOURCE = registry._BUILT_IN["synthetic"].factory({}, None, SHIPPED)  # pyrefly: ignore[bad-argument-type]
 assert isinstance(SOURCE, SyntheticProvider)
 WORLD, CLOCK = SOURCE.world, SOURCE.clock
 FORMS = (SECRET, quote(SECRET, safe=""), quote(SECRET), quote_plus(SECRET), "Inv3nted", "4815162342")
@@ -145,7 +146,7 @@ def test_a_reason_that_comes_from_foreign_keys_is_cleaned(empty_folder, monkeypa
 
     made = entry(raising_factory)
     install(monkeypatch, ProviderEntry(made.factory, made.licences, False, (), Keys(), made.probe))
-    text = profile_text() + "\n[providers.bad]\nenabled = true\n"
+    text = offline_profile(tables=False) + "\n[providers.bad]\nenabled = true\n"
     (empty_folder / "config.toml").write_text(text, encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         settings = load_settings(empty_folder / "config.toml")
@@ -186,7 +187,7 @@ ENABLED = Key("bool", "Use this source", protected=True)
 @pytest.fixture(params=["file", "environment"])
 def project(request, empty_folder, monkeypatch):
     table = "\n[providers.bad]\nenabled = true\n"
-    (empty_folder / "config.toml").write_text(profile_text() + table, encoding="utf-8")
+    (empty_folder / "config.toml").write_text(offline_profile(tables=False) + table, encoding="utf-8")
     if request.param == "file":
         (empty_folder / ".env").write_text(f"MY_KEY={SECRET}\n", encoding="utf-8")
     else:
@@ -204,7 +205,7 @@ def entry(factory):
     return ProviderEntry(factory, licences, False, (), {"enabled": ENABLED}, lambda source: probe)
 
 
-def raising_factory(table, env):
+def raising_factory(table, env, limits):
     env.get("MY_KEY")
     raise OSError(IN_PATH)
 
@@ -230,7 +231,7 @@ def test_a_factory_that_raises_shows_no_key(flags, project, monkeypatch):
     ],
 )
 def test_a_plugin_that_fails_to_import_shows_no_key(command, empty_folder, monkeypatch, caplog):
-    text = profile_text() + "\n[providers.bad]\nenabled = true\n"
+    text = offline_profile(tables=False) + "\n[providers.bad]\nenabled = true\n"
     (empty_folder / "config.toml").write_text(text, encoding="utf-8")
     (empty_folder / ".env").write_text(f"MY_KEY={SECRET}\n", encoding="utf-8")
     install(monkeypatch, ImportError(IN_PATH + f" https://me:{SECRET}@host.invalid"))
@@ -247,7 +248,7 @@ def test_a_plugin_that_fails_to_import_shows_no_key(command, empty_folder, monke
 
 
 def test_a_broken_plugin_without_a_table_shows_no_key(project, monkeypatch, caplog):
-    (project / "config.toml").write_text(profile_text(), encoding="utf-8")
+    (project / "config.toml").write_text(offline_profile(tables=False), encoding="utf-8")
     install(monkeypatch, ImportError(f"https://me:{SECRET}@host.invalid/x?k={SECRET}"))
     settings = load_settings(project / "config.toml")
     with caplog.at_level(logging.WARNING):
@@ -261,7 +262,7 @@ def test_a_broken_plugin_without_a_table_shows_no_key(project, monkeypatch, capl
 
 
 def test_a_plugin_without_a_table_shows_no_value_of_the_env(empty_folder, monkeypatch, caplog):
-    (empty_folder / "config.toml").write_text(profile_text(), encoding="utf-8")
+    (empty_folder / "config.toml").write_text(offline_profile(tables=False), encoding="utf-8")
     (empty_folder / ".env").write_text(f"MY_KEY={SECRET}\n", encoding="utf-8")
     install(monkeypatch, ImportError(IN_PATH))
     settings = load_settings(empty_folder / "config.toml")
@@ -280,7 +281,7 @@ def test_a_check_of_a_plugin_shows_no_key(flags, project, monkeypatch):
     class Probed(Raising):
         pass
 
-    def factory(table, env):
+    def factory(table, env, limits):
         env.get("MY_KEY")
         return Probed(IN_PATH)
 
@@ -313,7 +314,7 @@ class Failing(SyntheticProvider):
 
 
 def test_bars():
-    built = registry._BUILT_IN["synthetic"].factory({}, None)
+    built = registry._BUILT_IN["synthetic"].factory({}, None, None)
     source = Failing(built.world, built.clock)
     probe = registry._BUILT_IN["synthetic"].probe(source)
     checks = data_checks(source, probe, now=datetime(2026, 12, 25, tzinfo=UTC))
@@ -343,11 +344,11 @@ SHORT_PARTS = "ab1/cd2?ef3gh4ij"  # no part of it has 6 characters, and a cut le
 @pytest.mark.parametrize("how", ["a factory", "a plugin that fails to import"])
 def test_the_values_are_replaced_before_the_urls_are_cut(how, empty_folder, monkeypatch, caplog):
     table = "\n[providers.bad]\nenabled = true\n"
-    (empty_folder / "config.toml").write_text(profile_text() + table, encoding="utf-8")
+    (empty_folder / "config.toml").write_text(offline_profile(tables=False) + table, encoding="utf-8")
     (empty_folder / ".env").write_text(f'MY_KEY="{SHORT_PARTS}"\n', encoding="utf-8")
     message = f"cannot reach https://api.example.invalid/{SHORT_PARTS}/klines"
 
-    def factory(table, env):
+    def factory(table, env, limits):
         raise OSError(message)
 
     install(monkeypatch, entry(factory) if how == "a factory" else ImportError(message))
@@ -403,12 +404,12 @@ def test_a_value_in_an_escaped_form_is_replaced(written):
 def installed(folder, monkeypatch, dotenv, message=None, factory=None, **env):
     """A project with the plugin "bad" of which the bars raise ``message``, and these variables."""
     table = "\n[providers.bad]\nenabled = true\n"
-    (folder / "config.toml").write_text(profile_text() + table, encoding="utf-8")
+    (folder / "config.toml").write_text(offline_profile(tables=False) + table, encoding="utf-8")
     (folder / ".env").write_text(dotenv, encoding="utf-8", newline="")
     for name, value in env.items():
         monkeypatch.setenv(name, value)
 
-    def made(table, env):
+    def made(table, env, limits):
         key = env.get("MY_KEY")
         assert message is not None
         return Raising(message(key.reveal() if key else ""))
@@ -657,7 +658,7 @@ URLLIB = (
 @FLAGS
 @pytest.mark.parametrize("where", ["bars", "factory"])
 def test_the_key_in_the_path_of_a_url_of_the_env_is_found(where, flags, empty_folder, monkeypatch):
-    def raising(table, env):
+    def raising(table, env, limits):
         raise OSError(URLLIB)
 
     dotenv = f"RPC_URL=https://node.example/v2/{PATH_KEY}\n"
@@ -790,7 +791,7 @@ def test_a_path_in_a_variable_with_the_name_of_a_secret_is_hidden():
 
 @pytest.mark.parametrize("command", [("providers", "list"), ("providers", "test", "--json"), ("doctor", "--json")])
 def test_a_plugin_that_shows_an_unasked_secret_of_the_environment(command, empty_folder, monkeypatch, caplog):
-    text = profile_text() + "\n[providers.bad]\nenabled = true\n"
+    text = offline_profile(tables=False) + "\n[providers.bad]\nenabled = true\n"
     (empty_folder / "config.toml").write_text(text, encoding="utf-8")
     monkeypatch.setenv("BAD_API_KEY", "env-value-481516")
     install(monkeypatch, ImportError(f"the key {os.environ['BAD_API_KEY']} was refused"))
@@ -816,7 +817,7 @@ def test_a_cell_that_holds_json_in_json_shows_no_key(cell, flags, empty_folder, 
             return Batch(batch.frame.assign(**{cell: json.dumps({"body": inner})}), batch.gaps)
 
     dotenv = f"MY_KEY='{written_to_env(ESCAPED)}'\n"
-    installed(empty_folder, monkeypatch, dotenv, factory=lambda table, env: Telling(WORLD, CLOCK))
+    installed(empty_folder, monkeypatch, dotenv, factory=lambda table, env, limits: Telling(WORLD, CLOCK))
     result = run("providers", "test", "bad", *flags)
     said = result.output
     if flags:

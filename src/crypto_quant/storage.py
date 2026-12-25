@@ -19,7 +19,7 @@ import re
 import secrets
 import time
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from functools import partial
 from itertools import takewhile
@@ -31,11 +31,12 @@ import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
+from crypto_quant._disk import free_bytes
 from crypto_quant.config.loader import Settings
 from crypto_quant.errors import ConfigError, SchemaError, StorageError
 from crypto_quant.models import TABLES, Batch, TableSchema, _is_venue, conform, empty_frame, utc
 
-__all__ = ["Store", "open_store"]
+__all__ = ["Store", "Summary", "open_store"]
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,18 @@ _NO_FOLDER_SYNC = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
 # What decides between rows of one key that no preference tells apart: the first in ascending order.
 _TIES = {"coverage": ("state", "reason", "detail")}  # "done" before "gap"
 _SYNC_FOLDERS = os.name != "nt"  # Windows opens no folder; there the file system keeps the names
+
+
+@dataclass(frozen=True)
+class Summary:
+    """What the files of one table say at their ends, of the own store and the extra ones together."""
+
+    rows: int  # a row that was stored twice counts twice
+    first: datetime | None  # of the time column of the table
+    last: datetime | None
+    bytes: int
+    unreadable: tuple[Path, ...]  # their end is damaged or does not fit the table: only ``bytes`` counts them
+    venues: tuple[str, ...]
 
 
 class Store:
@@ -278,6 +291,50 @@ class Store:
         except OSError as error:
             raise StorageError(f"cannot read the size of {self.root}: {error}") from error
 
+    def summary(self, table: str) -> Summary:
+        """Say what is stored of a table without reading its rows: only the end of each file is looked at.
+
+        A sound end does not say that the rows before it are sound; ``read`` finds that. A row that was stored twice
+        counts twice here, and is read once.
+
+        Args:
+            table: A name of ``TABLES``.
+
+        Returns:
+            The sums over all files. An unknown table is a ``SchemaError``, a file or folder that cannot be read now a
+            ``StorageError``.
+        """
+        empty_frame(table)  # refuses an unknown table
+        rows = size = 0
+        stamps: list[datetime] = []
+        unreadable = []
+        venues = set()
+        for path in self._files(table, None, None, None):
+            found, _ = _judged(path, partial(_footer, path, TABLES[table]))
+            try:
+                size += path.stat().st_size
+            except OSError as error:
+                raise StorageError(f"cannot read the size of {path}: {error}") from error
+            venues.add(path.parent.parent.name.partition("=")[2])
+            if found is None:
+                unreadable.append(path)
+                continue
+            rows += found[0]
+            stamps += found[1]
+        ends = (min(stamps), max(stamps)) if stamps else (None, None)
+        return Summary(rows, *ends, size, tuple(sorted(unreadable)), tuple(sorted(venues)))
+
+    def free_bytes(self) -> int:
+        """The bytes that are free on the disk of the root, which may not exist yet.
+
+        Returns:
+            The count. A disk that does not say it is a ``StorageError``.
+        """
+        try:
+            return free_bytes(self.root)
+        except OSError as error:
+            raise StorageError(f"cannot read the free space of the disk of {self.root}: {error}") from error
+
     def _files(self, table: str, venue: str | None, start: datetime | None, end: datetime | None) -> list[Path]:
         """The files to read, in the order that decides between equal rows: own store first, then the name."""
         if table == "instruments":
@@ -312,18 +369,8 @@ class Store:
 
     def _load(self, path: Path, schema: TableSchema, columns: list[str]) -> pa.Table | None:
         """The columns of one file, or None for a file whose content is damaged or does not fit the table."""
-        try:
-            part = _retried(partial(self._decode, path, schema, columns))
-        except MemoryError:  # that of pyarrow is also an ArrowException
-            raise
-        except OSError as error:
-            # pyarrow reports damage as an OSError without a number.
-            if error.errno is not None and error.errno not in _DAMAGE:
-                raise StorageError(f"cannot read {path}: {error}") from error
-            problem = str(error)
-        except (UnicodeDecodeError, pa.ArrowException, _UnfitError) as error:  # the first: a name in a damaged footer
-            problem = str(error)
-        else:
+        part, problem = _judged(path, partial(self._decode, path, schema, columns))
+        if part is not None:
             self._unreadable.discard(path)
             return part
         self._verified.pop(path, None)
@@ -338,9 +385,7 @@ class Store:
             state = os.fstat(handle.fileno())
             mark = (state.st_size, state.st_mtime_ns)
             with pq.ParquetFile(handle, page_checksum_verification=True) as file:
-                held = file.schema_arrow
-                if len(held.names) != len(schema.columns) or {f.name: f.type for f in held} != dict(schema.columns):
-                    raise _UnfitError("its columns are not those of the table")
+                _check_columns(file, schema)
                 if self._verified.get(path) == mark or len(columns) == len(schema.columns):
                     read = file.read(columns=columns, use_threads=False)
                     chunks = {name: read.column(name).chunks for name in columns}
@@ -358,6 +403,44 @@ class Store:
 
 class _UnfitError(Exception):
     """A file that reads without an error and is not one of the table."""
+
+
+def _judged[T](path: Path, action: Callable[[], T]) -> tuple[T | None, str]:
+    """What an action reads from a file, or None and the problem when the content is damaged or does not fit."""
+    try:
+        return _retried(action), ""
+    except MemoryError:  # that of pyarrow is also an ArrowException
+        raise
+    except OSError as error:
+        # pyarrow reports damage as an OSError without a number.
+        if error.errno is not None and error.errno not in _DAMAGE:
+            raise StorageError(f"cannot read {path}: {error}") from error
+        return None, str(error)
+    except (UnicodeDecodeError, pa.ArrowException, _UnfitError) as error:  # the first: a name in a damaged footer
+        return None, str(error)
+
+
+def _check_columns(file: pq.ParquetFile, schema: TableSchema) -> None:
+    held = file.schema_arrow
+    if len(held.names) != len(schema.columns) or {f.name: f.type for f in held} != dict(schema.columns):
+        raise _UnfitError("its columns are not those of the table")
+
+
+def _footer(path: Path, schema: TableSchema) -> tuple[int, list[datetime]]:
+    """How many rows a file says it holds, and the earliest and latest stamps of its parts."""
+    with path.open("rb") as handle, pq.ParquetFile(handle) as file:
+        _check_columns(file, schema)
+        at = file.schema_arrow.get_field_index(schema.time_column)
+        said = [file.metadata.row_group(n).column(at).statistics for n in range(file.metadata.num_row_groups)]
+        try:
+            if all(found is not None and found.has_min_max for found in said):
+                stamps = [stamp for found in said for stamp in (found.min, found.max)]
+            else:  # another writer left the ends out
+                column = file.read(columns=[schema.time_column], use_threads=False).column(0)
+                stamps = [stamp for stamp in pc.min_max(column).as_py().values() if stamp is not None]  # pyrefly: ignore[missing-attribute]
+        except (OverflowError, ValueError) as error:  # a damaged stamp, of a year that Python does not have
+            raise _UnfitError(str(error)) from error
+        return file.metadata.num_rows, [utc(stamp) for stamp in stamps]
 
 
 def _retried[T](action: Callable[[], T]) -> T:
@@ -490,7 +573,8 @@ def _layout(
     try:
         outers = _entries(folder)
     except FileNotFoundError:
-        if folder.exists(follow_symlinks=False):  # a link without a target
+        # Only a link can be there and still not listable. Another folder was made since, by the first writer.
+        if folder.is_symlink() or folder.is_junction():
             raise
         return []  # a table without rows
     for outer in outers:

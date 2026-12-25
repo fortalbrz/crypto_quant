@@ -191,10 +191,16 @@ def test_a_device_that_does_not_work(settings, monkeypatch):
     assert (finding.status, finding.detail) == ("problem", "run `uv sync --inexact --extra gpu`")
 
 
-@pytest.mark.parametrize(("free", "status"), [(5 * 10**9, "ok"), (5 * 10**9 - 1, "warn")])
-def test_free_disk_space(settings, monkeypatch, free, status):
+@pytest.mark.parametrize(
+    ("least", "free", "status"),
+    [("5", 5 * 10**9, "ok"), ("5", 5 * 10**9 - 1, "warn"), ("0.5", 5 * 10**8, "ok"), ("0.5", 5 * 10**8 - 1, "warn")],
+)
+def test_free_disk_space_is_compared_with_the_file(project, monkeypatch, least, free, status):
+    edit(project, "min_free_gb = 5 ", f"min_free_gb = {least} ")
     monkeypatch.setattr(shutil, "disk_usage", lambda path: Usage(10**12, 0, free))
-    assert one(settings, "disk").status == status
+    finding = one(load_settings(), "disk")
+    assert finding.status == status
+    assert (f"less than recorder.min_free_gb = {least}" in finding.detail) == (status == "warn")
 
 
 PROBE = ".crypto-quant-doctor-"

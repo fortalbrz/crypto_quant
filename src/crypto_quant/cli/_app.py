@@ -84,5 +84,6 @@ def _root(
 
 from crypto_quant.cli import (  # ruff: ignore[module-import-not-at-top-of-file]
     config_cmds,  # ruff: ignore[unused-import]
+    data_cmds,  # ruff: ignore[unused-import]
     provider_cmds,  # ruff: ignore[unused-import]
 )

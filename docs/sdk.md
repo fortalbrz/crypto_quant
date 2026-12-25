@@ -90,10 +90,10 @@ Missing market data is not an error. A provider returns the rows that it has, an
 | [Licences](#crypto_quantlicence): what a source allows, values that keep their sources | `licence` | works today |
 | [Store](#crypto_quantstorage): append and read the dated tables | `storage` | works today |
 | [Coverage](#crypto_quantcoverage): what was fetched and what is missing | `coverage` | works today |
+| [Long downloads](#crypto_quantfetch): the past of the options, day by day | `fetch` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
-| [Providers](#crypto_quantproviders): protocols, registry, synthetic market | `providers` | works today |
+| [Providers](#crypto_quantproviders): protocols, registry, synthetic market, Binance, Deribit | `providers` | works today |
 | [Tests for a data provider](#crypto_quanttesting): contract checks | `testing` | works today |
-| [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
 | [Recorder](#recorder) | `recorder` | planned, M0c |
 | [Charts](#charts) | `charts` | planned, M0c |
 | [Free data](#free-data) | `providers` | planned, M1 |
@@ -490,12 +490,18 @@ same; `true` and `1` are not.
 
 **`plain(value: Any) -> Any`**
 
-Turns read-only tables and tuples into dicts and lists, so that `json` can write them. Neither function raises an error of the package.
+Turns read-only tables and tuples into dicts and lists, so that `json` can write them.
+
+**`bounds(key: Key) -> str`**
+
+Says between which numbers a value must lie, both included: `at least 0.1, at most 20`. The text is empty for a key without bounds. A
+rule between two keys is not part of it. None of these functions raises an error of the package.
 
 ```python
 import json
 
-from crypto_quant.config.reference import differences, plain
+from crypto_quant.config.reference import bounds, differences, plain
+from crypto_quant.config.schema import SCHEMA
 
 yours = {"compute": {"n_jobs": 4, "seed": 7}}
 shipped = {"compute": {"n_jobs": 1, "seed": 7}, "paths": {"store": "data/store"}}
@@ -504,6 +510,8 @@ assert differences(settings.values, data) == ()
 
 assert plain(settings.values)["paths"] == {"store": "data/store", "extra_stores": []}
 assert json.loads(json.dumps(plain(settings.values))) == data
+
+assert bounds(SCHEMA.tables["http"]["retries"]) == "at least 0, at most 10"
 ```
 
 ### crypto_quant.config.wizard
@@ -580,7 +588,9 @@ What `crypto-quant doctor` does: repair a file, write a file safely, and check t
 **`repair(text: str, schema: Schema, profile: str) -> Repair`**
 
 Proposes a repaired text and writes nothing. It renames a misspelled key, takes the quotes from a number, and adds what is
-missing from the profile. It never renames or converts a protected key, such as `mode`. It does not raise for a bad file.
+missing from the profile. An optional table of the profile that is absent, such as `[providers.<name>]`, is added with
+`enabled = false`; a file without it is valid. It never renames or converts a protected key, such as `mode`. It does not raise for a
+bad file.
 
 **`Repair(text: str, changes: tuple[Change, ...], left: tuple[Issue, ...])`**
 
@@ -1126,7 +1136,9 @@ assert message == "no standard fees are known for 'demo', 'spot'"
 
 What you may do with the rows of a source, and values that remember which sources they came from. A source is named by provider and
 endpoint family, such as `demo:archive`. A permission that nobody stated counts as no, and a value whose sources are not known counts
-as private. Only the [synthetic market](#crypto_quantproviderssynthetic) has a licence record yet, so you write those of other sources yourself. From M1 on the services will enforce them.
+as private. Only the [synthetic market](#crypto_quantproviderssynthetic), [Binance](#crypto_quantprovidersbinance) and
+[Deribit](#crypto_quantprovidersderibit) have licence records yet,
+so you write those of other sources yourself. From M1 on the services will enforce them.
 
 **`Licence(*, storage: str, redistribute: bool = False, publish_charts: bool = False, allow_ml: bool = False, allow_index: bool = False, commercial: bool = False, share_models: bool = False, automated: bool = False, retention: str = "unknown", terms_url: str, read_on: date)`**
 
@@ -1202,8 +1214,8 @@ assert message == "option 'right' holds data, whose sources would be lost: pass 
 
 ### crypto_quant.storage
 
-The tables of [models](#crypto_quantmodels) as Parquet files on your disk. The store only adds files and never rewrites one. No
-command and no provider fills it yet, so you append the rows yourself.
+The tables of [models](#crypto_quantmodels) as Parquet files on your disk. The store only adds files and never rewrites one.
+[`data fetch`](cli.md#data-fetch) fills it with option trades; you append other rows yourself.
 
 **`Store(root: Path, extra: Iterable[Path] = ())`**
 
@@ -1235,6 +1247,16 @@ folder, and for a folder of `extra` that does not exist. An extra store without 
   store but holds `.parquet` files is logged too.
 - `.size(table: str | None = None) -> int` gives the bytes of the files under `root`, without the extra stores. Raises
   `SchemaError` for an unknown table and `StorageError` for a folder that cannot be read.
+- `.summary(table: str) -> Summary` says what is stored of a table, with the extra stores, from the end of each file and without reading
+  the rows. A sound end does not say that the rows before it are sound: `read` finds that. Raises `SchemaError` for an unknown table
+  and `StorageError` for what cannot be read now.
+- `.free_bytes() -> int` gives the free space of the disk of `root`, also before that folder exists. Raises `StorageError` when the disk
+  does not say it.
+
+**`Summary(rows: int, first: datetime | None, last: datetime | None, bytes: int, unreadable: tuple[Path, ...], venues: tuple[str, ...])`**
+
+`rows` counts a row that was stored twice twice. `first` and `last` are of the time column of the table. `unreadable` are the files whose
+end is damaged or does not fit the table: they count in `bytes` and `venues` only.
 
 **`open_store(settings: Settings) -> Store`**
 
@@ -1252,6 +1274,8 @@ closes = store.read("bars", venue="demo", start=start, end=start + hour, columns
 assert closes["close"].tolist() == [101.0]
 assert store.read("bars", end=start).empty
 assert store.unreadable() == () and store.size("bars") > 0
+stored = store.summary("bars")
+assert (stored.rows, stored.first, stored.venues) == (2, start, ("demo",))  # the row was stored twice
 
 later = store.append_batch("bars", batch)  # the rows of the example of Batch, and their download
 assert store.read("downloads")["bytes"].tolist() == [1024]
@@ -1264,8 +1288,8 @@ assert len(Store(store.root, [copy.root]).read("bars")) == 1
 ### crypto_quant.coverage
 
 What was asked for and what came back, kept in the table `coverage` of the [store](#crypto_quantstorage), so that a hole in the data
-is known and never looks like a zero. A stretch of time is half open, `[start, end)`; `Interval` is such a pair of stamps. No
-command and no provider fills it yet.
+is known and never looks like a zero. A stretch of time is half open, `[start, end)`; `Interval` is such a pair of stamps.
+[`fetch`](#crypto_quantfetch) fills it.
 
 **`subtract(whole: tuple[T, T], parts: Iterable[tuple[T, T]]) -> tuple[tuple[T, T], ...]`**
 
@@ -1316,6 +1340,100 @@ assert (gap.start, gap.end, gap.detail) == (start + 3 * hour, start + 4 * hour, 
 assert record.last_end("bars", "demo", "AAA") == start + 3 * hour
 ```
 
+### crypto_quant.fetch
+
+Loads the trades of options over a long time, one UTC day after the other, and goes on after a stop. The command
+[`data fetch`](cli.md#data-fetch) is this module with the values of your file. The rows go to the table `trades`, and `coverage` has them
+under the item `OPTION_TRADES`, which is `"option_trades"`.
+
+**`fetch_trades(source: TradeSource, store: Store, *, scopes: Sequence[str], start: datetime, end: datetime, now: datetime, settle: timedelta, estimate_days: int, max_failed_days: int, min_free_gb: float, confirm: Callable[[Estimate], bool], free_bytes: Callable[[], int], progress: Callable[[int, int], None]) -> FetchReport`**
+
+Asks for what `coverage` does not call done, up to `now`: all scopes of a day before the next day, the oldest day first. Each day is
+stored before the next one is asked. No value has a default: the shipped ones are in `[recorder]`.
+
+- `scopes`: what is asked of the source; [`option_scopes`](#crypto_quantprovidersderibit) makes those of Deribit.
+- `settle`: how long after a trade the venue may still publish it, `BLOCK_DELAY` for Deribit. What lies between `now - settle` and `now` is
+  stored and never recorded as done, so the next run asks for it again.
+- `free_bytes` is asked before each day. Below `min_free_gb` (in 10^9 bytes) nothing is asked of the source, and what is left of each
+  scope is recorded as a gap `disk`.
+- `confirm` gets one `Estimate`, after the first `estimate_days` days on which a scope that was asked for the whole day gave a row, when days
+  are left. False ends the run. Parts of days never measure.
+- After `max_failed_days` failed days in a row of one scope, the run ends. A failed day was asked whole, gave no row and has a gap other
+  than `empty`. A day of which only a part is missing is never one, so an old gap that cannot be healed does not keep a run from the new days.
+  Days are in a row when they are neighbours in the calendar. Days that were not asked for stay missing.
+- `progress` gets the days that are done and the days in all.
+
+An exception of the source passes; the days before it are stored. Raises `ValueError` when `estimate_days` or `max_failed_days` is below
+1, and what `Store` and `Coverage` raise.
+
+**`FetchReport(rows: int, bytes: int, gaps: tuple[Gap, ...], days_done: int, days_left: int, stopped: Literal["", "estimate", "disk", "failures"], first_rows: Mapping[str, datetime], failed_days: Mapping[str, tuple[datetime, datetime]])`**
+
+A day is one UTC day of one scope. `days_done` were asked and recorded, as done or as a gap; `days_left` were not asked and are still
+missing. `bytes` are those of the files. `first_rows` has the earliest `period_end` of each scope that gave a row in this run.
+After `"failures"`, `failed_days` has the scope that did not answer, with its first and its last failed day; else it is empty.
+
+**`store_window(store: Store, venue: str, scope: str, window: Interval, batch: Batch, *, settled: datetime, now: datetime) -> Stored`**
+
+The step for one window: writes the rows and the downloads, then the gaps, then what is done, in this order. So a stop between two of
+them never leaves something called done that was not stored. A gap is cut to the window; one without a length there counts for the whole
+window. What lies after `settled` is stored and not recorded.
+
+**`Stored(rows: int, bytes: int, gaps: tuple[Gap, ...])`**
+
+What it wrote. After `settled`, only gaps other than `empty` are in `gaps`. An `empty` one that begins less than an hour before `settled` and
+goes on to the end of the window is recorded and not in `gaps`: it can still fill.
+
+**`estimate(parts: Iterable[tuple[int, int, timedelta]], stored: int, free: int, min_free: int) -> Estimate`**
+
+How much a download needs, from the days that it has loaded whole. `parts` has for each scope the bytes of its whole days, how many these
+are and the time that is still missing, parts of days included. Each scope goes on at its own rate, bytes for a day; one without a whole day
+takes the largest rate of the others. `stored` is what the download took so far. Raises `ValueError` when no scope has a whole day.
+
+**`Estimate(bytes_expected: int, bytes_free_after: int, allowed: bool)`**
+
+`bytes_expected` is for the whole, `stored` included, rounded up. `allowed` says whether `min_free` stays free.
+
+```python
+from crypto_quant.fetch import OPTION_TRADES, estimate, fetch_trades, store_window
+from crypto_quant.providers.synthetic import SyntheticProvider, World
+
+week = timedelta(days=7)
+size = estimate([(7, 7, 9 * week)], stored=7, free=100, min_free=30)
+assert (size.bytes_expected, size.bytes_free_after, size.allowed) == (70, 37, True)
+
+
+class At:
+    def now(self):
+        return start + 48 * hour
+
+
+invented = Store(Path("invented"))
+market = SyntheticProvider(World(7, start=start, days=30), At())
+report = fetch_trades(
+    market,
+    invented,
+    scopes=["AAA"],
+    start=start,
+    end=start + 48 * hour,
+    now=At().now(),
+    settle=8 * hour,
+    estimate_days=7,
+    max_failed_days=3,
+    min_free_gb=0,
+    confirm=lambda size: size.allowed,
+    free_bytes=invented.free_bytes,
+    progress=lambda done, total: None,
+)
+assert (report.days_done, report.days_left, report.stopped) == (2, 0, "")
+assert report.rows == invented.summary("trades").rows > 0
+left = Coverage(invented).missing(OPTION_TRADES, "synthetic", "AAA", (start, start + 48 * hour))
+assert left == ((start + 40 * hour, start + 48 * hour),)  # what may still change
+again = store_window(
+    invented, "synthetic", "AAA", left[0], market.trades("AAA", *left[0]), settled=start + 48 * hour, now=start + 56 * hour
+)
+assert again.gaps == ()
+```
+
 ### crypto_quant.profiles
 
 The folder of the shipped TOML files. It exports nothing: its `__all__` is empty. Today it holds one profile, `paper-free`. Read it with
@@ -1330,8 +1448,9 @@ assert 'mode = "paper"' in profile_text("paper-free")
 
 ### crypto_quant.providers
 
-The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base`, `registry` and `synthetic`. One
-provider ships, an [invented market](#crypto_quantproviderssynthetic); no provider of real data does yet. You can
+The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base`, `binance`, `deribit`, `registry` and `synthetic`.
+Three providers ship: [Binance](#crypto_quantprovidersbinance), [Deribit](#crypto_quantprovidersderibit) and an
+[invented market](#crypto_quantproviderssynthetic). You can
 [write one](#write-a-provider-of-your-own).
 
 ```python
@@ -1372,15 +1491,34 @@ A protocol for live quotes and one for liquidations come with their first implem
 What the [contract suite](#crypto_quanttestingdata) asks a provider for: a window, the interval of the bars, and one
 instrument, asset and series. None means that the provider has none. It is frozen.
 
+**`HttpLimits(requests_per_second: float, connect_timeout_s: float, read_timeout_s: float, request_max_s: float, max_body_mb: int, retries: int, backoff_s: float, rate_limit_wait_s: float, rate_limit_tries: int, max_wait_s: float, max_hold_s: float, clock_warn_s: float)`**
+
+The table `[http]` of the file: how a provider asks. The [configuration reference](configuration.md) says what each key means. No field
+has a default, since the file holds them. The registry gives it to the factory of a provider; one that sends requests keeps to it, and
+goes slower where the venue allows less. The pace is that to one provider: one with two hosts asks them one after the other, or shares
+the pace between them. It is frozen.
+
+- `.of(table: Mapping[str, Any]) -> HttpLimits` takes the values of a checked table. It checks none of them: a missing or an unknown
+  key is a `TypeError`.
+
+```python
+from crypto_quant.providers.base import HttpLimits
+
+limits = HttpLimits.of(settings.table("http"))
+assert (limits.requests_per_second, limits.retries) == (5, 3)
+```
+
 ### crypto_quant.providers.registry
 
 Providers by name. The registry builds one only when you allow it, and it keeps nothing between calls.
 
-**`ProviderEntry(factory: Callable[[Mapping[str, Any], Env], Source], licences: Mapping[str, Licence], needs_terms: bool, tables: tuple[str, ...], keys: Mapping[str, Key], probe: Callable[[Source], Probe], network: bool = True)`**
+**`ProviderEntry(factory: Callable[[Mapping[str, Any], Env, HttpLimits], Source], licences: Mapping[str, Licence], needs_terms: bool, tables: tuple[str, ...], keys: Mapping[str, Key], probe: Callable[[Source], Probe], network: bool = True)`**
 
 What the registry knows of a provider without building it.
 
-- `factory` makes the provider from its TOML table and the [`Env`](#crypto_quantconfigsecrets).
+- `factory` makes the provider from its TOML table, the [`Env`](#crypto_quantconfigsecrets) and the
+  [`HttpLimits`](#crypto_quantprovidersbase) of the file. It sees no other table. A factory takes `(table, env, limits)`; one
+  with other arguments is a `TypeError`.
 - `licences` has one [`Licence`](#crypto_quantlicence) for each family of endpoints. An empty mapping is refused.
 - `needs_terms` says that you have to accept terms. `tables` names the tables that it fills.
 - `keys` are the [`Key`](#crypto_quantconfigschema) entries of its table `[providers.<name>]`, named by texts. Their fields must
@@ -1391,7 +1529,7 @@ What the registry knows of a provider without building it.
 
 **`providers() -> Mapping[str, ProviderEntry]`**
 
-The built-in providers (`synthetic`) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
+The built-in providers (`synthetic`, `binance`, `deribit`) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
 a name that is taken is skipped with a warning.
 
 **`build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None, *, today: date | None = None) -> Source`**
@@ -1415,8 +1553,8 @@ that date for you. An unknown name, a missing licence and keys that break the ru
 
 **`schema_for(data: Mapping[str, Any], schema: Schema = SCHEMA) -> Schema`**
 
-The schema with the tables of the plugins that the data of a file names. `load_settings` and `doctor` call it, and only when the file
-has a table `[providers.<name>]` that the schema does not know, so plugin code is not imported at every start. A name that no plugin has
+The schema with the tables of the plugins that the data of a file names. `load_settings`, `doctor` and `config show` call it, and only when
+the file has a table `[providers.<name>]` that the schema does not know, so plugin code is not imported at every start. A name that no plugin has
 is an unknown table.
 
 A plugin that is installed but cannot be used (it cannot be loaded, also when loading it ends in `SystemExit`, gives no `ProviderEntry`, or has keys that break the rule above)
@@ -1473,7 +1611,7 @@ def probe(source):
     return Probe(start, end, "1d", None, None, "AAA-INDEX", None)
 
 
-local = ProviderEntry(lambda table, env: Mine(), Mine.licences, False, ("series",), {}, probe, network=False)
+local = ProviderEntry(lambda table, env, limits: Mine(), Mine.licences, False, ("series",), {}, probe, network=False)
 source = build("mine", load_settings("config.toml"), {"mine": local})
 assert isinstance(source, SeriesSource)
 window = probe(source)
@@ -1481,7 +1619,7 @@ assert len(source.series("AAA-INDEX", window.start, window.end).frame) == 1
 
 # A provider that uses the network stays off until you allow it in the file.
 keys = {"enabled": Key("bool", "Use this source", protected=True)}
-online = ProviderEntry(lambda table, env: Mine(), Mine.licences, False, ("series",), keys, probe)
+online = ProviderEntry(lambda table, env, limits: Mine(), Mine.licences, False, ("series",), keys, probe)
 try:
     build("mine", load_settings("config.toml"), {"mine": online})
 except ProviderDisabledError as error:
@@ -1498,6 +1636,103 @@ mine = "my_package.provider:ENTRY"
 ```
 
 A plugin is code that runs on your machine, with your rights and with the variables of your `.env`. Install only one that you trust.
+
+### crypto_quant.providers.binance
+
+The public data of Binance, without a key or an account: spot and USD-M futures. The registry holds it as `binance`, and builds it
+when `[providers.binance]` says `enabled = true`, as the shipped file does. Using the data means accepting the
+[terms](quickstart.md#services-without-an-account) of Binance. `build("binance", settings)` gives the provider; its two methods ask
+the venue over the network, so this guide runs no example of them.
+
+**`BinanceProvider(spot: Http, futures: Http)`**
+
+Takes one HTTP client for each host of the venue; the client is private, so build the provider through the registry. It keeps
+nothing between calls. `licences` holds `rest` (local use only) and `archive` (for the files that come with M1).
+
+- `.instruments() -> Batch`: the spot pairs that trade and the contracts of USD-M futures. `valid_from` of a contract is its listing
+  date, that of a spot pair the time of the snapshot. Left out without a word: what is not trading yet, and a spot pair in a break.
+  Left out with a warning: a type or a state that the package does not know, and a symbol that no id can hold. A symbol that cannot
+  be read is left out and is a gap. Without the funding information the perpetuals are left out, with a gap; a row of it that
+  names no symbol is a gap too. A perpetual that the funding information misses is left out with a warning, and no gap, until its
+  delivery has passed by the clock; then it is kept without a schedule, so that `changes` closes the stored version and keeps its
+  schedule. `maintenance_tiers` is empty, and the fees are the standard ones.
+- `.status() -> Batch`: one row of `venue_status`, item `system`, state `normal` or `maintenance`.
+
+**`SPOT_PER_SECOND`**
+
+The requests in a second to the spot host at most, a limit of the venue; `[http] requests_per_second` can only be lower in effect.
+
+### crypto_quant.providers.deribit
+
+Option chains and option trades of BTC and ETH, without a key. The registry holds it as `deribit`, and builds it only when
+`[providers.deribit]` says `enabled = true` and `accept_terms` holds the day on which **you** read and accepted the
+[terms](https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE), which allow personal use only. The shipped file keeps it off. Its methods ask the venue over the network, so this
+guide runs no example of them.
+
+**`DeribitProvider(http: Http, history: Http)`**
+
+Takes one HTTP client for `www.deribit.com` and one for `history.deribit.com`; the client is private, so build the provider through
+the registry. `licences` holds `rest`: local use and automated fetching only. It asks for the options settled in the coin and in
+USDC.
+
+- `.settling_in(settlements: Iterable[str]) -> DeribitProvider`: one with the same clients whose chain holds `"coin"`, `"usdc"` or
+  both. Anything else is a `ValueError`.
+- `.option_chain(asset_id: str) -> Batch`: `"BTC"` or `"ETH"`. Rows of `option_quotes` as of the answer. The premium is in the coin,
+  or in USDC for USDC-settled options; volatility is a fraction; `oi_base` is in coins and is 8 hours old. The venue gives no bid or
+  ask volatility and no greeks here. A half that fails is a gap that names it (`BTC` or `BTC_USDC`) and the other half is kept;
+  without the index, `index_price` is empty and a gap that begins `index btc_usd` or `index eth_usd` says so.
+- `.trades(scope: str, start: datetime, end: datetime) -> Batch`: all options of one coin and settlement: `"BTC"`, `"ETH"`,
+  `"BTC_USDC"` or `"ETH_USDC"`. Rows of `trades`; a block trade is available 8 hours after it happened. A window that starts more
+  than 24 hours ago is read from the history host. What that host does not give does not cost the last day: the older part is a gap
+  (`retired` when the venue has switched the host off, `empty` when it has no trade, else the reason of the failure) and the last day
+  is read from the main host. After a refusal (`geo`, `rate_limit`) nothing else is asked. Pages that stop short leave one gap from
+  the last stamp read to the end. Rows that cannot be read leave a gap for each stretch in which they may lie. The part of a
+  window after the clock is a gap `empty` and is not asked for. When the time in the answer is more than `[http] clock_warn_s` behind our
+  clock, the part from 8 hours before the time of the venue on is a gap `empty` too, because later trades can still come. Its rows are kept. A window that was read less than 8 hours after its end can gain
+  block trades later; read it again before you call it final.
+
+Whether the history host answers for USDC, and from which day, is not known yet: an empty answer is a gap `empty` and a failure a
+gap with its reason, for that half only; the last day comes from the main host either way.
+
+**`parse_option(name: str) -> OptionName`**
+
+Reads `BTC-5JAN27-100000-C`, or `BTC_USDC-5JAN27-100000-C` for one settled in USDC. Another text is a `SchemaError`.
+
+**`OptionName(coin: str, expiry: datetime, strike: Decimal, option_type: Literal["C", "P"], settlement: Literal["coin", "usdc"])`**
+
+What a name says; the expiry is at 08:00 UTC. It is a named tuple.
+
+```python
+from crypto_quant.providers.deribit import parse_option
+
+named = parse_option("BTC_USDC-5JAN27-100000-C")
+assert (named.coin, named.strike, named.option_type, named.settlement) == ("BTC", 100000, "C", "usdc")
+assert named.expiry == datetime(2027, 1, 5, 8, tzinfo=UTC)
+```
+
+**`option_scopes(assets: Iterable[str], settlements: Iterable[str]) -> tuple[str, ...]`**
+
+The scopes of `trades` for coins (`"BTC"`, `"ETH"`) and settlements (`"coin"`, `"usdc"`), such as the two lists of `[recorder]`. Something
+else is a `ValueError`.
+
+```python
+from crypto_quant.providers.deribit import BLOCK_DELAY, option_scopes
+
+assert option_scopes(["BTC", "ETH"], ["coin", "usdc"]) == ("BTC", "BTC_USDC", "ETH", "ETH_USDC")
+assert BLOCK_DELAY == timedelta(hours=8)
+```
+
+**`BLOCK_DELAY`**
+
+How late the venue may publish a block trade, which has the stamp of the trade itself.
+
+**`PER_SECOND`**
+
+The requests in a second that the venue allows. The pace to each host is `[http] requests_per_second` (5 as shipped), or this when
+the file asks for more.
+
+A test of these two methods against the venue runs with `pytest -m live` when the variable `CRYPTO_QUANT_TEST_CONFIG` names a file
+in which you accepted the terms.
 
 ### crypto_quant.providers.synthetic
 
@@ -1569,15 +1804,15 @@ from crypto_quant.testing import data_checks, run_checks
 
 source = build("synthetic", load_settings("config.toml"))
 asked = providers()["synthetic"].probe(source)  # an instrument, an asset, a series and a window to ask for
-results = run_checks(data_checks(source, asked, now=datetime(2026, 12, 25, tzinfo=UTC)))
-print(len(results), all(result.passed for result in results))  # 64 True
+results = run_checks(data_checks(source, asked, now=datetime(2026, 12, 25, tzinfo=UTC), entry="synthetic"))
+print(len(results), all(result.passed for result in results))  # 65 True
 ```
 
 ### crypto_quant.testing.data
 
 The contract suite of data providers.
 
-**`data_checks(source: Source, probe: Probe, *, now: datetime) -> tuple[Check, ...]`**
+**`data_checks(source: Source, probe: Probe, *, now: datetime, entry: str | None = None) -> tuple[Check, ...]`**
 
 The checks of the [protocols](#crypto_quantprovidersbase) that the source follows. It asks the source for nothing; a check does when
 it runs. The answer for the whole window is asked once per method and shared by the checks, because a real venue limits requests.
@@ -1601,8 +1836,10 @@ A check is named `<table>.<check>`:
 | `empty_is_not_an_error` | answer a window before the listing with no row, a gap and no exception | asked by a window |
 | `naive_time_refused` | refuse a time without a zone with a `CryptoQuantError` or `ValueError` | asked by a window |
 
-And one for the source, `source.licence_record`: each family has a `Licence`, with the URL of the terms and a date that is not in the
-future.
+And two for the source. `source.licence_record`: each family has a `Licence`, with the URL of the terms and a date that is not in the
+future. `source.name`: the `name` of the source is `entry`, the name under which it is registered. It stands in the store as the venue of what
+was asked, so [`data fetch`](cli.md#data-fetch) refuses a source with another name. Without `entry` this check is left out;
+`crypto-quant providers test` always has it.
 
 - `split_equals_whole` leaves out `retrieved_at` and `first_seen_at`, and `available_at` where `pit = "seen"`: they belong to the
   call. Rows are compared exactly. Of the gaps it asks one direction only: each stretch that the whole answer calls missing, the parts
@@ -1678,7 +1915,7 @@ from crypto_quant.testing import data_checks
 NOW = datetime(2026, 12, 25, tzinfo=UTC)  # or datetime.now(UTC)
 
 
-@pytest.mark.parametrize("check", data_checks(Mine(), probe(Mine()), now=NOW), ids=lambda check: check.name)
+@pytest.mark.parametrize("check", data_checks(Mine(), probe(Mine()), now=NOW, entry="mine"), ids=lambda check: check.name)
 def test_the_contract(check):
     check.run()
 ```
@@ -1686,7 +1923,7 @@ def test_the_contract(check):
 Without pytest:
 
 ```python
-results = run_checks(data_checks(Mine(), probe(Mine()), now=NOW))
+results = run_checks(data_checks(Mine(), probe(Mine()), now=NOW, entry="mine"))
 print([f"{result.name}: {result.detail}" for result in results if not result.passed])  # []
 ```
 
@@ -1705,30 +1942,6 @@ Once a provider is installed and allowed in your file, `crypto-quant providers t
 - The studies are measurements, each with an interval and the number of trials. None of them promises a gain.
 
 ### M0c: recorder and first real data
-
-#### Data fetch
-
-M0c brings the first providers of real data. Binance gives the specifications of its instruments and the status of the venue. Deribit
-gives option chains and option trades. [Deribit](quickstart.md#deribit) stays off until you accept its terms.
-
-```python
-# planned: M0c - does not run yet
-from crypto_quant.providers.registry import build
-
-binance = build("binance", settings)
-snapshot = binance.instruments()  # a Batch of the table instruments
-status = binance.status()  # a Batch of the table venue_status
-```
-
-A long download will first load one week, show the size of the whole, and refuse when the disk is too small. It continues where it
-stopped.
-
-```text
-planned: M0c - not available yet
-crypto-quant data fetch --source deribit --table trades --start 2025-01-01
-crypto-quant data status
-crypto-quant data gaps
-```
 
 #### Recorder
 

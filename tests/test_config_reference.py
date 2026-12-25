@@ -8,7 +8,7 @@ from types import MappingProxyType
 import pytest
 
 from crypto_quant.config.loader import profile_text
-from crypto_quant.config.reference import differences, render_reference, write_reference
+from crypto_quant.config.reference import bounds, differences, render_reference, write_reference
 from crypto_quant.config.schema import AVAILABLE_MODES, SCHEMA, Key, Schema, _mode_doc
 
 ROOT = Path(__file__).parents[1]
@@ -50,6 +50,14 @@ def test_reference_of_named_tables_bounds_and_missing_defaults():
     assert '| `limits.size` | number, at least 0, at most 5, or "unset" in paper, protected | `2.5` | A \\| B |' in page
     assert "| `providers.deribit.enabled` | true or false | none | On |" in page
     assert '| `runs.<name>.tags` | list of texts, any of `"a"`, `"b"` | none | Tags |' in page
+
+
+@pytest.mark.parametrize(
+    ("minimum", "maximum", "text"),
+    [(0.1, 20, "at least 0.1, at most 20"), (0, None, "at least 0"), (None, 5, "at most 5"), (None, None, "")],
+)
+def test_the_bounds_of_a_key(minimum, maximum, text):
+    assert bounds(Key("float", "A number", minimum=minimum, maximum=maximum)) == text
 
 
 def test_differences_compare_lists_of_the_settings_with_lists_of_the_profile():

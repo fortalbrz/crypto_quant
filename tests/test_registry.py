@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from collections.abc import Mapping
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
@@ -19,8 +20,10 @@ from crypto_quant.config.secrets import Env
 from crypto_quant.errors import ConfigError, ProviderDisabledError
 from crypto_quant.licence import Licence
 from crypto_quant.providers import base, registry
+from crypto_quant.providers.base import HttpLimits
 from crypto_quant.providers.registry import ProviderEntry, all_licences, build, providers, schema_for
-from tests.conftest import run
+from tests.config_samples import SHIPPED, offline_profile
+from tests.conftest import edit, run
 
 LICENCE = Licence(storage="allowed", terms_url="https://example.invalid/terms", read_on=date(2026, 12, 25))
 ENABLED = Key("bool", "Use this source", protected=True)
@@ -34,8 +37,10 @@ class Made:
     name = "made"
     licences: Mapping[str, Licence] = MappingProxyType({"rest": LICENCE})
 
-    def __init__(self, table: Mapping[str, object] | None = None, env: Env | None = None):
-        self.table, self.env = table or {}, env
+    def __init__(
+        self, table: Mapping[str, object] | None = None, env: Env | None = None, limits: HttpLimits | None = None
+    ):
+        self.table, self.env, self.limits = table or {}, env, limits
 
 
 def probe(source):
@@ -79,7 +84,9 @@ def raise_importerror():
 
 
 def settings_with(table, name="priv"):
-    values = {} if table is None else {"providers": MappingProxyType({name: MappingProxyType(table)})}
+    values: dict[str, Mapping[str, object]] = {"http": MappingProxyType(asdict(SHIPPED))}
+    if table is not None:
+        values["providers"] = MappingProxyType({name: MappingProxyType(table)})
     return Settings(Path("config.toml"), MappingProxyType(values), Env({}, {}), "")
 
 
@@ -95,9 +102,9 @@ def built():
 
 @pytest.fixture
 def entries(built):
-    def factory(table, env):
+    def factory(table, env, limits):
         built.append(table)
-        return Made(table, env)
+        return Made(table, env, limits)
 
     return {"priv": entry(keys=TERMS_KEYS, needs_terms=True, factory=factory)}
 
@@ -147,6 +154,15 @@ def test_the_factory_gets_its_table_and_the_environment(entries):
     source = made("priv", settings, entries)
     assert dict(source.table) == ON
     assert source.env is settings.env
+
+
+def test_the_factory_gets_the_limits_of_the_file(project, monkeypatch):
+    plugins(monkeypatch, good=entry())
+    edit(project, "retries = 3 ", "retries = 7 ")
+    edit(project, "requests_per_second = 5 ", "requests_per_second = 0.5 ")
+    path = project / "config.toml"
+    write(path, path.read_text(encoding="utf-8") + "\n[providers.good]\nenabled = true\ndepth = 5\n")
+    assert made("good", load_settings(path)).limits == replace(SHIPPED, retries=7, requests_per_second=0.5)
 
 
 def test_without_network_and_keys_no_table_is_needed():
@@ -230,9 +246,9 @@ def test_the_schema_is_not_changed_and_only_named_plugins_are_loaded(monkeypatch
     loaded = plugins(monkeypatch, good=entry(), other=entry())
     named = SCHEMA.named
     found = schema_for({"providers": {"good": 1, "goood": {}}})
-    assert dict(found.named["providers"]) == {"good": GOOD_KEYS}
+    assert dict(found.named["providers"]) == {**SCHEMA.named["providers"], "good": GOOD_KEYS}
     assert SCHEMA.named is named
-    assert dict(SCHEMA.named) == {}
+    assert list(SCHEMA.named["providers"]) == ["binance", "deribit"]
     assert loaded == ["good"]
 
 
@@ -258,11 +274,20 @@ def test_a_name_that_needs_quotes(name, tmp_path, monkeypatch):
         build(name, load_settings(source))
 
 
+@pytest.mark.parametrize("name", ["good", "a.b"])
+def test_show_prints_the_bound_of_a_key_of_a_plugin(name, project, monkeypatch):
+    plugins(monkeypatch, (name, entry()))
+    with_table(project, f"\n[providers.'{name}']\nenabled = false\ndepth = 5\n")
+    lines = run("config", "show").stdout.splitlines()
+    assert [line.split("|")[3].strip() for line in lines if ".depth " in line] == ["at least 1"]
+
+
 @pytest.mark.parametrize("table", ["providers = 5\n", "[providers]\ngood = 1\n", "[providers.good]\nnew = 1\n"])
 def test_a_wrong_table_is_reported_not_crashed_on(table, tmp_path, monkeypatch):
     plugins(monkeypatch, good=entry())
-    text = profile_text().replace("[paths]", table + "[paths]") if table.startswith("providers") else None
-    source = write(tmp_path / "config.toml", text or profile_text() + "\n" + table)
+    bare = offline_profile(tables=False)  # "providers = 5" cannot stand beside that table
+    text = bare.replace("[paths]", table + "[paths]") if table.startswith("providers") else None
+    source = write(tmp_path / "config.toml", text or bare + "\n" + table)
     with pytest.raises(ConfigInvalidError, match="providers"):
         load_settings(source)
 
@@ -379,14 +404,14 @@ def test_building_a_provider_runs_no_other_plugin(name, expected, monkeypatch):
 
 def test_an_unknown_name_lists_the_installed_ones_without_loading_them(monkeypatch):
     loaded = plugins(monkeypatch, good=entry(), other=entry(), synthetic=entry())
-    with pytest.raises(ConfigError, match=r"known: good, other, synthetic\.$"):
+    with pytest.raises(ConfigError, match=r"known: binance, deribit, good, other, synthetic\.$"):
         build("nothing", settings_with(None))
     assert loaded == []
 
 
 def test_a_plugin_that_cannot_be_loaded_is_not_listed_as_known_beside_itself(monkeypatch):
     plugins(monkeypatch, bad=raise_importerror)
-    with pytest.raises(ConfigError, match=r"'bad'; known: synthetic\.$"):
+    with pytest.raises(ConfigError, match=r"'bad'; known: binance, deribit, synthetic\.$"):
         build("bad", settings_with(None))
 
 

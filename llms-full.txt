@@ -8,11 +8,11 @@ Sister project and model for structure: https://github.com/fortalbrz/commodities
 STATUS, 2026-12-25: MILESTONES M0a AND M0b ARE COMPLETE; M0c IS NEXT.
   What exists: the version, the error classes, the compute backend, the normal distribution functions, the configuration (schema,
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
-  `config show | diff | profile`, `doctor`, `providers list | test` and `test providers`; the protocols, the registry and an invented
-  market of data providers (providers/); the contract suite of data providers (testing/); the time vocabulary and the table schemas (models.py); the dated specifications of instruments
+  `config show | diff | profile`, `doctor`, `providers list | test`, `test providers` and `data fetch | status | gaps | licences`; the protocols, the registry, an invented
+  market, the Binance instruments and status and the Deribit option chain and trades of data providers (providers/); the contract suite of data providers (testing/); the time vocabulary and the table schemas (models.py); the dated specifications of instruments
   (instruments.py); licences and values that keep their sources (licence.py); the append-only store of the tables (storage.py);
-  the record of what was fetched and what is missing (coverage.py); the tooling and the tests.
-  No data is fetched yet and no command stores any; no backtest or order code. No release on PyPI.
+  the record of what was fetched and what is missing (coverage.py); long downloads of option trades (fetch.py); the tooling and the tests.
+  Only Binance instruments and status and Deribit options (off until the terms are accepted) are fetched; one command, `data fetch`, stores data: the option trades of Deribit. No backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
@@ -35,8 +35,8 @@ src/crypto_quant/ [implemented: skeleton, backend, special functions, configurat
   The version, the error classes, backend.py, special.py and the configuration: schema and validation (config/schema.py), loading
   (config/loader.py), .env (config/secrets.py), the answers of init (config/wizard.py), the repair and the checks of the machine
   (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
-  profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py, registry.py and synthetic.py, testing/data.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
-  (console output) and providers/_http.py (the HTTP client of the providers: every failed request is a reason, never an exception).
+  profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py, registry.py, binance.py, deribit.py and synthetic.py, testing/data.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
+  (console output) and providers/_http.py (the HTTP client of the providers: every failed request is a reason, never an exception) with providers/_limit.py (the deadline of a try, kept by the TLS socket).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
 </implemented>
@@ -81,7 +81,7 @@ Live trading at exchanges is locked until NautilusTrader 2.0.0 is final (2.0.0rc
   Core today: numpy, pandas, pyarrow, python-dotenv, requests, rich, tomlkit, typer, urllib3.
   Extras today: stats (arch, statsmodels), api (fastapi, uvicorn), viz (plotly), gpu (cupy), all (stats, api, viz).
 [planned: M3a] from PyPI, distribution PyCryptoQuant; until a release exists, the name is not ours on the index.
-[planned: with each milestone] core: requests. Extras: trade (nautilus_trader, exact pin, a pre-release today),
+[planned: with each milestone] Extras: trade (nautilus_trader, exact pin, a pre-release today),
   evm (web3>=8,<9, eth-abi, starlette, uvicorn), databento; trade joins `all` only when its pin is final.
 A missing extra raises DependencyError with the command that adds it.
 </install>
@@ -120,7 +120,9 @@ Schema(version, root, tables, named, rules=())     tables must be present and co
   rules: checks across tables, run only when all else is valid
 Issue(code, path, line, message, suggestion=None)     its message never quotes a text of the file
   code: syntax missing_key missing_table unknown_key unknown_table wrong_type bad_value unset old_version new_version
-SCHEMA (version 1): config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute] device n_jobs seed
+SCHEMA (version 1): config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute] device n_jobs seed,
+  [http] (the limits of every request; keys in <config>) with three rules: request_max_s above read_timeout_s, rate_limit_wait_s not
+  above max_wait_s, max_hold_s not below max_wait_s
 validate(data, text, schema=SCHEMA, *, today=None) -> tuple[Issue, ...]     data from tomllib; all issues at once, another version alone
   config/schema.py also has find_line(text, path) -> int | None, inside the module: 1-based; an absent key gives
   the header of its table; None when no line is certain
@@ -158,6 +160,8 @@ Secret.reveal() -> str; repr and str of Secret and Env hide every value.
 differences(values, profile_values) -> ((path, yours, shipped), ...)     every leaf; an absent side is None; lists are lists
   a bool never equals a number, 10 equals 10.0; an empty table of one side only is listed as {}
 plain(value) -> dicts and lists instead of read-only tables and tuples
+bounds(key) -> str     "at least 0.1, at most 20", or "" without bounds; the column `bound` of `config show`. A rule between two keys is
+  not part of it
 
 # --- configuration: repair (config/doctor.py) --- [implemented]
 repair(text, schema, profile) -> Repair(text, changes, left)     pure, never raises for a bad file; what `doctor` runs. profile is its TOML text.
@@ -167,8 +171,10 @@ repair(text, schema, profile) -> Repair(text, changes, left)     pure, never rai
   upgrade that touches a protected key is dropped, and an old file is upgraded before the other three, which then run).
   A protected key is never renamed or converted; a missing one gets the inactive value of the profile. Each edit is checked: the new data
   is the old data plus that edit, else it is dropped. Left, too: a missing key of a table without a [header] of its own, a key inside { }
-  to rename, a key or table that the profile does not have. No named table is added. Nothing unprotected is added beside an
-  unknown name that looks like it; both stay in left.
+  to rename, a key or table that the profile does not have. Nothing unprotected is added beside an unknown name that looks like it;
+  both stay in left. A named table (such as [providers.<name>]) may be absent: each one that the profile and the schema have is offered,
+  with enabled = false, also when a file lacks only that key in it; not beside a misspelling, not to a file of another version. A file
+  that lacks only such a table is valid: `doctor --check` lists the offer and exits with 0.
 write_atomic(path, data)     temporary file in the same folder, then os.replace; ConfigError, and the old file stays
   The file and its backup keep the mode (never wider while written); on Windows they take the access rights of the folder.
 write_with_backup(source, text, now) -> Path     copies to <name>.bak-YYYYMMDD-HHMMSS[-n] (never overwritten), then write_atomic (UTF-8)
@@ -193,7 +199,7 @@ CHECKS: tuple[Check, ...]     today: check_plugins (a warn "providers.<name>" pe
 check_machine(settings, checks=CHECKS) -> tuple[Finding, ...]     a check that raises is a problem with the class of the error only
   variables: every non-empty key ending in _env of a table without enabled = false names a set variable; the detail says from where.
     The name is shown only when the variable is set or looks like a name (capitals), else the path of the key.
-  compute: array_module(device) works.  store: the nearest existing parent of paths.store can be written; disk: warn below 5 GB free.
+  compute: array_module(device) works.  store: the nearest existing parent of paths.store can be written; disk: warn below [recorder] min_free_gb.
   git: problem when git tracks the configuration file or the .env beside it; no git or no repository: ok; git giving no answer
     (it fails, or takes more than 10 s and is ended with what it started): warn, "could not be checked".
     git is taken only from a full-path folder of PATH, never the current folder or that of the file (Windows: git.exe only). It gets no other
@@ -252,7 +258,7 @@ Tables (key | other columns). Common, except in downloads and coverage: venue, i
 Conventions: prices and sizes float64; missing is NaN, never 0; volatility and rates are fractions; funding above zero means longs pay;
   a year has 365 days; two venues are never spliced into one series.
 
-# --- instruments (instruments.py, instruments.toml) --- [implemented; no provider of real data fetches specifications yet]
+# --- instruments (instruments.py, instruments.toml) --- [implemented; of real venues only Binance gives specifications yet]
 instrument_id = "{venue}:{kind}:{symbol}", e.g. "binance:perp:BTCUSDT"; "#2" when a venue reuses a symbol for another coin.
   Venue: a-z 0-9 _. Symbol: as the venue writes it, printable, without ":" "#" and blanks. asset_id joins the same coin across
   venues; a ticker does not.
@@ -290,7 +296,7 @@ AssetMap(reviewed_on, stables, wrapped, tradfi, reused)     load_asset_map() rea
 standard_fees(venue, kind) -> FeeSchedule     lowest tier, no token discount; binance and deribit spot, perp, future, read on
   2026-12-24 (sources in instruments.toml); another pair: DataNotFoundError. Not the fees of an account.
 
-# --- licences (licence.py) --- [implemented; only the synthetic market has a record; enforcement in services: M1]
+# --- licences (licence.py) --- [implemented; only the synthetic market, Binance and Deribit have records; enforcement in services: M1]
 Licence(storage, redistribute, publish_charts, allow_ml, allow_index, commercial, share_models, automated, retention, terms_url, read_on)
   Frozen, by keyword. storage = allowed local none; retention = perpetual while_account_open delete_on_cancel unknown.
   An unknown permission is False (retention "unknown"); storage, terms_url and read_on have no default. A permission that is no bool,
@@ -309,7 +315,7 @@ output_class(sources, licences) -> OutputClass = "open" (every source redistribu
   source publish_charts) | "local" (anything else, a source without a licence or with storage "none", the empty set).
   sources that are no set, or licences that are no mapping: SchemaError.
 
-# --- store (storage.py) --- [implemented: no command and no provider fills it yet]
+# --- store (storage.py) --- [implemented]
 Store(root, extra=())          extra: read-only copies, never written; the root itself and a repeated path are read once;
                                a folder of extra that does not exist: ConfigError. .root is the own folder; absent: reads as empty.
 open_store(settings) -> Store  paths.store, read with paths.extra_stores
@@ -319,6 +325,10 @@ open_store(settings) -> Store  paths.store, read with paths.extra_stores
     time column of the table; columns change no row
   .unreadable() -> paths             damaged files that the reads of this object skipped and did not read well since, sorted
   .size(table=None) -> int           bytes of the own root
+  .summary(table) -> Summary         from the footers, own root and extra stores, no row read; a sound footer is no full check
+  .free_bytes() -> int               free space of the disk of the root (nearest folder that exists); not given: StorageError
+Summary(rows, first, last, bytes, unreadable, venues)     a row stored twice counts twice; first, last of the time column or None;
+  unreadable: files with a damaged footer, counted in bytes and venues only
   <root>/<table>/venue=<venue>/month=<YYYY-MM>/<latest retrieved_at, YYYYMMDDTHHMMSS>-<8 hex>.parquet (zstd, page checksums);
   a table without venue uses venue=none. Files are only added, never rewritten. Every file is written and synced under a temporary
   name before the first rename: atomic per file, not per call; a repeated append is read once, so a retry is safe.
@@ -340,7 +350,7 @@ open_store(settings) -> Store  paths.store, read with paths.extra_stores
   after about 0.4 s of retries, too many open files, gone or a link without target) is a StorageError; a memory error passes through.
   A folder that does not fit the layout but holds .parquet files is warned about once; an extra store without any table folder too.
 
-# --- coverage (coverage.py) --- [implemented: no command and no provider fills it yet]
+# --- coverage (coverage.py) --- [implemented]
 Interval = tuple[datetime, datetime]      half open, [start, end); results are in UTC
 subtract(whole, parts) -> tuple of (start, end)     of int or datetime; sorted, disjoint stretches of whole that no part
   covers; parts in any order, overlapping, empty or outside. A whole without length is returned unless start <= t < end of a part.
@@ -376,8 +386,12 @@ Protocols, all runtime_checkable (isinstance looks at names only); each method r
   scope: a spec, or an asset_id for all its options. Windows are [start, end).
   [planned] QuoteSource.quote(base, quote) -> Quote (live only, not stored), LiquidationStream.liquidations(specs) -> Iterator[Batch]
 Probe(start, end, interval, spec, asset_id, series_id, open_interest_interval)    frozen; None: the provider has none
-ProviderEntry(factory(table, env), licences, needs_terms, tables, keys, probe, network=True)    frozen
-providers() -> Mapping[name, ProviderEntry]     built in (synthetic) and entry points of group "crypto_quant.providers"; a plugin
+HttpLimits(requests_per_second, connect_timeout_s, read_timeout_s, request_max_s, max_body_mb, retries, backoff_s, rate_limit_wait_s,
+  rate_limit_tries, max_wait_s, max_hold_s, clock_warn_s)    frozen; no default: the values of [http]. HttpLimits.of(settings.table("http")). The pace
+  is that to one provider: two hosts of one share it or are asked one after the other. A longer wait of a venue than max_wait_s is a gap
+  at once, and is held for all calls for max_hold_s at most
+ProviderEntry(factory(table, env, limits), licences, needs_terms, tables, keys, probe, network=True)    frozen
+providers() -> Mapping[name, ProviderEntry]     built in (synthetic, binance, deribit) and entry points of group "crypto_quant.providers"; a plugin
   that fails to load, is no ProviderEntry, takes a taken name or is named "*" is skipped with a warning
 build(name, settings, entries=None, *, today=None) -> Source    loads only the plugin of that name. A provider with network, terms
   or keys needs [providers.<name>], enabled = true, with needs_terms a date YYYY-MM-DD in accept_terms, not after today (typed by
@@ -408,11 +422,68 @@ SyntheticProvider(world, clock)     venue synthetic, source synthetic:world (eve
   of volatility, theta per day of a 365-day year. A block trade of the last 8 h is not served yet and no gap says so: ask again.
   What instruments gives is a history for Specs: after day 30 BBB's perpetual has two rows, which changes() refuses.
 
-# --- providers (providers/) --- [planned: binance, deribit M0c; others M1; databento, tardis M3b; bitstamp, chainlink M5b]
+# --- Binance (providers/binance.py) --- [implemented: instruments and status; bars, funding, open interest planned: M1]
+BinanceProvider(spot: Http, futures: Http)     name "binance"; InstrumentSource, StatusSource; source binance:rest. Built by the
+  registry ([providers.binance] enabled = true, on in paper-free.toml), one private client per host. No key. licences "rest" (local,
+  automated, nothing published) and "archive" (also charts, ML, index; used from M1). SPOT_PER_SECOND = 5 (6000 weight a minute).
+  .instruments(): spot (valid_from first_seen) and USD-M (valid_from = onboardDate, basis venue). Kinds: PERPETUAL and
+  TRADIFI_PERPETUAL -> perp, CURRENT_QUARTER and NEXT_QUARTER -> future. Class by underlyingType; COIN by the asset map. valid_to =
+  deliveryDate for DELIVERING, DELIVERED, SETTLING, CLOSE and a delivered future. asset_id = baseAsset as written (1000SHIB stays).
+  Silent: PENDING_TRADING, spot BREAK. Warned and left out: unknown status, contractType or underlyingType, a symbol no id holds.
+  A symbol that cannot be read: warned, left out, a gap. fundingInfo failed: perpetuals left out, a gap (also for a row that names
+  no symbol). A perpetual without a row: left out, warned, no gap, until deliveryDate has passed; then kept, schedule None, ended.
+  maintenance_tiers empty; fees standard.
+  .status(): venue_status item "system", state "normal" | "maintenance", else no row and a gap.
+
+# --- Deribit (providers/deribit.py) --- [implemented: option chain and option trades; other data planned: M1]
+DeribitProvider(http: Http, history: Http)     name "deribit"; OptionChainSource, TradeSource; source deribit:rest. Built by the
+  registry only with [providers.deribit] enabled = true and accept_terms = a date the user typed (off as shipped), one private client
+  per host (www, history), no key, PER_SECOND = 20 (the venue's limit;
+  the pace is [http] requests_per_second). licences "rest": local, automated, nothing else, retention unknown.
+  .settling_in(("coin",) | ("usdc",) | both) -> DeribitProvider     same clients; empty or unknown: ValueError. Built with both.
+  .option_chain("BTC" | "ETH")  option_quotes, pit seen, both halves (currency=<coin>, currency=USDC), index asked once. price_unit
+    coin or USDC; mark_iv fraction; zero or missing bid, ask, mark_iv: NaN; no bid_iv, ask_iv or greeks; oi_base coins, 8 h old.
+    A failed or empty half is a gap whose detail names it (BTC, BTC_USDC); index failure: index_price NaN and a gap (index btc_usd: ...).
+  .trades("BTC" | "ETH" | "BTC_USDC" | "ETH_USDC", start, end)  trades, pit rule, qty_base = raw_qty = amount (coins), available_at =
+    period_end + 8 h for a block trade. Another scope: DataNotFoundError. A window starting over 24 h ago is read on the history host,
+    pages of 1000 from the last stamp, rows told apart by trade_id. Stopped pages: gap from the last stamp to end. Unreadable rows:
+    one "error" gap for each stretch in which they may lie. No trade at all: gap "empty". What the history host does not give (no
+    trade, or a failure other than geo and rate_limit) never costs the last day: gap up to now-24h ("empty", "retired" or the reason)
+    and [now-24h, end) from www. "retired": 404, 410, method switched off, or unknown host while www answers. After geo or
+    rate_limit: one gap, nobody else asked. After the clock: gap "empty", not asked for; from usOut - 8 h on, when
+    usOut is over clock_warn_s behind our clock: gap "empty" too, rows kept. Read less than 8 h after end: block trades
+    can still come; read again before calling it final. Unknown name: left out and warned; other coins: silent.
+    Warns once when the clock of the venue differs from ours by more than [http] clock_warn_s.
+  Open: whether the history host answers for currency=USDC, and from which day.
+option_scopes(assets, settlements) -> ("BTC", "BTC_USDC", ...)     the scopes of trades for the two lists of [recorder]; unknown: ValueError
+BLOCK_DELAY = 8 h     how late a block trade may be published
+parse_option(name) -> OptionName     "BTC-5JAN27-100000-C" or "BTC_USDC-..."; else SchemaError
+OptionName(coin, expiry, strike, option_type, settlement)     named tuple; expiry 08:00 UTC; settlement "coin" | "usdc"
+  Live test: pytest -m live tests/test_deribit_live.py, with CRYPTO_QUANT_TEST_CONFIG naming a file in which the terms are accepted.
+
+# --- long downloads (fetch.py) --- [implemented: trades of a source with option scopes]
+OPTION_TRADES = "option_trades"     the item in coverage; the rows are in the table trades
+fetch_trades(source, store, scopes=, start=, end=, now=, settle=, estimate_days=, max_failed_days=, min_free_gb=, confirm=, free_bytes=,
+  progress=) -> FetchReport     by keyword, no default. Asks what coverage.missing gives up to min(end, now), one UTC day after the other,
+  oldest first, all scopes of a day before the next; venue = source.name. free_bytes() before each day: below min_free_gb * 10**9 nothing is
+  asked, the rest is a gap "disk" per scope. confirm(Estimate) once, after estimate_days UTC days on which a scope asked whole gave a row
+  (empty days before and parts of days do not count) when days are left; False ends. max_failed_days failed days in a row (calendar
+  neighbours) of one scope end the run: a failed day was asked whole, gave no row and has a gap other than "empty"; a part of a day never
+  counts. Days never asked stay missing, no gap. (now - settle, now) is stored, never done, never a gap. An exception of the source passes.
+FetchReport(rows, bytes, gaps, days_done, days_left, stopped, first_rows, failed_days)     a day = one UTC day of one scope; stopped "" |
+  "estimate" | "disk" | "failures"; first_rows: scope -> earliest period_end of this run; failed_days: after "failures", scope -> (first, last)
+store_window(store, venue, scope, window, batch, settled=, now=) -> Stored     one window: append_batch, then mark_gaps, then mark of the
+  window without its gaps up to settled. Gaps are cut to the window; one without length there counts for all of it.
+Stored(rows, bytes, gaps)     bytes on the disk; after settled only gaps other than "empty"; an "empty" one from under 1 h before
+  settled to the end of the window is recorded, not reported
+estimate(parts, stored, free, min_free) -> Estimate(bytes_expected, bytes_free_after, allowed)     parts: per scope (bytes of its whole days,
+  how many, time still missing); each at its own rate, one without a whole day at the largest of the others; stored: all so far; rounded up once
+
+# --- providers (providers/) --- [planned: others M1; databento, tardis M3b; bitstamp, chainlink M5b]
 They fetch from venues and public sources (design 7.2).
 
 # --- contract suite of data providers (testing/data.py) --- [implemented]
-data_checks(source, probe, *, now) -> tuple[Check, ...]     by the protocols that the source follows; asks nothing until a check
+data_checks(source, probe, *, now, entry=None) -> tuple[Check, ...]     by the protocols that the source follows; asks nothing until a check
   runs; the whole window is asked once per method and shared; None in the probe leaves out what needs it; bars "trade", funding for
   a perpetual only, open interest not for a spot, books with depth 10. now: aware, only for the licence dates (not the clock of the source).
 run_checks(checks) -> tuple[CheckResult, ...]     never raises; an Exception is a failed result "Type: message"
@@ -432,6 +503,7 @@ Checks: schema (conform), has_rows (a row for the window of the probe; gaps in t
   gaps, which for a bar reach its end; gaps without length do not count; funding measured by interval_h of the later row (a gap for the row of a switch may use either interval); the
   running funding interval excepted; snapshots without rows need a gap), source_named ("provider:family" with a licence), empty_is_not_an_error (before the listing: no
   row, a gap), naive_time_refused (CryptoQuantError or ValueError); and source.licence_record (URL, date not after today in UTC+14).
+  source.name: source.name == entry, the registered name; left out without entry, always run by `providers test`; data fetch refuses (exit 3).
   `providers test` adds a failed source.tables for a table that the entry declares and no check asked for.
   Imported from crypto_quant.testing, which needs no pytest: parametrize data_checks(...) with ids=c.name, call check.run().
 
@@ -489,9 +561,9 @@ Delisted perpetual: mean index of the last 30 minutes. Delisted spot long: -50 %
 </accounting>
 
 <cli>
-[implemented: --version, init, config show | diff | profile, doctor, providers list | test, test providers (cli/)] [planned: the rest; the milestone of each group is in brackets]
+[implemented: --version, init, config show | diff | profile, doctor, providers list | test, test providers, data fetch | status | gaps | licences (cli/)] [planned: the rest; the milestone of each group is in brackets]
 Common options: --config --dry-run --resume --json (today --config on every command that reads the file, --json on each but init).
-Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard (init: something is at the path).
+Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard (init: something is at the path; data fetch: too little free space).
 providers      [implemented] providers list [--config PATH] [--json] | providers test [NAME] [--config PATH] [--json] | test providers [NAME] [--config PATH] [--json]
                  list: name -> {"tables", "enabled", "terms": "not needed" | "accepted" | "not accepted", "network"}; builds nothing; a broken
                  plugin is listed as not enabled and explained on stderr. test: the contract suite, {name: [{"name", "passed", "detail"}]};
@@ -519,7 +591,15 @@ configuration  [implemented] config show [--config PATH] [--json] | config diff 
                  (exit 5). Input ended, Ctrl+C or "n": nothing written, exit 1. When the file names variables and there is no .env
                  beside it, offers one with empty names, mode 600. Ends with the extras to install and `crypto-quant doctor`.
                  [planned: with each milestone] questions about sources, venues, limits and alerts.
-data           [M0c] record (--stream with M8), schedule, data fetch [--source --table --start --resume] | status | gaps | licences
+data           [implemented] data fetch --source NAME --table trades --start YYYY-MM-DD [--resume] [--dry-run] [--config PATH] [--json] | data status [--config PATH] [--json] | data gaps [--item NAME] [--config PATH] [--json] | data licences [--config PATH] [--json]
+                 fetch: the past of the options of [recorder] option_assets x option_settlements, up to now; only deribit serves it. Start it once,
+                 as soon as the user has accepted the terms: the oldest day is lost every day. A period whose first UTC day has a record needs
+                 --resume (else exit 2). --dry-run: reads coverage only, builds nothing, works before the terms are accepted. The last 8 hours
+                 are asked again each time. Exit 0 all, 4 gaps or failures, 5 estimate or disk, 2 wrong use, 3 configuration and terms, 1 disk or
+                 an error of the source (its text without the values of .env, no traceback).
+                 status: per table rows, first, last, bytes, unreadable footers (not a full check). gaps: Coverage.gaps. licences: per
+                 source storage, retention, automated, stored (whether the venue has rows; null: not known), terms.
+               [M0c] record (--stream with M8), schedule     [M1] data fetch --for NOTEBOOK
                `record` takes one snapshot of each configured item and exits; a timer calls it; `schedule` prints the timer and installs nothing
 pipeline       [M3a] run NAME, status       a step can never turn on live trading
 research       [M2] backtest, simulate, sweep, validate     [M3a] trend, carry [--forecast], vol [--target], risk     [M3b] index, factors, portfolio
@@ -543,17 +623,22 @@ Keys of this release [implemented]:
   (root)      config_version mode
   [paths]     store extra_stores
   [compute]   device n_jobs seed
+  [http]      requests_per_second connect_timeout_s read_timeout_s request_max_s max_body_mb retries backoff_s rate_limit_wait_s rate_limit_tries max_wait_s max_hold_s clock_warn_s
+  [recorder]  option_assets option_settlements min_free_gb estimate_days max_failed_days
+  [providers.binance] enabled
+  [providers.deribit] enabled accept_terms
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
 Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
   table of a later release is an unknown key, so an error: start from `init`, never from this list.
-  Known order: M0a config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute]; M0c providers, recorder; M1 data;
+  Known order: M0a config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute]; M0c http, providers, recorder; M1 data;
   M2 paths.journal; M4 paths.state, limits, guards, runner, alerts, heartbeat. Profiles: paper-free M0a, research-paid M3b, live-guarded M4.
 All tables as designed [planned: with each milestone]:
   config_version, mode = "paper" | "demo" | "live"
   [paths] store journal state extra_stores                 [compute] device n_jobs seed
+  [http] the keys listed above
   [data] bars funding options macro usdc_usd usdc_usd_sources
   [providers.<name>] enabled accept_terms api_key_env max_cost_usd
-  [recorder] items option_assets option_settlements ("coin" and "usdc" as shipped; from M0c) min_free_gb heartbeat_url_env
+  [recorder] the keys listed above, and items, heartbeat_url_env
       items (none by default): option_chain 1 h, option_trades 12 h (Deribit: need [providers.deribit] enabled = true and an accept_terms
       date typed by the user); instruments 24 h, status 1 h (Binance); margin_tiers from M5a. Run `record` from an hourly timer.
   [paper] capital currency                                 [decision] time latency_minutes max_late_hours

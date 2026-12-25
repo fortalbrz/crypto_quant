@@ -76,7 +76,7 @@ def problem_with(answers: Answers, path: str) -> str | None:
         One line that says what is wrong, without the answer; None when the key is fine.
     """
     # The message of the check is for a file: its advice on TOML quoting is wrong for a typed answer.
-    if _has_control_character(getattr(answers, path.rpartition(".")[2])):
+    if _has_control_character(getattr(answers, path.rpartition(".")[2], "")):
         return f"{path} holds a control character, such as a tab. Type or paste the answer without it."
     try:
         text = build_config(answers)

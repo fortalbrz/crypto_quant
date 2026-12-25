@@ -21,7 +21,11 @@ from crypto_quant.config.secrets import Env
 from crypto_quant.errors import ConfigError, ProviderDisabledError
 from crypto_quant.instruments import Specs
 from crypto_quant.licence import Licence
-from crypto_quant.providers.base import InstrumentSource, Probe, Source
+from crypto_quant.models import SystemClock
+from crypto_quant.providers._http import Http
+from crypto_quant.providers.base import HttpLimits, InstrumentSource, Probe, Source
+from crypto_quant.providers.binance import SPOT_PER_SECOND, BinanceProvider
+from crypto_quant.providers.deribit import PER_SECOND as DERIBIT_PER_SECOND, DeribitProvider
 from crypto_quant.providers.synthetic import SyntheticProvider, World
 
 __all__ = [
@@ -44,7 +48,7 @@ _UNSET = ("never", "paper")  # and Key.unset
 class ProviderEntry:
     """What the registry knows of a provider without building it."""
 
-    factory: Callable[[Mapping[str, Any], Env], Source]  # its TOML table and the environment
+    factory: Callable[[Mapping[str, Any], Env, HttpLimits], Source]  # its TOML table, the environment and [http]
     licences: Mapping[str, Licence]
     needs_terms: bool
     tables: tuple[str, ...]  # the tables of the store that it fills
@@ -63,7 +67,7 @@ class _At:
         return self.instant
 
 
-def _synthetic(table: Mapping[str, Any], env: Env) -> Source:  # ruff: ignore[unused-function-parameter] - it has no key and no secret
+def _synthetic(table: Mapping[str, Any], env: Env, limits: HttpLimits) -> Source:  # ruff: ignore[unused-function-parameter] - it has no key, no secret and no network
     """The synthetic market as of the end of its day 80, so that it says the same on every day."""
     world = World(20260101)
     return SyntheticProvider(world, _At(world.start + timedelta(days=81)))
@@ -76,6 +80,35 @@ def _synthetic_probe(source: Source) -> Probe:
     spec = Specs(frame).at("synthetic:perp:AAAUSDX", start).spec
     hour = timedelta(hours=1)
     return Probe(start, start + timedelta(days=4), "1h", spec, "AAA", "USDX-USD", hour)
+
+
+def _binance(table: Mapping[str, Any], env: Env, limits: HttpLimits) -> Source:  # ruff: ignore[unused-function-parameter] - public data: no key and no secret
+    """A client for each of the two hosts; the date on which the terms were read stands for their version."""
+    version = BinanceProvider.licences["rest"].read_on.isoformat()
+    clock = SystemClock()
+    spot = Http(clock, limits, venue_per_second=SPOT_PER_SECOND, terms_version=version)
+    return BinanceProvider(spot, Http(clock, limits, terms_version=version))
+
+
+def _binance_probe(source: Source) -> Probe:  # ruff: ignore[unused-function-parameter] - it has snapshots only
+    """The day before now; the provider has snapshots only, which have no window."""
+    now = SystemClock().now()
+    return Probe(now - timedelta(days=1), now, "1h", None, None, None, None)
+
+
+def _deribit(table: Mapping[str, Any], env: Env, limits: HttpLimits) -> Source:  # ruff: ignore[unused-function-parameter] - public data: no key and no secret
+    """A client for each of the two hosts; the date on which the user accepted the terms stands for their version."""
+    clock = SystemClock()
+    www, history = (
+        Http(clock, limits, venue_per_second=DERIBIT_PER_SECOND, terms_version=table["accept_terms"]) for _ in range(2)
+    )
+    return DeribitProvider(www, history)
+
+
+def _deribit_probe(source: Source) -> Probe:  # ruff: ignore[unused-function-parameter] - the window is by the clock
+    """The last 12 hours of the options of BTC, which the main host keeps."""
+    now = SystemClock().now()
+    return Probe(now - timedelta(hours=12), now, "1h", None, "BTC", None, None)
 
 
 _BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType(
@@ -97,7 +130,23 @@ _BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType(
             keys=MappingProxyType({}),
             probe=_synthetic_probe,
             network=False,
-        )
+        ),
+        "binance": ProviderEntry(
+            _binance,
+            BinanceProvider.licences,
+            needs_terms=False,
+            tables=("instruments", "venue_status"),
+            keys=cast("Mapping[str, Key]", SCHEMA.named["providers"]["binance"]),
+            probe=_binance_probe,
+        ),
+        "deribit": ProviderEntry(
+            _deribit,
+            DeribitProvider.licences,
+            needs_terms=True,
+            tables=("option_quotes", "trades"),
+            keys=cast("Mapping[str, Key]", SCHEMA.named["providers"]["deribit"]),
+            probe=_deribit_probe,
+        ),
     }
 )
 
@@ -219,13 +268,18 @@ def all_licences() -> Mapping[str, Licence]:
     """The licence of every source of every provider, by ``"provider:family"``."""
     return MappingProxyType(
         {
-            f"{name}:{family}": licence
+            source: licence
             for name, entry in providers().items()
-            if isinstance(entry.licences, Mapping)
-            for family, licence in entry.licences.items()
-            if isinstance(licence, Licence)
+            for source, licence in _licences_of(name, entry).items()
         }
     )
+
+
+def _licences_of(name: str, entry: ProviderEntry) -> dict[str, Licence]:
+    """The licences of one entry, by ``"provider:family"``; what is no licence is left out."""
+    if not isinstance(entry.licences, Mapping):
+        return {}
+    return {f"{name}:{family}": found for family, found in entry.licences.items() if isinstance(found, Licence)}
 
 
 @dataclass(frozen=True)
@@ -303,7 +357,7 @@ def build(
         known = sorted({*(_installed_names() if entries is None else entries)} - {name})
         raise ConfigError(f"there is no provider {name!r}; known: {', '.join(known) or 'none'}.")
     table = _table_for_factory(name, entry, settings, today or date.today())
-    return entry.factory(table, settings.env)
+    return entry.factory(table, settings.env, HttpLimits.of(settings.table("http")))
 
 
 def _table_for_factory(name: str, entry: ProviderEntry, settings: Settings, today: date) -> Mapping[str, Any]:

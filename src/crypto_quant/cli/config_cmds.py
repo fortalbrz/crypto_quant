@@ -36,8 +36,8 @@ from crypto_quant.config.loader import (
     read_document,
     target,
 )
-from crypto_quant.config.reference import differences, plain
-from crypto_quant.config.schema import SCHEMA, Issue, validate
+from crypto_quant.config.reference import _keys, bounds, differences, plain
+from crypto_quant.config.schema import SCHEMA, Issue, split_path, validate
 from crypto_quant.config.wizard import (
     Answers,
     build_config,
@@ -49,6 +49,9 @@ from crypto_quant.config.wizard import (
 )
 from crypto_quant.errors import ConfigError, ConfigMissingError
 from crypto_quant.models import SystemClock
+from crypto_quant.providers.binance import BinanceProvider
+from crypto_quant.providers.deribit import DeribitProvider
+from crypto_quant.providers.registry import schema_for
 
 FIRST_QUESTION = "What do you want to do (study, paper or live)"
 SAME_FILE = 'study and paper write the same file in this version: mode = "paper".'
@@ -79,15 +82,17 @@ def init(
 
 @config_app.command()
 def show(config: ConfigOption = None, as_json: JsonOption = False) -> None:
-    """Show the values of your configuration file."""
+    """Show the values of your configuration file and the bounds of each."""
     with guard():
         settings = load_settings(_located(config, may_offer=not as_json))
     if as_json:
         print_json({"source": str(settings.source), "values": plain(settings.values)})
         return
-    rows = [(path, _literal(value)) for path, value, _ in differences(settings.values, {})]
+    bound = {parts: bounds(key) for parts, key in _keys(schema_for(settings.values))}
+    found = differences(settings.values, {})
+    rows = [(path, _literal(value), bound.get(split_path(path), "")) for path, value, _ in found]
     _ui.info(f"file: {settings.source}")
-    _ui.show(_ui.table(pd.DataFrame(rows, columns=["key", "value"])))
+    _ui.show(_ui.table(pd.DataFrame(rows, columns=["key", "value", "bound"])))
 
 
 @config_app.command()
@@ -163,6 +168,7 @@ def _write_config(source: Path, *, ask: bool) -> None:
     try:
         answers = _ask_answers() if ask else default_answers()
         text = build_config(answers)
+        _name_terms(text)
         for path in unusable_names(text):
             _ui.warn(f"{path} cannot be the name of a variable; write the name there, never the key itself.")
         template = env_template(text)
@@ -191,6 +197,21 @@ def _write_config(source: Path, *, ask: bool) -> None:
         _ui.info(f"this setup needs the extra {extra}: in the source checkout, run `uv sync --inexact --extra {extra}`")
 
 
+def _name_terms(text: str) -> None:
+    """Show the terms of Binance when the file switches it on, as using it counts as agreement (design 7.2).
+
+    Show those of Deribit while they are not accepted: only the user writes the date.
+    """
+    tables = tomllib.loads(text).get("providers", {})
+    if tables.get("binance", {}).get("enabled"):
+        _ui.info("Binance is on in this file. Using its data means accepting its terms; read them:")
+        for licence in BinanceProvider.licences.values():
+            _ui.info(f"  {licence.terms_url}")
+    if "deribit" in tables and not tables["deribit"].get("accept_terms"):
+        _ui.info("Deribit is off. To use it, read its terms and type the date in [providers.deribit] yourself:")
+        _ui.info(f"  {DeribitProvider.licences['rest'].terms_url}")
+
+
 def _ask_answers() -> Answers:
     """Ask for each choice until the schema accepts it."""
     defaults = default_answers()
@@ -205,9 +226,9 @@ def _ask_answers() -> Answers:
 
 
 def _ask_key(path: str, default: str, change: Callable[[str], Answers]) -> Answers:
-    table, key = path.split(".")
+    question = dict(_keys(SCHEMA))[split_path(path)].doc
     while True:
-        answers = change(_answer(SCHEMA.tables[table][key].doc, default))
+        answers = change(_answer(question, default))
         problem = problem_with(answers, path)
         if problem is None:
             return answers
@@ -255,17 +276,22 @@ def _repair_file(source: Path, *, check: bool) -> None:
         _print_issues("doctor cannot repair a file that is not valid TOML; correct it yourself:", error.issues)
         raise typer.Exit(3) from None
     schema = _with_plugins(data, SCHEMA)[0]
+    wrong = validate(data, text, schema)  # an offered table alone does not make a file wrong
     result = repair(text, schema, profile_text())
     if not result.changes and not result.left:
         _ui.ok("nothing to repair")
         return
-    _print_proposal(result, validate(data, text, schema))
+    _print_proposal(result, wrong)
     if check or not interactive():
         if result.changes and not check:
             _ui.warn("no terminal to ask: nothing was written")
-        raise typer.Exit(3)
-    if not result.changes or not _agreed(source, text, result.text):
-        raise typer.Exit(3)
+        agreed = False
+    else:
+        agreed = bool(result.changes) and _agreed(source, text, result.text)
+    if not agreed:
+        if wrong:
+            raise typer.Exit(3)
+        return
     if read_bytes(source) != before:
         _ui.error(f"{source} changed while doctor was asking: nothing was written. Run doctor again.")
         raise typer.Exit(3)

@@ -24,6 +24,7 @@ Other guides: [every command](cli.md), [the Python SDK](sdk.md), [every configur
   - [First configuration](#first-configuration)
   - [Basic use of the command line](#basic-use-of-the-command-line)
   - [Test the data providers](#test-the-data-providers)
+  - [Load the past of the options](#load-the-past-of-the-options)
   - [A first Python script](#a-first-python-script)
   - [Problems and solutions](#problems-and-solutions)
 - [Planned](#planned)
@@ -51,7 +52,7 @@ You need **no account, no key and no money**.
 
 | You can today | You cannot yet |
 |---|---|
-| write, show, compare and repair the configuration file | download market data |
+| write, show, compare and repair the configuration file | download and store market data with a command |
 | check your machine with `doctor` | run a backtest or a study |
 | use the instrument, fee, table, store and configuration functions from Python | trade on paper, in a demo system or for real |
 
@@ -146,11 +147,12 @@ uv run crypto-quant init
 | Question | What to answer |
 |---|---|
 | `What do you want to do (study, paper or live) [paper]` | `study` for research, `paper` for trading without money. Both write the same file in this version. `live` and `demo` are refused, because this version cannot send an order. |
-| `Folder of the stored data; a relative path starts at the folder of this file [data/store]` | Where market data will be kept, from a later milestone on. Press Enter, or type a folder on a disk with much free space. The folder is not created now. |
+| `Folder of the stored data; a relative path starts at the folder of this file [data/store]` | Where market data is kept. Press Enter, or type a folder on a disk with much free space. The folder is not created now. |
 | `Where arrays are computed: cpu or cuda (NVIDIA GPU) [cpu]` | `cpu` works everywhere. `cuda` needs an NVIDIA card and one more installation step, which `init` prints. |
 | `Number of parallel workers; the results do not depend on it [1]` | How many tasks may run at the same time. `1` is fine. |
 
-Then `init` shows the whole file and asks `Write this file? [y/N]`. Type `y`. With `n` or an empty line nothing is written. After a `y`:
+Then `init` shows the addresses of the terms of Binance, whose public data the file switches on: read them, because to use that
+data is to accept them. It also shows the address of the terms of Deribit, which stays off until you accept them. Next it shows the whole file and asks `Write this file? [y/N]`. Type `y`. With `n` or an empty line nothing is written. After a `y`:
 
 ```
 written: .../crypto_quant/config.toml
@@ -165,6 +167,11 @@ uv run crypto-quant init --defaults
 
 ```
 file: .../crypto_quant/config.toml
+Binance is on in this file. Using its data means accepting its terms; read them:
+  https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf
+  https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md
+Deribit is off. To use it, read its terms and type the date in [providers.deribit] yourself:
+  https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE
 written: .../crypto_quant/config.toml
 next: crypto-quant doctor
 ```
@@ -189,6 +196,34 @@ extra_stores = []                       # read-only copies, for example from the
 device = "cpu"                          # cpu | cuda
 n_jobs = 1
 seed = 20260101
+
+[http]                                  # every request that we send ourselves; a venue that allows less gets less
+requests_per_second = 5                 # to one provider; 0.1 to 20
+connect_timeout_s = 5                   # seconds, also for the TLS handshake and for each sending; 1 to 60
+read_timeout_s = 60                     # seconds without a byte; 1 to 300
+request_max_s = 300                     # seconds for one try in all; longer than read_timeout_s, up to 3600
+max_body_mb = 256                       # MiB of one answer; 1 to 2048
+retries = 3                             # further tries after a server error or a broken connection; 0 to 10
+backoff_s = 1                           # seconds before the first of them, doubled for each next one, up to max_wait_s; 0.1 to 60
+rate_limit_wait_s = 10                  # seconds after a 429 or 418 that does not say how long; 1 to 600, not above max_wait_s
+rate_limit_tries = 5                    # calls that end in a 429 or 418; 1 to 10
+max_wait_s = 120                        # seconds; when a venue asks for a longer wait, it is a gap at once; 1 to 3600
+max_hold_s = 86400                      # seconds; the longest time that such a wait is held; not below max_wait_s, up to 604800
+clock_warn_s = 60                       # seconds that our clock may differ from that of an answer before a warning; 1 to 3600
+
+[recorder]                              # what is loaded and kept of the options; each source stays off until you allow it
+option_assets = ["BTC", "ETH"]          # coins whose options are recorded and fetched
+option_settlements = ["coin", "usdc"]   # coin, usdc; one or both: which of these options; what is not recorded is lost
+min_free_gb = 5                         # GB; below it nothing is recorded or fetched; at least 0
+estimate_days = 7                       # whole days with data that `data fetch` loads before it says how much the rest needs; at least 1
+max_failed_days = 3                     # whole days in a row without an answer for one scope after which `data fetch` stops; at least 1
+
+[providers.binance]                     # public data, no key; using it means accepting the terms of Binance
+enabled = true
+
+[providers.deribit]                     # public data, no key; off until you have read its terms and typed the date
+enabled = false
+accept_terms = ""                       # "YYYY-MM-DD": the day on which you accepted the terms of Deribit
 ```
 
 You can change it with any text editor. The [configuration reference](configuration.md) explains each key.
@@ -225,7 +260,7 @@ You are ready.
 
 ### Basic use of the command line
 
-Today's commands all work on the configuration. The [command line guide](cli.md) has every command and option, the exit codes and the
+The first commands work on the configuration. The [command line guide](cli.md) has every command and option, the exit codes and the
 use in scripts.
 
 #### See your settings
@@ -237,16 +272,38 @@ uv run crypto-quant config show
 ```
 file: .../crypto_quant/config.toml
 
-| key                | value        |
-|--------------------|--------------|
-| config_version     | 1            |
-| mode               | "paper"      |
-| paths.store        | "data/store" |
-| paths.extra_stores | []           |
-| compute.device     | "cpu"        |
-| compute.n_jobs     | 1            |
-| compute.seed       | 20260101     |
+| key                            | value            | bound                    |
+|--------------------------------|------------------|--------------------------|
+| config_version                 | 1                |                          |
+| mode                           | "paper"          |                          |
+| paths.store                    | "data/store"     |                          |
+| paths.extra_stores             | []               |                          |
+| compute.device                 | "cpu"            |                          |
+| compute.n_jobs                 | 1                | at least 1               |
+| compute.seed                   | 20260101         | at least 0               |
+| http.requests_per_second       | 5                | at least 0.1, at most 20 |
+| http.connect_timeout_s         | 5                | at least 1, at most 60   |
+| http.read_timeout_s            | 60               | at least 1, at most 300  |
+| http.request_max_s             | 300              | at most 3600             |
+| http.max_body_mb               | 256              | at least 1, at most 2048 |
+| http.retries                   | 3                | at least 0, at most 10   |
+| http.backoff_s                 | 1                | at least 0.1, at most 60 |
+| http.rate_limit_wait_s         | 10               | at least 1, at most 600  |
+| http.rate_limit_tries          | 5                | at least 1, at most 10   |
+| http.max_wait_s                | 120              | at least 1, at most 3600 |
+| http.max_hold_s                | 86400            | at most 604800           |
+| http.clock_warn_s              | 60               | at least 1, at most 3600 |
+| recorder.option_assets         | ["BTC", "ETH"]   |                          |
+| recorder.option_settlements    | ["coin", "usdc"] |                          |
+| recorder.min_free_gb           | 5                | at least 0               |
+| recorder.estimate_days         | 7                | at least 1               |
+| recorder.max_failed_days       | 3                | at least 1               |
+| providers.binance.enabled      | true             |                          |
+| providers.deribit.enabled      | false            |                          |
+| providers.deribit.accept_terms | ""               |                          |
 ```
+
+`bound` says between which numbers a value must lie. The table `[http]` limits how the package asks for data.
 
 #### See what you changed
 
@@ -291,13 +348,15 @@ It prints the same list, then the exact difference, and asks. Type `y`:
 ```
 --- .../crypto_quant/config.toml
 +++ repaired
-@@ -9,5 +9,5 @@
+@@ -9,7 +9,7 @@
  
  [compute]
  device = "cpu"                          # cpu | cuda
 -n_job = "4"
 +n_jobs = 4
  seed = 20260101
+ 
+ [http]                                  # every request that we send ourselves; a venue that allows less gets less
 Write these changes? [y/N]: y
 written; the old file is .../crypto_quant/config.toml.bak-20261224-215940
 the file and its backup take the access rights of the folder, not those of the old file
@@ -324,16 +383,20 @@ Git ignores `config.toml`, but not a file with another name. Keep such a file ou
 
 ### Test the data providers
 
-One provider ships: `synthetic`, an invented market that needs no network and no account.
+Three providers ship: `synthetic`, an invented market that needs no network and no account; `binance`, the public instruments
+and status of Binance, without a key; and `deribit`, option chains and option trades, off until you accept its terms
+([how](#deribit)). Only the option trades of Deribit are stored by a command: see the [next section](#load-the-past-of-the-options).
 
 ```bash
 uv run crypto-quant providers list
 ```
 
 ```
-| name      | tables                                                                                 | enabled | terms      | network |
-|-----------|----------------------------------------------------------------------------------------|---------|------------|---------|
-| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed | no      |
+| name      | tables                                                                                 | enabled | terms        | network |
+|-----------|----------------------------------------------------------------------------------------|---------|--------------|---------|
+| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed   | no      |
+| binance   | instruments, venue_status                                                              | yes     | not needed   | yes     |
+| deribit   | option_quotes, trades                                                                  | no      | not accepted | yes     |
 ```
 
 This runs the checks that every provider has to pass, and ends with exit code 0 when all pass:
@@ -342,7 +405,61 @@ This runs the checks that every provider has to pass, and ends with exit code 0 
 uv run crypto-quant providers test synthetic
 ```
 
+`providers test` without a name also asks Binance over the network.
+
 More: [`providers test`](cli.md#providers-test), [check a provider of your own](sdk.md#test-your-own-provider).
+
+### Load the past of the options
+
+**Do this once, as soon as you have accepted the terms of Deribit** ([how](#deribit)): the venue keeps only a certain past, so the oldest day
+is lost every day. How long the first run takes is not known before it. You can stop it with Ctrl+C and go on with `--resume`, and it may
+run beside the recorder, when that comes.
+
+First see what would be loaded; this asks the venue for nothing, and works before you accept the terms:
+
+```bash
+uv run crypto-quant data fetch --source deribit --table trades --start 2026-01-05 --dry-run
+```
+
+Then load it. The venue keeps about two years, so a start before that only adds empty days. The output here comes from an invented source:
+
+```bash
+uv run crypto-quant data fetch --source deribit --table trades --start 2026-01-05
+```
+
+```
+deribit is asked over the network
+stored: 26 rows, 124706 bytes
+days: 16 asked, 0 left; a day counts once for each scope
+ETH_USDC: the data begins on 2026-01-07; the venue gave no trade before it
+gaps: 3; `crypto-quant data gaps` lists them, those that touch as one
+```
+
+After the first 7 days that were loaded whole and have data, the program says how much the whole needs, and stops when the disk would have
+less than 5 GB free. Both numbers are in `[recorder]` of your file, with the coins to load.
+
+A part that did not come is a gap, and the exit code is then 4. The same command with `--resume` asks for the gaps again.
+
+```bash
+uv run crypto-quant data status
+uv run crypto-quant data gaps
+```
+
+The first shows what is stored:
+
+```
+| table     | rows | first day  | last day   | bytes | unreadable footers |
+|-----------|------|------------|------------|-------|--------------------|
+| trades    |   26 | 2026-01-05 | 2026-01-08 | 85347 |                  0 |
+| downloads |   16 | 2026-01-08 | 2026-01-08 | 39359 |                  0 |
+| coverage  |   16 | 2026-01-05 | 2026-01-08 | 52839 |                  0 |
+
+rows: a row that was stored twice counts twice; when it is read, it comes once
+unreadable footers: only the end of each file was read; other damage shows when the rows are read
+```
+
+More: [`data fetch`](cli.md#data-fetch), [`data status`](cli.md#data-status), [`data gaps`](cli.md#data-gaps), and
+[`data licences`](cli.md#data-licences), which lists what each source allows.
 
 ### A first Python script
 
@@ -398,7 +515,8 @@ The [SDK guide](sdk.md) shows every function with an example.
 | `no part of the path of paths.store exists` | the drive of the store is not there | connect the drive, or change `paths.store` |
 | `device 'cuda' needs CuPy, which is not installed` | the GPU part is an extra | run `uv sync --inexact --extra gpu`, or write `device = "cpu"` |
 | `[providers] is not a known table` | the table belongs to a later version | remove the table |
-| `No such command 'data'` | the command is planned | see [What comes next](#what-comes-next) |
+| `No such command 'record'` | the command is planned | see [What comes next](#what-comes-next) |
+| `The table [recorder] is missing` after an update | this version has new keys | run `uv run crypto-quant doctor`, which adds them |
 
 **A secret got out** (into a chat, a commit, a screenshot)? Delete it at the provider first and create a new one. Removing the text is
 not enough.
@@ -413,7 +531,8 @@ an account number, your `.env` or your `config.toml`.
 
 ### Accounts at the providers
 
-**Nothing today needs an account.** No command of this version connects to any service below. Read this section to know what is
+**Nothing today needs an account.** Of the services below, this version connects only to the public data of Binance and, after
+you accept its terms, of Deribit. Read this section to know what is
 coming. Open an account only when the version that uses it is there.
 
 Three rules hold for every service:
@@ -465,7 +584,8 @@ You do nothing to use these, except to read the terms. Read on 2026-12-24.
 
 | Service | From | What to know | Pages |
 |---|---|---|---|
-| Binance public data | M0c | Needs no key. The terms of the data archive allow non-commercial use and personal trading on your own account. They count access as agreement, so read them before M0c, because the plan ships this source switched on. | [data](https://github.com/binance/binance-public-data), [terms](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md) |
+| Binance public data | M0c (instruments and status work today) | Needs no key. The terms of the data archive allow non-commercial use and personal trading on your own account. They count access as agreement, so read them before you use it: the shipped file switches this source on. | [data](https://github.com/binance/binance-public-data), [terms](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md) |
+| Deribit public data | M0c (option chains and trades work today) | Needs no key. Off until you accept its terms, which allow personal use only ([how](#deribit)). | [API](https://docs.deribit.com/), [terms](https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE) |
 | Bybit public data | M1 | Answered without a key. Requests from the United States and Mainland China are refused. | [API guide](https://bybit-exchange.github.io/docs/v5/guide), [excluded countries](https://www.bybit.com/en/help-center/article/Service-Restricted-Countries) |
 | Hyperliquid public data | M1 | The guide of the interface names no key. The plan ships this source switched on, for funding. The [terms](https://app.hyperliquid.xyz/terms) could not be read for this guide: open them in your browser first. | [API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals) |
 | Open Crypto Pricing | M1 | Files with factor returns, for download without a key. Licence CC BY 4.0: name the source. The plan ships this source switched on. | [data and licence](https://opencryptopricing.com/download.html) |
@@ -480,7 +600,7 @@ The next two also need no account, but they stay off until you have read their t
 
 #### Deribit
 
-Needed from M0c, only if you want to record option data. Read on 2026-12-24.
+[Past option trades](#load-the-past-of-the-options) work today, and option chains from Python; you need this only if you want them. Read on 2026-12-24.
 
 1. Read the [membership terms](https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE).
    They allow market data "for personal use only", and they forbid "any systematic or automated data collection activities".
@@ -488,7 +608,8 @@ Needed from M0c, only if you want to record option data. Read on 2026-12-24.
    filling in past data through the public API. The two texts point in different directions.
 3. Read the list of [restricted countries](https://support.deribit.com/hc/en-us/articles/25944487427741-Restricted-Jurisdictions).
 4. Decide for yourself. If you do not accept, leave the source off: the other sources do not depend on it.
-5. If you accept, you will write `enabled = true` and the date of your decision in `[providers.deribit]`, once M0c is there.
+5. If you accept, write `enabled = true` and the date of your decision, as `"YYYY-MM-DD"` in `accept_terms`, in
+   `[providers.deribit]` of your file. No tool writes that date for you.
 
 There is no key and no variable. Requests without a login are
 [more likely to be blocked](https://docs.deribit.com/articles/api-usage-policy) than requests with one.
@@ -753,15 +874,13 @@ Do not add the tables of a later milestone to your file now: this version refuse
 
 #### M0c: recorder and first real data
 
-Instruments and status from Binance, options from Deribit, and a recorder for data that nobody can download later. A timer calls
-`record` every hour. `schedule` prints the timer, and you install it yourself.
+Instruments and status from Binance and options from Deribit work today from Python, and the past trades of the options with
+[`data fetch`](#load-the-past-of-the-options). A recorder for data that nobody can download later is planned. A timer calls `record` every hour. `schedule` prints the timer, and you install it yourself.
 
 ```text
 planned: M0c - not available yet
 crypto-quant record
 crypto-quant schedule
-crypto-quant data status
-crypto-quant data gaps
 ```
 
 #### M1: free market data

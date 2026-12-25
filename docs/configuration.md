@@ -15,3 +15,23 @@ The defaults below are those of the shipped profile `paper-free.toml`.
 | `compute.device` | text, one of `"cpu"`, `"cuda"` | `"cpu"` | Where arrays are computed: cpu or cuda (NVIDIA GPU) |
 | `compute.n_jobs` | whole number, at least 1 | `1` | Number of parallel workers; the results do not depend on it |
 | `compute.seed` | whole number, at least 0 | `20260101` | Seed of the random numbers |
+| `http.requests_per_second` | number, at least 0.1, at most 20 | `5` | Requests per second to one provider at most |
+| `http.connect_timeout_s` | number, at least 1, at most 60 | `5` | Seconds for a connect, for the TLS handshake and for each sending |
+| `http.read_timeout_s` | number, at least 1, at most 300 | `60` | Seconds without a byte of an answer |
+| `http.request_max_s` | number, at most 3600 | `300` | Seconds for one try in all; above read_timeout_s |
+| `http.max_body_mb` | whole number, at least 1, at most 2048 | `256` | Largest answer, unpacked, in MiB |
+| `http.retries` | whole number, at least 0, at most 10 | `3` | Further tries after a server error or a broken connection |
+| `http.backoff_s` | number, at least 0.1, at most 60 | `1` | Seconds before the first further try, doubled for each next one, up to max_wait_s |
+| `http.rate_limit_wait_s` | number, at least 1, at most 600 | `10` | Seconds after a 429 or 418 that does not say how long; not above max_wait_s |
+| `http.rate_limit_tries` | whole number, at least 1, at most 10 | `5` | Calls that end in a 429 or 418 before a gap |
+| `http.max_wait_s` | number, at least 1, at most 3600 | `120` | Seconds; a longer wait that a venue asks for is a gap at once |
+| `http.max_hold_s` | number, at most 604800 | `86400` | Seconds; a longer wait that a venue asks for is held for this time only; not below max_wait_s |
+| `http.clock_warn_s` | number, at least 1, at most 3600 | `60` | Seconds that our clock may differ from the time in an answer before a warning |
+| `recorder.option_assets` | list of texts, any of `"BTC"`, `"ETH"` | `["BTC", "ETH"]` | Coins whose options are recorded and fetched |
+| `recorder.option_settlements` | list of texts, any of `"coin"`, `"usdc"` | `["coin", "usdc"]` | Which of these options: those settled in the coin, in USDC or both; what is not recorded is lost |
+| `recorder.min_free_gb` | number, at least 0 | `5` | GB (10^9 bytes) that stay free on the disk; below it nothing is recorded or fetched |
+| `recorder.estimate_days` | whole number, at least 1 | `7` | Whole days with data that `data fetch` loads before it says how much the rest needs |
+| `recorder.max_failed_days` | whole number, at least 1 | `3` | Whole days in a row without an answer for one scope after which `data fetch` stops |
+| `providers.binance.enabled` | true or false, protected | `true` | Use the public data of Binance: instruments and venue status |
+| `providers.deribit.enabled` | true or false, protected | `false` | Use the public data of Deribit: option chain and option trades |
+| `providers.deribit.accept_terms` | date "YYYY-MM-DD" or "", protected | `""` | The day on which you read and accepted the terms of Deribit |

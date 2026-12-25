@@ -5,10 +5,12 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import shutil
 import sys
 import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import dateutil.tz
 import numpy as np
@@ -21,7 +23,7 @@ from crypto_quant import storage
 from crypto_quant.config.loader import load_settings, profile_text
 from crypto_quant.errors import ConfigError, SchemaError, StorageError
 from crypto_quant.models import TABLES, Batch, Download, conform, empty_frame
-from crypto_quant.storage import Store, open_store
+from crypto_quant.storage import Store, Summary, open_store
 from tests.table_samples import HOUR, T0, filled_row
 
 T1 = T0 + 1000 * HOUR
@@ -650,6 +652,23 @@ def test_a_link_without_target_is_an_error(tmp_path, bars, place):
         store.read("bars")
 
 
+def test_a_table_whose_folder_appears_while_it_is_listed_is_still_empty(tmp_path, bars, monkeypatch):
+    store = Store(tmp_path / "own")
+    Store(tmp_path / "writer").append("bars", bars)
+    real = storage._entries
+
+    def appears(folder):
+        if folder == store.root / "bars" and not folder.exists():
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / "writer" / "bars").rename(folder)  # the first writer, right after the listing failed
+            raise FileNotFoundError(folder)
+        return real(folder)
+
+    monkeypatch.setattr(storage, "_entries", appears)
+    assert len(store.read("bars")) == 0
+    assert len(store.read("bars")) == len(bars)
+
+
 def test_a_root_that_is_a_file_is_refused(tmp_path):
     (tmp_path / "file").write_bytes(b"")
     with pytest.raises(ConfigError, match=r"paths\.store"):
@@ -1144,3 +1163,109 @@ def test_a_damaged_file_that_was_deleted_is_not_listed(store, bars):
     assert store.unreadable() == (january, february)
     january.unlink()
     assert store.unreadable() == (february,)
+
+
+# --- what is stored, by the ends of the files, and the space that is left ---
+
+
+def test_the_summary_of_a_table_is_that_of_its_rows(store, bars):
+    paths = store.append("bars", bars)
+    paths += store.append("bars", at_venue(one_month(bars), "deribit"))
+    found = store.summary("bars")
+    rows = store.read("bars")
+    assert (found.rows, found.first, found.last) == (len(rows), rows.period_start.min(), rows.period_start.max())
+    assert found.first is not None
+    assert found.first.tzinfo is UTC
+    assert (found.bytes, found.unreadable, found.venues) == (store.size("bars"), (), ("binance", "deribit"))
+    assert store.summary("trades") == Summary(0, None, None, 0, (), ())
+    with pytest.raises(SchemaError):
+        store.summary("candles")
+
+
+def test_the_summary_decodes_no_row(store, bars, monkeypatch):
+    store.append("bars", bars)
+    monkeypatch.setattr(pq.ParquetFile, "read", raising(AssertionError("a row was read")))
+    monkeypatch.setattr(pq.ParquetFile, "iter_batches", raising(AssertionError("a row was read")))
+    assert store.summary("bars").rows == len(bars)
+
+
+def test_the_summary_of_a_file_without_statistics_reads_the_time_column(store, bars):
+    whole = [store.append("bars", bars), store.summary("bars")][1]
+    for path in files(store.root):
+        pq.write_table(pq.ParquetFile(path).read(), path, write_statistics=False)
+    found = store.summary("bars")
+    assert (found.rows, found.first, found.last) == (whole.rows, whole.first, whole.last)
+
+
+def test_the_summary_counts_the_extra_stores_and_a_row_that_was_stored_twice(tmp_path, bars):
+    Store(tmp_path / "copy").append("bars", bars)
+    store = Store(tmp_path / "store", [tmp_path / "copy"])
+    store.append("bars", bars)
+    found = store.summary("bars")
+    assert found.rows == 2 * len(bars)
+    assert found.bytes == 2 * store.size("bars")
+
+
+@pytest.mark.parametrize("damage", [lambda path: path.write_bytes(b"not parquet at all"), _missing_column])
+def test_the_summary_names_a_file_with_an_unreadable_footer(store, bars, damage):
+    january, february = store.append("bars", bars)
+    damage(january)
+    found = store.summary("bars")
+    assert (found.unreadable, found.rows) == ((january,), len(bars) - len(one_month(bars)))
+    assert found.bytes == january.stat().st_size + february.stat().st_size  # it is still on the disk
+    assert found.venues == ("binance",)
+
+
+@pytest.mark.parametrize("end", ["min", "max"])
+def test_a_flipped_bit_in_the_ends_of_a_footer_is_an_unreadable_footer(store, bars, end):
+    january, _ = store.append("bars", bars)
+    content = january.read_bytes()
+    footer = len(content) - 8 - int.from_bytes(content[-8:-4], "little")
+    at = pq.ParquetFile(january).schema_arrow.names.index(TABLES["bars"].time_column)
+    stamp = getattr(pq.ParquetFile(january).metadata.row_group(0).column(at).statistics, end)
+    said = ((stamp - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)).to_bytes(8, "little")
+    assert said in content[footer:]
+    flipped = said[:-1] + bytes([said[-1] ^ 0x20])  # hundreds of thousands of years
+    january.write_bytes(content[:footer] + content[footer:].replace(said, flipped))
+    found = store.summary("bars")
+    assert (found.unreadable, found.rows) == ((january,), len(bars) - len(one_month(bars)))
+
+
+def test_a_stamp_that_python_cannot_hold_is_an_unreadable_footer_without_statistics_too(store, bars):
+    (path,) = store.append("bars", one_month(bars))
+    rows = pq.ParquetFile(path).read()
+    at = rows.schema.names.index("period_start")
+    far = pa.array([2**62] * len(rows), pa.int64()).cast(rows.schema.field(at).type)
+    pq.write_table(rows.set_column(at, rows.schema.field(at), far), path, write_statistics=False)
+    assert store.summary("bars").unreadable == (path,)
+
+
+def test_a_sound_footer_does_not_clear_a_damaged_file(store, bars):
+    (path,) = store.append("bars", one_month(bars))
+    _flipped_byte(path)
+    assert store.read("bars").empty
+    assert store.summary("bars").unreadable == ()
+    assert store.unreadable() == (path,)
+
+
+def test_the_summary_of_a_file_that_is_held_is_an_error(store, bars, monkeypatch):
+    january, _ = store.append("bars", bars)
+    on_open(monkeypatch, january, raising(PermissionError(errno.EACCES, "held")))
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    with pytest.raises(StorageError, match=january.name):
+        store.summary("bars")
+
+
+def test_free_bytes_are_those_of_the_nearest_folder_that_exists(store, monkeypatch):
+    asked = []
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: asked.append(Path(path)) or SimpleNamespace(free=1))
+    assert store.free_bytes() == 1
+    store.root.mkdir()
+    assert store.free_bytes() == 1
+    assert asked == [store.root.parent, store.root]
+
+
+def test_a_disk_that_does_not_say_its_space_is_an_error(store, monkeypatch):
+    monkeypatch.setattr(shutil, "disk_usage", raise_oserror)
+    with pytest.raises(StorageError, match="free space"):
+        store.free_bytes()
