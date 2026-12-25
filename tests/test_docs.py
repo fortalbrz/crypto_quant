@@ -25,6 +25,7 @@ from crypto_quant.cli._app import app
 from crypto_quant.config.schema import SCHEMA, Schema
 
 ROOT = Path(__file__).resolve().parents[1]
+REEXPORTING = ("crypto_quant", "crypto_quant.testing")  # packages whose names are defined in their modules
 VARIABLES = ("CRYPTO_QUANT_CONFIG", "CRYPTO_QUANT_LIVE_ACCOUNT")
 NAUTECH = "It is not affiliated with, endorsed by or supported by Nautech Systems Pty Ltd"
 GUIDES = ("docs/quickstart.md", "docs/sdk.md", "docs/cli.md")
@@ -109,10 +110,10 @@ def implemented_blocks(full: str) -> list[tuple[list[str], str]]:
 
 
 def names_missing_from_their_block(full: str) -> list[str]:
-    """Public names that no implemented block of their own module holds; the package itself only re-exports."""
+    """Public names that no implemented block of their own module holds; some packages only re-export."""
     missing = []
     for module in public_modules():
-        if module is not crypto_quant:
+        if module.__name__ not in REEXPORTING:
             held = "\n".join(block for names, block in implemented_blocks(full) if module.__name__ in names)
             missing += [f"{module.__name__}.{n}" for n in getattr(module, "__all__", ()) if not has_word(n, held)]
     return missing
@@ -202,7 +203,7 @@ def readme_commands(readme: str) -> list[list[str]]:
 
 
 def command_problem(words: list[str]) -> str | None:
-    """What the app would refuse in these words; the commands take no positional argument."""
+    """What the app would refuse in these words."""
     command = typer.main.get_command(app)
     rest = iter(words)
     for word in rest:
@@ -216,7 +217,7 @@ def command_problem(words: list[str]) -> str | None:
                 next(rest, None)
         elif word in (children := getattr(command, "commands", {})):
             command = children[word]
-        else:
+        elif children or not any(p.param_type_name == "argument" for p in command.params):
             return f"unknown command {word}"
     if getattr(command, "commands", None) and not any(word.startswith("-") for word in words):
         return "a group of commands, not a command"
@@ -354,8 +355,9 @@ def test_commands_keys_and_variables_are_in_the_reference(full):
 def test_marks_tell_the_truth(full):
     assert names_missing_from_their_block(full) == []  # nothing that exists is still called planned
     assert signatures_of_nothing(full) == []  # and nothing is called implemented that is not there
-    own = {n for m in public_modules() if m is not crypto_quant for n in getattr(m, "__all__", ())}
-    assert sorted(set(crypto_quant.__all__) - own) == []  # so the names of the package are checked above
+    own = {n for m in public_modules() if m.__name__ not in REEXPORTING for n in getattr(m, "__all__", ())}
+    reexported = {n for m in public_modules() if m.__name__ in REEXPORTING for n in m.__all__}
+    assert sorted(reexported - own) == []  # so the names of these packages are checked above
     assert sorted(set(commands_in_full(full)) - set(command_paths(app))) == []
 
 
@@ -416,7 +418,7 @@ def test_what_a_guide_calls_planned_is_marked_and_does_not_exist(name):
 def test_the_command_line_guide_shows_every_planned_command():
     shown = {" ".join(words[:n]) for words in planned_commands(read("docs/cli.md")) for n in (1, 2)}
     planned = planned_in_full(read("llms-full.txt"))
-    assert {"providers test", "test providers", "data gaps", "trade halt", "wallet revoke", "report"} <= planned
+    assert {"test execution", "data gaps", "trade halt", "wallet revoke", "report"} <= planned
     assert sorted(planned - shown) == []
 
 

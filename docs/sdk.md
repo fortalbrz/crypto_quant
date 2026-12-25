@@ -92,7 +92,7 @@ Missing market data is not an error. A provider returns the rows that it has, an
 | [Coverage](#crypto_quantcoverage): what was fetched and what is missing | `coverage` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
 | [Providers](#crypto_quantproviders): protocols, registry, synthetic market | `providers` | works today |
-| [Tests for a data provider](#tests-for-a-data-provider) | `testing` | planned, M0b |
+| [Tests for a data provider](#crypto_quanttesting): contract checks | `testing` | works today |
 | [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
 | [Recorder](#recorder) | `recorder` | planned, M0c |
 | [Charts](#charts) | `charts` | planned, M0c |
@@ -1355,7 +1355,7 @@ A protocol for live quotes and one for liquidations come with their first implem
 
 **`Probe(start: datetime, end: datetime, interval: str, spec: InstrumentSpec | None, asset_id: str | None, series_id: str | None, open_interest_interval: timedelta | None)`**
 
-What the [tests for a data provider](#tests-for-a-data-provider) will ask a provider for: a window, the interval of the bars, and one
+What the [contract suite](#crypto_quanttestingdata) asks a provider for: a window, the interval of the bars, and one
 instrument, asset and series. None means that the provider has none. It is frozen.
 
 ### crypto_quant.providers.registry
@@ -1419,7 +1419,7 @@ import pandas as pd
 from crypto_quant import ProviderDisabledError
 from crypto_quant.config.schema import Key
 from crypto_quant.licence import Licence
-from crypto_quant.models import Batch, Gap, conform, empty_frame
+from crypto_quant.models import Batch, Gap, conform, empty_frame, utc
 from crypto_quant.providers.base import Probe, SeriesSource
 from crypto_quant.providers.registry import ProviderEntry, build
 
@@ -1431,14 +1431,19 @@ class Mine:
     licences = {"rest": LICENCE}
 
     def series(self, series_id, start, end):
+        start, end = utc(start), utc(end)  # a time without a zone is refused
         if series_id != "AAA-INDEX":
             return Batch(empty_frame("series"), (Gap(start, end, "empty"),))
-        stamp = datetime(2026, 1, 1, tzinfo=UTC)
+        stamp, after = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)  # one daily value
+        outside = ((start, min(end, stamp)), (max(start, after), end))
+        gaps = tuple(Gap(first, last, "empty") for first, last in outside if first < last)
+        if not start <= stamp < end:
+            return Batch(empty_frame("series"), gaps)
         row = {
             "venue": "mine", "source": "mine:rest", "series_id": series_id, "period_start": stamp, "period_end": stamp,
             "value": 1.0, "unit": "USD", "available_at": stamp, "first_seen_at": stamp, "retrieved_at": stamp, "pit": "rule",
         }
-        return Batch(conform("series", pd.DataFrame([row])))
+        return Batch(conform("series", pd.DataFrame([row])), gaps)
 
 
 def probe(source):
@@ -1529,6 +1534,99 @@ The prices of the options (`bid`, `ask`, `mark`) are in coin. The Greeks are tho
 `delta` per 1 `USDX` of the forward, `gamma` the change of `delta` per 1 `USDX`, `vega` per 1.0 of volatility (not per 1 %), and
 `theta` per day, with a year of 365 days.
 
+### crypto_quant.testing
+
+Checks that a part of your own has to pass. Today there is one suite, for data providers. It needs no pytest. The package exports
+the names of [`data`](#crypto_quanttestingdata): `Check`, `CheckResult`, `ContractFailure`, `data_checks` and `run_checks`.
+
+```python
+from datetime import UTC, datetime
+
+from crypto_quant.providers.registry import build, providers
+from crypto_quant.testing import data_checks, run_checks
+
+source = build("synthetic", load_settings("config.toml"))
+asked = providers()["synthetic"].probe(source)  # an instrument, an asset, a series and a window to ask for
+results = run_checks(data_checks(source, asked, now=datetime(2026, 12, 25, tzinfo=UTC)))
+print(len(results), all(result.passed for result in results))  # 51 True
+```
+
+### crypto_quant.testing.data
+
+The contract suite of data providers.
+
+**`data_checks(source: Source, probe: Probe, *, now: datetime) -> tuple[Check, ...]`**
+
+The checks of the [protocols](#crypto_quantprovidersbase) that the source follows. It asks the source for nothing; a check does when
+it runs. The answer for the whole window is asked once per method and shared by the checks, because a real venue limits requests.
+A `None` in the probe leaves out what needs it. Bars are asked with price type `trade`, funding only for a perpetual, trades for the
+instrument and for the asset, a book with a depth of 10. `now` is the time of the check: it decides only whether a licence is dated in
+the future, that is, after the date in the time zone UTC+14.
+
+A check is named `<table>.<check>`:
+
+| Check | What a source has to do | Tables |
+|---|---|---|
+| `schema` | answer with a `Batch` whose rows pass [`conform`](#crypto_quantmodels): columns, types, time zones, unique keys | all |
+| `order_of_times` | `period_end <= available_at` for bars and for rows with `pit = "rule"`; `available_at <= retrieved_at` where `pit = "seen"` | all |
+| `inside_window` | keep to `start <= time < end`, with `period_start` for bars and `period_end` else | asked by a window |
+| `split_equals_whole` | give the same rows and gaps for two parts of the window as for the whole | asked by a window |
+| `gap_is_reported` | put each stretch without rows that is longer than one interval in a `Gap` | `bars`, `funding`, `open_interest` |
+| `gap_is_reported` | answer a snapshot without rows with a gap | `instruments`, `option_quotes`, `venue_status`, `book_snapshots` |
+| `source_named` | name in `source` a family that has a licence, as `"provider:family"` | all |
+| `empty_is_not_an_error` | answer a window before the listing with no row, a gap and no exception | asked by a window |
+| `naive_time_refused` | refuse a time without a zone with a `CryptoQuantError` or `ValueError` | asked by a window |
+
+And one for the source, `source.licence_record`: each family has a `Licence`, with the URL of the terms and a date that is not in the
+future.
+
+- `split_equals_whole` leaves out `retrieved_at` and `first_seen_at`, and `available_at` where `pit = "seen"`: they belong to the
+  call.
+- The interval of the stretches is `probe.interval` for bars, `probe.open_interest_interval` for open interest (None: not checked)
+  and `interval_h` of the rows for funding. The funding interval that still runs at the clock of the source needs no gap.
+- "Before the listing" is the day before `valid_from` of the instrument when the venue gave that date; else, and for an asset or a
+  series, a day of the year 1900.
+
+**`run_checks(checks: Iterable[Check]) -> tuple[CheckResult, ...]`**
+
+Runs every check. It never raises for what a check or the source raises: that becomes a failed result with its type and text.
+
+**`Check(name: str, run: Callable[[], None])`**
+
+`run()` returns when the source passes, and raises `ContractFailure` when not. `ContractFailure` is a `CryptoQuantError` and an
+`AssertionError`; its message says what was asked, what was found and what is expected.
+
+**`CheckResult(name: str, passed: bool, detail: str)`**
+
+What `run_checks` gives for each check.
+
+#### Test your own provider
+
+With pytest, each check is one case. Save this as `tests/test_contract.py` beside your package; `my_package.provider:ENTRY` is the
+entry of your [plugin](#write-a-provider-of-your-own). Here `Mine`, of the example above, stands for it.
+
+```python
+import pytest
+
+from crypto_quant.testing import data_checks
+
+NOW = datetime(2026, 12, 25, tzinfo=UTC)  # or datetime.now(UTC)
+
+
+@pytest.mark.parametrize("check", data_checks(Mine(), probe(Mine()), now=NOW), ids=lambda check: check.name)
+def test_the_contract(check):
+    check.run()
+```
+
+Without pytest:
+
+```python
+results = run_checks(data_checks(Mine(), probe(Mine()), now=NOW))
+print([f"{result.name}: {result.detail}" for result in results if not result.passed])  # []
+```
+
+Once a provider is installed and allowed in your file, `crypto-quant providers test NAME` runs the same checks on it.
+
 ## Planned
 
 **Nothing below this line can be run or imported today.** It is taken from the
@@ -1540,22 +1638,6 @@ The prices of the options (`bid`, `ask`, `mark`) are in coin. The Greeks are tho
 - **Real orders are impossible today.** The [roadmap](roadmap.md) says what has to come first.
 - [Only you accept the terms](quickstart.md#accounts-at-the-providers) of a source or a venue.
 - The studies are measurements, each with an interval and the number of trials. None of them promises a gain.
-
-### M0b: tests for a data provider
-
-#### Tests for a data provider
-
-Checks that any provider must pass: columns, time zones, order of the times, gaps that are reported, licences. They need no pytest. The
-command `crypto-quant test providers` will run the same checks.
-
-```python
-# planned: M0b - does not run yet
-from crypto_quant.testing import data_checks, run_checks
-
-checks = data_checks(source, probe, now=now)  # probe: a Probe, the instrument and the period to ask for
-for result in run_checks(checks):
-    print(result)
-```
 
 ### M0c: recorder and first real data
 

@@ -5,11 +5,12 @@ Each module of commands registers itself on :data:`app`; the import at the end o
 
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
@@ -32,6 +33,14 @@ ConfigOption = Annotated[
         show_default=False,
     ),
 ]
+
+
+JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON document.")]
+
+
+def print_json(document: Any) -> None:
+    """Print one JSON document; plain ASCII, so that every pipe can hold it."""
+    typer.echo(json.dumps(document, indent=2))
 
 
 @contextmanager
@@ -73,4 +82,7 @@ def _root(
     pass
 
 
-from crypto_quant.cli import config_cmds  # ruff: ignore[module-import-not-at-top-of-file, unused-import]
+from crypto_quant.cli import (  # ruff: ignore[module-import-not-at-top-of-file]
+    config_cmds,  # ruff: ignore[unused-import]
+    provider_cmds,  # ruff: ignore[unused-import]
+)

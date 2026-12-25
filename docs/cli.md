@@ -2,8 +2,8 @@
 
 Every command of `crypto-quant`, with examples for bash. The guide has two parts:
 
-- [Works today](#works-today): the commands that exist. They write and check one configuration file. Every example of this part
-  was run, and the output is real.
+- [Works today](#works-today): the commands that exist. They write and check one configuration file, and they list and test the
+  data providers. Every example of this part was run, and the output is real.
 - [Planned](#planned): what later milestones will add. Nothing of that part can be run yet.
 
 Other guides: [the quickstart](quickstart.md), with the installation, the first configuration and the accounts;
@@ -29,10 +29,11 @@ Other guides: [the quickstart](quickstart.md), with the installation, the first 
   - [JSON output](#json-output)
   - Commands: [`--version` and `--help`](#--version-and---help), [`init`](#init), [`init --defaults`](#init---defaults),
     [`config show`](#config-show), [`config diff`](#config-diff), [`config profile`](#config-profile), [`doctor`](#doctor),
-    [`doctor --check`](#doctor---check), [`doctor --json`](#doctor---json)
+    [`doctor --check`](#doctor---check), [`doctor --json`](#doctor---json),
+    [`providers list`](#providers-list), [`providers test`](#providers-test), [`test providers`](#test-providers)
   - [Common problems](#common-problems)
   - [Use in a shell script](#use-in-a-shell-script), [use in CI](#use-in-ci)
-- [Planned](#planned): [M0b](#m0b-store-licences-and-a-synthetic-market), [M0c](#m0c-recorder-and-first-real-data),
+- [Planned](#planned): [M0c](#m0c-recorder-and-first-real-data),
   [M1](#m1-free-market-data),
   [M2](#m2-backtests-and-validation), [M3a](#m3a-studies-and-pipelines), [M4](#m4-paper-trading),
   [M3b](#m3b-index-factors-portfolio-and-api), [M5a](#m5a-exchanges-in-their-demo-systems), [M5b](#m5b-swaps-from-your-own-wallet),
@@ -51,6 +52,9 @@ Other guides: [the quickstart](quickstart.md), with the installation, the first 
 | `doctor` | repairs the file, then checks the machine | yes, after a yes, with a backup | yes |
 | `doctor --check` | the same checks, without a repair | no | no |
 | `doctor --json` | like `--check`, as one JSON document | no | no |
+| `providers list` | lists the data providers and what your file says about them | no (1) | no (1) |
+| `providers test [NAME]` | runs the contract checks of the data providers | no (1) | no (1) |
+| `test providers [NAME]` | the same command under another name | no (1) | no (1) |
 
 (1) In a terminal, and only when the file is missing, they offer to run `init`. See
 [In a terminal and in a script](#in-a-terminal-and-in-a-script).
@@ -90,7 +94,7 @@ With `--directory`, uv first goes to the checkout, and `./config.toml` is then t
 
 ### Which configuration file is used
 
-`init`, `config show`, `config diff` and `doctor` work with one TOML file. The first of these that is given names it:
+`init`, `config show`, `config diff`, `doctor` and the commands for providers work with one TOML file. The first of these that is given names it:
 
 1. the option `--config PATH`;
 2. the environment variable `CRYPTO_QUANT_CONFIG`, when it is not empty;
@@ -142,9 +146,9 @@ a chat. No command prints the value of a variable.
 | Code | Meaning | Returned today by |
 |---|---|---|
 | 0 | done | every command |
-| 1 | not done, or a problem of the machine | `init`: you did not agree, or the input ended. `doctor`: a check of the machine found a problem. Any command: an unexpected error |
-| 2 | wrong use | an unknown command or option; `crypto-quant` or `crypto-quant config` without a command, which prints the help |
-| 3 | configuration | the file is missing, unreadable or wrong, or its `.env` cannot be read; `doctor` left the file wrong; `init`: the folder does not exist |
+| 1 | not done, or a problem found | `init`: you did not agree, or the input ended. `doctor`: a check of the machine found a problem. `providers test`: a check failed, or a provider could not be built. Any command: an unexpected error |
+| 2 | wrong use | an unknown command or option; a group such as `crypto-quant config` without a command, which prints the help; `providers test`: no provider of that name |
+| 3 | configuration | the file is missing, unreadable or wrong, or its `.env` cannot be read; `doctor` left the file wrong; `init`: the folder does not exist; `providers test NAME`: your file does not allow that provider |
 | 5 | something is in the way | `init`: a file, folder or link is already at the path |
 
 - Code 4 is reserved for planned commands. No command returns it today.
@@ -167,7 +171,7 @@ In PowerShell, write `$LASTEXITCODE` instead of `echo $?`.
 |---|---|---|
 | `init` | asks | asks too, and reads the answers from standard input; when the input ends, it writes nothing (exit code 1) |
 | `doctor` with a wrong file | shows the change and asks | lists what it can repair, writes nothing (exit code 3) |
-| `config show`, `config diff`, `doctor` without a file | offer to run `init`, then go on | error, exit code 3 |
+| `config show`, `config diff`, `doctor` and the commands for providers, without a file | offer to run `init`, then go on | error, exit code 3 |
 | tables | drawn with lines | Markdown |
 | colour | yes | no |
 
@@ -192,7 +196,7 @@ wrong use and the warning about `CRYPTO_QUANT_LIVE_ACCOUNT` in `.env` go to stan
 
 ### JSON output
 
-`config show`, `config diff` and `doctor` have the option `--json`. They then print one JSON document to standard output, with
+`config show`, `config diff`, `doctor` and the commands for providers have the option `--json`. They then print one JSON document to standard output, with
 two spaces of indent and only ASCII characters.
 
 | Command | Document |
@@ -200,6 +204,8 @@ two spaces of indent and only ASCII characters.
 | `config show --json` | `{"source": path, "values": {...}}` |
 | `config diff --json` | `[{"key": ..., "yours": ..., "shipped": ...}]`; `null` for a key that one side does not have |
 | `doctor --json` | `{"issues": [...], "findings": [...]}`; see [`doctor --json`](#doctor---json) |
+| `providers list --json` | `{name: {"tables": [...], "enabled": true, "terms": ..., "network": false}}` |
+| `providers test --json` | `{name: [{"name": check, "passed": true, "detail": ""}]}` |
 
 **Look at the exit code before you read the document.** With exit code 3, `config show --json` and `config diff --json` print
 no document: standard output is empty and the message is on standard error. `doctor --json` does print a document for a file that
@@ -632,6 +638,160 @@ uv run python -c 'import json, sys; [print(f["name"], f["detail"]) for f in json
 **Exit codes:** those of `doctor --check`. A missing or unreadable file gives code 3, a message on standard error, and no
 document.
 
+### providers list
+
+Lists the data providers: the built-in ones and those of the installed [plugins](sdk.md#crypto_quantprovidersregistry). It loads a
+plugin to read what it says about itself, and it builds no provider.
+
+| Option | Meaning |
+|---|---|
+| `--config PATH` | the configuration file |
+| `--json` | print one JSON document |
+| `--help` | show the help |
+
+```bash
+uv run crypto-quant providers list
+```
+
+```
+| name      | tables                                                                                 | enabled | terms      | network |
+|-----------|----------------------------------------------------------------------------------------|---------|------------|---------|
+| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed | no      |
+```
+
+- `enabled`: `yes` for a provider that needs no table, or whose table says `enabled = true`.
+- `terms`: `not needed`, `accepted` or `not accepted`. A provider is allowed when it is enabled and its terms are not
+  `not accepted`. Only you write the date in `accept_terms`.
+- `network`: whether it uses the network.
+- `synthetic` is an invented market. It needs no network and no table in your file.
+- A broken plugin is listed with `enabled` `no`, and standard error says why. The others are not affected. When nothing is known of
+  it, its terms count as `not accepted` and it counts as using the network.
+
+```bash
+uv run crypto-quant providers list --json
+```
+
+```
+{
+  "synthetic": {
+    "tables": [
+      "instruments",
+      "bars",
+      "funding",
+      "open_interest",
+      "option_quotes",
+      "trades",
+      "series",
+      "venue_status"
+    ],
+    "enabled": true,
+    "terms": "not needed",
+    "network": false
+  }
+}
+```
+
+**Exit codes:** 0 done; 3 the configuration file is missing or wrong.
+
+### providers test
+
+Runs the [contract checks](sdk.md#crypto_quanttestingdata) that every data provider has to pass. Without a name it tests each
+provider that your file allows, and names the others with the reason.
+
+| Option | Meaning |
+|---|---|
+| `--config PATH` | the configuration file |
+| `--json` | print one JSON document |
+| `--help` | show the help |
+
+```bash
+uv run crypto-quant providers test synthetic
+```
+
+```
+  ok       instruments.schema
+  ok       instruments.order_of_times
+  ok       instruments.gap_is_reported
+  ok       instruments.source_named
+  ok       bars.schema
+  ok       bars.order_of_times
+  ok       bars.inside_window
+  ok       bars.split_equals_whole
+  ok       bars.gap_is_reported
+  ok       bars.source_named
+  ok       bars.empty_is_not_an_error
+  ok       bars.naive_time_refused
+  ok       funding.schema
+  ok       funding.order_of_times
+  ok       funding.inside_window
+  ok       funding.split_equals_whole
+  ok       funding.gap_is_reported
+  ok       funding.source_named
+  ok       funding.empty_is_not_an_error
+  ok       funding.naive_time_refused
+  ok       open_interest.schema
+  ok       open_interest.order_of_times
+  ok       open_interest.inside_window
+  ok       open_interest.split_equals_whole
+  ok       open_interest.gap_is_reported
+  ok       open_interest.source_named
+  ok       open_interest.empty_is_not_an_error
+  ok       open_interest.naive_time_refused
+  ok       trades.schema
+  ok       trades.order_of_times
+  ok       trades.inside_window
+  ok       trades.split_equals_whole
+  ok       trades.source_named
+  ok       trades.empty_is_not_an_error
+  ok       trades.naive_time_refused
+  ok       option_quotes.schema
+  ok       option_quotes.order_of_times
+  ok       option_quotes.gap_is_reported
+  ok       option_quotes.source_named
+  ok       series.schema
+  ok       series.order_of_times
+  ok       series.inside_window
+  ok       series.split_equals_whole
+  ok       series.source_named
+  ok       series.empty_is_not_an_error
+  ok       series.naive_time_refused
+  ok       venue_status.schema
+  ok       venue_status.order_of_times
+  ok       venue_status.gap_is_reported
+  ok       venue_status.source_named
+  ok       source.licence_record
+synthetic: all 51 checks passed
+```
+
+- A check is named `<table>.<check>`. A line `problem` says what was asked, what was found and what is expected.
+- A provider that cannot be built fails with the check `source.build`, and the run goes on.
+- A provider that uses the network is asked over the network, and the output says so. With `--json` these notes, and the providers
+  that were left out, go to standard error, so that standard output holds one JSON document and nothing else.
+
+A name that no provider has:
+
+```bash
+uv run crypto-quant providers test binanse
+```
+
+```
+error: there is no provider 'binanse'; known: synthetic.
+```
+
+**Exit codes:** 0 every check passed; 1 a check failed or a provider could not be built; 2 no provider of that name; 3 the
+configuration file is missing or wrong, or it does not allow the provider that you name.
+
+### test providers
+
+The same command as `providers test`, under the group `test`, with the same options as `providers test`.
+
+```bash
+uv run crypto-quant test providers synthetic --json
+```
+
+**Exit codes:** 0 every check passed; 1 a check failed or a provider could not be built; 2 no provider of that name; 3 the
+configuration file is missing or wrong, or it does not allow the provider that you name.
+
 ### Common problems
 
 Each message below was produced by this version. `config show` and `config diff` print them for every wrong file, between two lines:
@@ -854,25 +1014,6 @@ a guard. "Done with gaps" means that a part of the data could not be read: the r
 **The commands of today will grow.** Each milestone adds its tables to the configuration file. `init` will then ask about sources,
 venues, limits and alerts, and `doctor` will bring an older file up to date. `doctor` will also check the access to each source
 (M0c) and the clock (M4). No command will ever accept terms, choose a limit or switch on live trading for you.
-
-### M0b: store, licences and a synthetic market
-
-| Command | What it will do |
-|---|---|
-| `providers list` | list the data providers: the tables each one fills, whether it is enabled, the state of its terms, and whether it uses the network; it starts none of them |
-| `providers test [NAME]` | run the contract tests of one provider; without a name, of every enabled one |
-| `test providers [NAME]` | the same command under another name |
-
-```text
-planned: M0b - not available yet
-crypto-quant providers list
-crypto-quant providers list --json
-crypto-quant providers test synthetic
-crypto-quant test providers synthetic --json
-```
-
-`synthetic` is an invented market that needs no network. Exit codes in the plan: 0 all passed, 1 a test failed, 2 unknown name,
-3 a named provider that you have not allowed yet.
 
 ### M0c: recorder and first real data
 

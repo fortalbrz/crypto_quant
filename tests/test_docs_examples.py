@@ -71,6 +71,11 @@ EXAMPLES = [
     Example(CLI, "A missing key", "config show", 3, {MISSING: ""}),
     Example(CLI, "A Windows path in double quotes", "config show", 3, {'"data/store"': r'"D:\data"'}),
     Example(CLI, "A file of another version", "config show", 3, {"config_version = 1": "config_version = 2"}),
+    Example(CLI, "providers list", "providers list", 0),
+    Example(CLI, "providers list", "providers list --json", 0),
+    Example(CLI, "providers test", "providers test synthetic", 0),
+    Example(CLI, "providers test", "providers test binanse", 2),
+    Example(START, "Test the data providers", "providers list", 0),
     Example(START, "Step 3: the package", "--version", 0, None),
     Example(START, "Step 1: run `init`", "init --defaults", 0, None),
     Example(START, "Step 4: run `doctor`", "doctor", 0),
@@ -171,7 +176,8 @@ def test_each_command_has_the_options_that_its_section_lists():
         command = typer.main.get_command(app)
         for word in path.split():
             command = getattr(command, "commands", {})[word]
-        options = {option for parameter in command.params for option in parameter.opts} | {"--help"}
+        named = [parameter for parameter in command.params if parameter.param_type_name == "option"]
+        options = {option for parameter in named for option in parameter.opts} | {"--help"}
         same = re.search(r"same options as `([^`]+)`", text := headed(path, guide))
         text = headed(same[1], guide) if same else text
         listed = set(re.findall(r"^\| `(--[\w-]+)", text, re.MULTILINE)) | set(

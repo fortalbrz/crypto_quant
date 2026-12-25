@@ -101,8 +101,11 @@ _BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType(
 )
 
 
-def _plugins(wanted: AbstractSet[str] | None = None) -> dict[str, ProviderEntry]:
-    """The entries of the installed plugins; with ``wanted``, only the code of these names is loaded."""
+def _plugins(wanted: AbstractSet[str] | None = None, failed: dict[str, str] | None = None) -> dict[str, ProviderEntry]:
+    """The entries of the installed plugins; with ``wanted``, only the code of these names is loaded.
+
+    Why a plugin gives no entry goes to ``failed``, by name, for a caller that says it itself; without it, to the log.
+    """
     found: dict[str, ProviderEntry] = {}
     for point in entry_points(group=_GROUP):
         name = point.name
@@ -114,12 +117,16 @@ def _plugins(wanted: AbstractSet[str] | None = None) -> dict[str, ProviderEntry]
         try:
             entry = point.load()
         except Exception as error:  # whatever the code of somebody else raises
-            logger.warning("plugin %r is skipped: it cannot be loaded: %s: %s", name, type(error).__name__, error)
-            continue
-        if not isinstance(entry, ProviderEntry):
-            logger.warning("plugin %r is skipped: it gives no ProviderEntry", name)
-            continue
-        found[name] = entry
+            why = f"it cannot be loaded: {type(error).__name__}: {error}"
+        else:
+            if isinstance(entry, ProviderEntry):
+                found[name] = entry
+                continue
+            why = "it gives no ProviderEntry"
+        if failed is None:
+            logger.warning("plugin %r is skipped: %s", name, why)
+        else:
+            failed[name] = why
     return found
 
 
@@ -203,25 +210,41 @@ def all_licences() -> Mapping[str, Licence]:
     )
 
 
-def _allowed(name: str, entry: ProviderEntry, settings: Settings, today: date) -> Mapping[str, Any]:
-    """The table of the provider, when it says that the user allows it."""
+@dataclass(frozen=True)
+class _Standing:
+    """What the file of the user says about a provider."""
+
+    enabled: bool
+    terms: str  # "not needed", "accepted" or "not accepted"
+    refusal: str  # why it may not be built; empty: it may
+    table: Mapping[str, Any]
+
+
+def _standing(name: str, entry: ProviderEntry, settings: Settings, today: date) -> _Standing:
+    """Whether the user allows a provider; the one place that knows the rules. Broken keys are a ``ConfigError``."""
+    if not _needs_table(name, entry):
+        return _Standing(True, "not needed", "", MappingProxyType({}))
     tables = settings.values.get("providers")
     table = tables.get(name) if isinstance(tables, Mapping) else None  # not Settings.table: a name may hold a dot
     path = f"[{join_path(('providers', name))}]"
     terms = 'accept_terms = "YYYY-MM-DD", the day on which you read and accepted its terms'
-    if not isinstance(table, Mapping):
-        write = f"enabled = true and {terms}" if entry.needs_terms else "enabled = true"
-        raise ProviderDisabledError(
-            f"{name} is not allowed: add the table {path} to {settings.source} with {write}. {_USER_ONLY}"
-        )
-    if table.get("enabled") is not True:
-        raise ProviderDisabledError(f"{name} is off: write enabled = true in {path} of {settings.source}. {_USER_ONLY}")
+    present = isinstance(table, Mapping)
+    table = table if isinstance(table, Mapping) else MappingProxyType({})
+    enabled = table.get("enabled") is True
     accepted = table.get("accept_terms")  # checked here too: settings can be made without a file
-    if entry.needs_terms and not (isinstance(accepted, str) and _is_past_date(accepted, today)):
-        raise ProviderDisabledError(
-            f"{name} has terms that are not accepted: write {terms}, in {path} of {settings.source}. {_USER_ONLY}"
-        )
-    return table
+    state = "not needed"
+    if entry.needs_terms:
+        state = "accepted" if isinstance(accepted, str) and _is_past_date(accepted, today) else "not accepted"
+    if not present:
+        write = f"enabled = true and {terms}" if entry.needs_terms else "enabled = true"
+        refusal = f"{name} is not allowed: add the table {path} to {settings.source} with {write}. {_USER_ONLY}"
+    elif not enabled:
+        refusal = f"{name} is off: write enabled = true in {path} of {settings.source}. {_USER_ONLY}"
+    elif state == "not accepted":
+        refusal = f"{name} has terms that are not accepted: write {terms}, in {path} of {settings.source}. {_USER_ONLY}"
+    else:
+        refusal = ""
+    return _Standing(enabled, state, refusal, table)
 
 
 def _installed_names() -> set[str]:
@@ -258,11 +281,12 @@ def build(
     if entry is None:
         known = sorted({*(_installed_names() if entries is None else entries)} - {name})
         raise ConfigError(f"there is no provider {name!r}; known: {', '.join(known) or 'none'}.")
-    needed = _needs_table(name, entry)
-    table = _allowed(name, entry, settings, today or date.today()) if needed else MappingProxyType({})
+    standing = _standing(name, entry, settings, today or date.today())
+    if standing.refusal:
+        raise ProviderDisabledError(standing.refusal)
     licences = entry.licences
     if not (
         isinstance(licences, Mapping) and licences and all(isinstance(item, Licence) for item in licences.values())
     ):
         raise ConfigError(f"the provider {name!r} has no licence for each of its sources, so it cannot be used.")
-    return entry.factory(table, settings.env)
+    return entry.factory(standing.table, settings.env)
