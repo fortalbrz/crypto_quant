@@ -15,7 +15,7 @@ from types import MappingProxyType
 from typing import Any, cast
 
 from crypto_quant.config.loader import Settings
-from crypto_quant.config.schema import SCHEMA, Key, Schema, join_path
+from crypto_quant.config.schema import SCHEMA, Key, Schema, _is_past_date, join_path
 from crypto_quant.config.secrets import Env
 from crypto_quant.errors import ConfigError, ProviderDisabledError
 from crypto_quant.instruments import Specs
@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 _GROUP = "crypto_quant.providers"
 _USER_ONLY = "Only you may accept terms: read them and type the date yourself."
+_KINDS = ("str", "int", "float", "bool", "date", "list[str]")  # what Key.kind may be
+_UNSET = ("never", "paper")  # and Key.unset
 
 
 @dataclass(frozen=True)
@@ -129,21 +131,41 @@ def providers() -> Mapping[str, ProviderEntry]:
     return MappingProxyType({**_BUILT_IN, **_plugins()})
 
 
+def _is_bound(value: object) -> bool:
+    return value is None or (isinstance(value, (int, float)) and not isinstance(value, bool))
+
+
+def _is_key(name: object, key: object) -> bool:
+    """Whether the check of a file, and ``doctor``, can work with a key that a plugin declares."""
+    return (
+        isinstance(name, str)
+        and isinstance(key, Key)
+        and key.kind in _KINDS
+        and isinstance(key.doc, str)
+        and isinstance(key.choices, tuple)
+        and all(isinstance(choice, (str, int)) for choice in key.choices)
+        and _is_bound(key.minimum)
+        and _is_bound(key.maximum)
+        and key.unset in _UNSET
+    )
+
+
 def _needs_table(name: str, entry: ProviderEntry) -> bool:
     """Whether the user has to allow the provider in the file; keys that do not let them are a ``ConfigError``."""
     keys = entry.keys
-    if isinstance(keys, Mapping):
+    if isinstance(keys, Mapping) and all(_is_key(key, value) for key, value in keys.items()):
         if not (entry.network or entry.needs_terms or keys):
             return False
         wanted = {"enabled": "bool"}
         if entry.needs_terms or "accept_terms" in keys:
             wanted["accept_terms"] = "date"
         found = [(keys.get(key), kind) for key, kind in wanted.items()]
-        if all(isinstance(key, Key) and key.kind == kind and key.protected for key, kind in found):
+        # Choices would replace the check of a date by the check against them.
+        if all(key is not None and key.kind == kind and key.protected and not key.choices for key, kind in found):
             return True
     raise ConfigError(
-        f"the provider {name!r} is broken: its keys must hold enabled (bool) and, when it has terms, accept_terms "
-        "(date), both protected. Report this to its author."
+        f"the provider {name!r} is broken: its keys must be Key values named by texts, with enabled (bool) and, "
+        "when it has terms, accept_terms (date), both protected and without choices. Report this to its author."
     )
 
 
@@ -181,17 +203,7 @@ def all_licences() -> Mapping[str, Licence]:
     )
 
 
-def _is_date(value: object) -> bool:
-    if not isinstance(value, str):
-        return False
-    try:
-        date.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
-
-
-def _allowed(name: str, entry: ProviderEntry, settings: Settings) -> Mapping[str, Any]:
+def _allowed(name: str, entry: ProviderEntry, settings: Settings, today: date) -> Mapping[str, Any]:
     """The table of the provider, when it says that the user allows it."""
     tables = settings.values.get("providers")
     table = tables.get(name) if isinstance(tables, Mapping) else None  # not Settings.table: a name may hold a dot
@@ -204,14 +216,22 @@ def _allowed(name: str, entry: ProviderEntry, settings: Settings) -> Mapping[str
         )
     if table.get("enabled") is not True:
         raise ProviderDisabledError(f"{name} is off: write enabled = true in {path} of {settings.source}. {_USER_ONLY}")
-    if entry.needs_terms and not _is_date(table.get("accept_terms")):
+    accepted = table.get("accept_terms")  # checked here too: settings can be made without a file
+    if entry.needs_terms and not (isinstance(accepted, str) and _is_past_date(accepted, today)):
         raise ProviderDisabledError(
             f"{name} has terms that are not accepted: write {terms}, in {path} of {settings.source}. {_USER_ONLY}"
         )
     return table
 
 
-def build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None) -> Source:
+def _installed_names() -> set[str]:
+    """The names of the built-in providers and of the plugins, without loading the code of a plugin."""
+    return {*_BUILT_IN, *(point.name for point in entry_points(group=_GROUP) if point.name != "*")}
+
+
+def build(
+    name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None, *, today: date | None = None
+) -> Source:
     """Make a provider by name, when the user allows it.
 
     A provider that uses the network or has keys needs the table ``[providers.<name>]`` with ``enabled = true`` and,
@@ -220,7 +240,9 @@ def build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | 
     Args:
         name: The name of the provider.
         settings: The checked configuration.
-        entries: The providers to choose from; None: those of ``providers()``.
+        entries: The providers to choose from; None: the built-in ones and the plugins. Only the code of the plugin
+            named ``name`` is then loaded.
+        today: The latest day that ``accept_terms`` may hold; None means the local date of today, as for a file.
 
     Returns:
         What the factory of the entry makes.
@@ -229,11 +251,15 @@ def build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | 
         ConfigError: An unknown name, keys that do not let the user allow the provider, or no licence; its subclass
             ``ProviderDisabledError`` when the file does not allow the provider.
     """
-    known = providers() if entries is None else entries
-    entry = known.get(name)
+    if entries is None:
+        entry = _BUILT_IN.get(name) or _plugins({name}).get(name)
+    else:
+        entry = entries.get(name)
     if entry is None:
-        raise ConfigError(f"there is no provider {name!r}; known: {', '.join(sorted(known)) or 'none'}.")
-    table = _allowed(name, entry, settings) if _needs_table(name, entry) else MappingProxyType({})
+        known = sorted({*(_installed_names() if entries is None else entries)} - {name})
+        raise ConfigError(f"there is no provider {name!r}; known: {', '.join(known) or 'none'}.")
+    needed = _needs_table(name, entry)
+    table = _allowed(name, entry, settings, today or date.today()) if needed else MappingProxyType({})
     licences = entry.licences
     if not (
         isinstance(licences, Mapping) and licences and all(isinstance(item, Licence) for item in licences.values())

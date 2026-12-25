@@ -368,3 +368,80 @@ def test_a_plugin_cannot_replace_a_built_in_name(monkeypatch, caplog):
 def test_every_message_says_that_only_the_user_accepts_terms(table):
     with pytest.raises(ProviderDisabledError, match="Only you may accept terms"):
         build("keyed", settings_with(table, "keyed"), {"keyed": entry()})
+
+
+@pytest.mark.parametrize(("name", "expected"), [("synthetic", []), ("good", ["good"])])
+def test_building_a_provider_runs_no_other_plugin(name, expected, monkeypatch):
+    loaded = plugins(monkeypatch, good=entry(), other=entry())
+    build(name, settings_with(ON if expected else None, name))
+    assert loaded == expected
+
+
+def test_an_unknown_name_lists_the_installed_ones_without_loading_them(monkeypatch):
+    loaded = plugins(monkeypatch, good=entry(), other=entry(), synthetic=entry())
+    with pytest.raises(ConfigError, match=r"known: good, other, synthetic\.$"):
+        build("nothing", settings_with(None))
+    assert loaded == []
+
+
+def test_a_plugin_that_cannot_be_loaded_is_not_listed_as_known_beside_itself(monkeypatch):
+    plugins(monkeypatch, bad=raise_importerror)
+    with pytest.raises(ConfigError, match=r"'bad'; known: synthetic\.$"):
+        build("bad", settings_with(None))
+
+
+MALFORMED = {
+    "a value that is no key": {"x": 5},
+    "an unknown kind": {"x": Key("integer", "a number")},  # pyrefly: ignore[bad-argument-type]
+    "a name that is no text": {5: Key("int", "a number")},
+    "choices that are no tuple": {"x": Key("int", "a number", choices=5)},  # pyrefly: ignore[bad-argument-type]
+    "a choice that is no text": {"x": Key("str", "text", choices=(b"a",))},  # pyrefly: ignore[bad-argument-type]
+    "a minimum that is no number": {"x": Key("int", "a number", minimum="1")},  # pyrefly: ignore[bad-argument-type]
+    "a maximum that is no number": {"x": Key("int", "a number", maximum="9")},  # pyrefly: ignore[bad-argument-type]
+    "a doc that is no text": {"x": Key("int", None)},  # pyrefly: ignore[bad-argument-type]
+    "an unset that is unknown": {"x": Key("int", "a number", unset="always")},  # pyrefly: ignore[bad-argument-type]
+}
+
+
+@pytest.fixture(params=list(MALFORMED))
+def malformed(request, project, monkeypatch):
+    """A project whose file names a plugin with one malformed key beside a good ``enabled``."""
+    plugins(monkeypatch, wrong=entry(keys={"enabled": ENABLED, **MALFORMED[request.param]}))
+    write(project / "config.toml", profile_text() + "\n[providers.wrong]\nenabled = true\nx = 3\n")
+    return project
+
+
+def test_a_malformed_key_is_a_configuration_error_of_load_settings(malformed):
+    with pytest.raises(ConfigError, match="'wrong' is broken"):
+        load_settings(malformed / "config.toml")
+
+
+@pytest.mark.parametrize("args", [("doctor", "--check"), ("doctor", "--json"), ("config", "show")])
+def test_a_malformed_key_gives_no_traceback(args, malformed):
+    result = run(*args)
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert result.exit_code == 3
+    assert "'wrong' is broken" in " ".join(result.output.split())
+
+
+TODAY = date(2026, 12, 25)
+
+
+@pytest.mark.parametrize("accept", ["20261201", "2026-W01-1", "9999-12-31", "2026-12-26", " 2026-12-01"])
+def test_only_a_past_day_written_in_full_accepts_terms(accept, built, entries):
+    with pytest.raises(ProviderDisabledError, match=r'accept_terms = "YYYY-MM-DD"'):
+        build("priv", settings_with({"enabled": True, "accept_terms": accept}), entries, today=TODAY)
+    assert built == []
+
+
+def test_the_day_of_today_accepts_terms(entries):
+    build("priv", settings_with({"enabled": True, "accept_terms": "2026-12-25"}), entries, today=TODAY)
+
+
+def test_choices_cannot_take_the_date_check_off(monkeypatch):
+    chosen = Key("date", "The day you accepted the terms", choices=("yes",), protected=True)
+    plugins(monkeypatch, wrong=entry(keys={"enabled": ENABLED, "accept_terms": chosen}, needs_terms=True))
+    with pytest.raises(ConfigError, match="'wrong' is broken"):
+        schema_for({"providers": {"wrong": {}}})
+    with pytest.raises(ConfigError, match="'wrong' is broken"):
+        build("wrong", settings_with(ON, "wrong"))

@@ -1369,7 +1369,8 @@ What the registry knows of a provider without building it.
 - `factory` makes the provider from its TOML table and the [`Env`](#crypto_quantconfigsecrets).
 - `licences` has one [`Licence`](#crypto_quantlicence) for each family of endpoints. An empty mapping is refused.
 - `needs_terms` says that you have to accept terms. `tables` names the tables that it fills.
-- `keys` are the [`Key`](#crypto_quantconfigschema) entries of its table `[providers.<name>]`. A provider that uses the network,
+- `keys` are the [`Key`](#crypto_quantconfigschema) entries of its table `[providers.<name>]`, named by texts. Their fields must
+  have the types of `Key`, and `enabled` and `accept_terms` take no `choices`. A provider that uses the network,
   has terms or has keys needs `enabled` (bool) and, with terms, `accept_terms` (date), both protected. Empty keys fit only a provider
   without network and without terms: it needs no table.
 - `probe` gives the [`Probe`](#crypto_quantprovidersbase) of a built provider.
@@ -1379,10 +1380,12 @@ What the registry knows of a provider without building it.
 The built-in providers (`synthetic`) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
 a name that is taken is skipped with a warning.
 
-**`build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None) -> Source`**
+**`build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None, *, today: date | None = None) -> Source`**
 
-Makes a provider by name; `entries` replaces `providers()`. It checks, in this order: the table `[providers.<name>]`, `enabled = true`,
-the date in `accept_terms` where there are terms, then the licences. The first three raise `ProviderDisabledError`, whose message says
+Makes a provider by name. Without `entries` it looks in the built-in providers first, then loads the code of the plugin of that
+name only: building one provider runs no other plugin. An unknown name lists the installed names without loading them. It checks, in this order: the table `[providers.<name>]`, `enabled = true`,
+the date in `accept_terms` where there are terms, then the licences.
+The date is written `YYYY-MM-DD` and is not later than `today`; None means the local date, as for the check of a file. The first three raise `ProviderDisabledError`, whose message says
 what to write. Only you may accept terms: no tool writes that date for you. An unknown name, a missing licence and keys that break the
 rule above raise `ConfigError`.
 
