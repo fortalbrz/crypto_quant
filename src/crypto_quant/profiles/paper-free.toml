@@ -26,6 +26,13 @@ max_wait_s = 120                        # seconds; when a venue asks for a longe
 max_hold_s = 86400                      # seconds; the longest time that such a wait is held; not below max_wait_s, up to 604800
 clock_warn_s = 60                       # seconds that our clock may differ from that of an answer before a warning; 1 to 3600
 
+[recorder]                              # what is loaded and kept of the options; each source stays off until you allow it
+option_assets = ["BTC", "ETH"]          # coins whose options are recorded and fetched
+option_settlements = ["coin", "usdc"]   # coin, usdc; one or both: which of these options; what is not recorded is lost
+min_free_gb = 5                         # GB; below it nothing is recorded or fetched; at least 0
+estimate_days = 7                       # days that `data fetch` loads before it says how much the rest needs; at least 1
+max_failed_days = 3                     # days in a row without an answer after which `data fetch` stops; at least 1
+
 [providers.binance]                     # public data, no key; using it means accepting the terms of Binance
 enabled = true
 

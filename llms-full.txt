@@ -8,11 +8,11 @@ Sister project and model for structure: https://github.com/fortalbrz/commodities
 STATUS, 2026-12-25: MILESTONES M0a AND M0b ARE COMPLETE; M0c IS NEXT.
   What exists: the version, the error classes, the compute backend, the normal distribution functions, the configuration (schema,
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
-  `config show | diff | profile`, `doctor`, `providers list | test` and `test providers`; the protocols, the registry, an invented
+  `config show | diff | profile`, `doctor`, `providers list | test`, `test providers` and `data fetch | status | gaps | licences`; the protocols, the registry, an invented
   market, the Binance instruments and status and the Deribit option chain and trades of data providers (providers/); the contract suite of data providers (testing/); the time vocabulary and the table schemas (models.py); the dated specifications of instruments
   (instruments.py); licences and values that keep their sources (licence.py); the append-only store of the tables (storage.py);
-  the record of what was fetched and what is missing (coverage.py); the tooling and the tests.
-  Only Binance instruments and status and Deribit options (off until the terms are accepted) are fetched, from Python, and no command stores any data; no backtest or order code. No release on PyPI.
+  the record of what was fetched and what is missing (coverage.py); long downloads of option trades (fetch.py); the tooling and the tests.
+  Only Binance instruments and status and Deribit options (off until the terms are accepted) are fetched; one command, `data fetch`, stores data: the option trades of Deribit. No backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
@@ -199,7 +199,7 @@ CHECKS: tuple[Check, ...]     today: check_plugins (a warn "providers.<name>" pe
 check_machine(settings, checks=CHECKS) -> tuple[Finding, ...]     a check that raises is a problem with the class of the error only
   variables: every non-empty key ending in _env of a table without enabled = false names a set variable; the detail says from where.
     The name is shown only when the variable is set or looks like a name (capitals), else the path of the key.
-  compute: array_module(device) works.  store: the nearest existing parent of paths.store can be written; disk: warn below 5 GB free.
+  compute: array_module(device) works.  store: the nearest existing parent of paths.store can be written; disk: warn below [recorder] min_free_gb.
   git: problem when git tracks the configuration file or the .env beside it; no git or no repository: ok; git giving no answer
     (it fails, or takes more than 10 s and is ended with what it started): warn, "could not be checked".
     git is taken only from a full-path folder of PATH, never the current folder or that of the file (Windows: git.exe only). It gets no other
@@ -315,7 +315,7 @@ output_class(sources, licences) -> OutputClass = "open" (every source redistribu
   source publish_charts) | "local" (anything else, a source without a licence or with storage "none", the empty set).
   sources that are no set, or licences that are no mapping: SchemaError.
 
-# --- store (storage.py) --- [implemented: no command and no provider fills it yet]
+# --- store (storage.py) --- [implemented]
 Store(root, extra=())          extra: read-only copies, never written; the root itself and a repeated path are read once;
                                a folder of extra that does not exist: ConfigError. .root is the own folder; absent: reads as empty.
 open_store(settings) -> Store  paths.store, read with paths.extra_stores
@@ -325,6 +325,10 @@ open_store(settings) -> Store  paths.store, read with paths.extra_stores
     time column of the table; columns change no row
   .unreadable() -> paths             damaged files that the reads of this object skipped and did not read well since, sorted
   .size(table=None) -> int           bytes of the own root
+  .summary(table) -> Summary         from the footers, own root and extra stores, no row read; a sound footer is no full check
+  .free_bytes() -> int               free space of the disk of the root (nearest folder that exists); not given: StorageError
+Summary(rows, first, last, bytes, unreadable, venues)     a row stored twice counts twice; first, last of the time column or None;
+  unreadable: files with a damaged footer, counted in bytes and venues only
   <root>/<table>/venue=<venue>/month=<YYYY-MM>/<latest retrieved_at, YYYYMMDDTHHMMSS>-<8 hex>.parquet (zstd, page checksums);
   a table without venue uses venue=none. Files are only added, never rewritten. Every file is written and synced under a temporary
   name before the first rename: atomic per file, not per call; a repeated append is read once, so a retry is safe.
@@ -346,7 +350,7 @@ open_store(settings) -> Store  paths.store, read with paths.extra_stores
   after about 0.4 s of retries, too many open files, gone or a link without target) is a StorageError; a memory error passes through.
   A folder that does not fit the layout but holds .parquet files is warned about once; an extra store without any table folder too.
 
-# --- coverage (coverage.py) --- [implemented: no command and no provider fills it yet]
+# --- coverage (coverage.py) --- [implemented]
 Interval = tuple[datetime, datetime]      half open, [start, end); results are in UTC
 subtract(whole, parts) -> tuple of (start, end)     of int or datetime; sorted, disjoint stretches of whole that no part
   covers; parts in any order, overlapping, empty or outside. A whole without length is returned unless start <= t < end of a part.
@@ -450,9 +454,26 @@ DeribitProvider(http: Http, history: Http)     name "deribit"; OptionChainSource
     can still come; read again before calling it final. Unknown name: left out and warned; other coins: silent.
     Warns once when the clock of the venue differs from ours by more than [http] clock_warn_s.
   Open: whether the history host answers for currency=USDC, and from which day.
+option_scopes(assets, settlements) -> ("BTC", "BTC_USDC", ...)     the scopes of trades for the two lists of [recorder]; unknown: ValueError
+BLOCK_DELAY = 8 h     how late a block trade may be published
 parse_option(name) -> OptionName     "BTC-5JAN27-100000-C" or "BTC_USDC-..."; else SchemaError
 OptionName(coin, expiry, strike, option_type, settlement)     named tuple; expiry 08:00 UTC; settlement "coin" | "usdc"
   Live test: pytest -m live tests/test_deribit_live.py, with CRYPTO_QUANT_TEST_CONFIG naming a file in which the terms are accepted.
+
+# --- long downloads (fetch.py) --- [implemented: trades of a source with option scopes]
+OPTION_TRADES = "option_trades"     the item in coverage; the rows are in the table trades
+fetch_trades(source, store, scopes=, start=, end=, now=, settle=, estimate_days=, max_failed_days=, min_free_gb=, confirm=, free_bytes=,
+  progress=) -> FetchReport     by keyword, no default. Asks what coverage.missing gives up to min(end, now), one UTC day after the other,
+  oldest first, all scopes of a day before the next; venue = source.name. free_bytes() before each day: below min_free_gb * 10**9 nothing is
+  asked, the rest is a gap "disk" per scope. confirm(Estimate) once, after estimate_days UTC days with a row (empty days before do not
+  count) when days are left; False ends. max_failed_days days in a row in one scope with no row and a gap other than "empty" end the run;
+  days never asked stay missing, no gap. (now - settle, now) is stored, never done, never a gap. An exception of the source passes.
+FetchReport(rows, bytes, gaps, days_done, days_left, stopped, first_rows)     a day = one UTC day of one scope; stopped "" | "estimate" |
+  "disk" | "failures"; first_rows: scope -> earliest period_end of this run
+store_window(store, venue, scope, window, batch, settled=, now=) -> Stored     one window: append_batch, then mark_gaps, then mark of the
+  window without its gaps up to settled. Gaps are cut to the window; one without length there counts for all of it.
+Stored(rows, bytes, gaps)     bytes on the disk; after settled only gaps other than "empty"
+estimate(first_bytes, first, whole, free, min_free) -> Estimate(bytes_expected, bytes_free_after, allowed)     linear, rounded up
 
 # --- providers (providers/) --- [planned: others M1; databento, tardis M3b; bitstamp, chainlink M5b]
 They fetch from venues and public sources (design 7.2).
@@ -535,9 +556,9 @@ Delisted perpetual: mean index of the last 30 minutes. Delisted spot long: -50 %
 </accounting>
 
 <cli>
-[implemented: --version, init, config show | diff | profile, doctor, providers list | test, test providers (cli/)] [planned: the rest; the milestone of each group is in brackets]
+[implemented: --version, init, config show | diff | profile, doctor, providers list | test, test providers, data fetch | status | gaps | licences (cli/)] [planned: the rest; the milestone of each group is in brackets]
 Common options: --config --dry-run --resume --json (today --config on every command that reads the file, --json on each but init).
-Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard (init: something is at the path).
+Exit codes: 0 done, 1 failed, 2 wrong use, 3 configuration, 4 done with gaps, 5 refused by a guard (init: something is at the path; data fetch: too little free space).
 providers      [implemented] providers list [--config PATH] [--json] | providers test [NAME] [--config PATH] [--json] | test providers [NAME] [--config PATH] [--json]
                  list: name -> {"tables", "enabled", "terms": "not needed" | "accepted" | "not accepted", "network"}; builds nothing; a broken
                  plugin is listed as not enabled and explained on stderr. test: the contract suite, {name: [{"name", "passed", "detail"}]};
@@ -565,7 +586,14 @@ configuration  [implemented] config show [--config PATH] [--json] | config diff 
                  (exit 5). Input ended, Ctrl+C or "n": nothing written, exit 1. When the file names variables and there is no .env
                  beside it, offers one with empty names, mode 600. Ends with the extras to install and `crypto-quant doctor`.
                  [planned: with each milestone] questions about sources, venues, limits and alerts.
-data           [M0c] record (--stream with M8), schedule, data fetch [--source --table --start --resume] | status | gaps | licences
+data           [implemented] data fetch --source NAME --table trades --start YYYY-MM-DD [--resume] [--dry-run] [--config PATH] [--json] | data status [--config PATH] [--json] | data gaps [--item NAME] [--config PATH] [--json] | data licences [--config PATH] [--json]
+                 fetch: the past of the options of [recorder] option_assets x option_settlements, up to now; only deribit serves it. Start it once,
+                 as soon as the user has accepted the terms: the oldest day is lost every day. A period whose first UTC day has a record needs
+                 --resume (else exit 2). --dry-run: reads coverage only, builds nothing, works before the terms are accepted. The last 8 hours
+                 are asked again each time. Exit 0 all, 4 gaps or failures, 5 estimate or disk, 2 wrong use, 3 configuration and terms, 1 disk.
+                 status: per table rows, first, last, bytes, unreadable footers (not a full check). gaps: Coverage.gaps. licences: per
+                 source storage, retention, automated, stored (whether the venue has rows; null: not known), terms.
+               [M0c] record (--stream with M8), schedule     [M1] data fetch --for NOTEBOOK
                `record` takes one snapshot of each configured item and exits; a timer calls it; `schedule` prints the timer and installs nothing
 pipeline       [M3a] run NAME, status       a step can never turn on live trading
 research       [M2] backtest, simulate, sweep, validate     [M3a] trend, carry [--forecast], vol [--target], risk     [M3b] index, factors, portfolio
@@ -590,6 +618,7 @@ Keys of this release [implemented]:
   [paths]     store extra_stores
   [compute]   device n_jobs seed
   [http]      requests_per_second connect_timeout_s read_timeout_s request_max_s max_body_mb retries backoff_s rate_limit_wait_s rate_limit_tries max_wait_s max_hold_s clock_warn_s
+  [recorder]  option_assets option_settlements min_free_gb estimate_days max_failed_days
   [providers.binance] enabled
   [providers.deribit] enabled accept_terms
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
@@ -603,7 +632,7 @@ All tables as designed [planned: with each milestone]:
   [http] the keys listed above
   [data] bars funding options macro usdc_usd usdc_usd_sources
   [providers.<name>] enabled accept_terms api_key_env max_cost_usd
-  [recorder] items option_assets option_settlements ("coin" and "usdc" as shipped; from M0c) min_free_gb heartbeat_url_env
+  [recorder] the keys listed above, and items, heartbeat_url_env
       items (none by default): option_chain 1 h, option_trades 12 h (Deribit: need [providers.deribit] enabled = true and an accept_terms
       date typed by the user); instruments 24 h, status 1 h (Binance); margin_tiers from M5a. Run `record` from an hourly timer.
   [paper] capital currency                                 [decision] time latency_minutes max_late_hours

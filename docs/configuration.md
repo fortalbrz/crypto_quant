@@ -27,6 +27,11 @@ The defaults below are those of the shipped profile `paper-free.toml`.
 | `http.max_wait_s` | number, at least 1, at most 3600 | `120` | Seconds; a longer wait that a venue asks for is a gap at once |
 | `http.max_hold_s` | number, at most 604800 | `86400` | Seconds; a longer wait that a venue asks for is held for this time only; not below max_wait_s |
 | `http.clock_warn_s` | number, at least 1, at most 3600 | `60` | Seconds that our clock may differ from the time in an answer before a warning |
+| `recorder.option_assets` | list of texts, any of `"BTC"`, `"ETH"` | `["BTC", "ETH"]` | Coins whose options are recorded and fetched |
+| `recorder.option_settlements` | list of texts, any of `"coin"`, `"usdc"` | `["coin", "usdc"]` | Which of these options: those settled in the coin, in USDC or both; what is not recorded is lost |
+| `recorder.min_free_gb` | number, at least 0 | `5` | GB (10^9 bytes) that stay free on the disk; below it nothing is recorded or fetched |
+| `recorder.estimate_days` | whole number, at least 1 | `7` | Days that `data fetch` loads before it says how much the rest needs |
+| `recorder.max_failed_days` | whole number, at least 1 | `3` | Days in a row without an answer after which `data fetch` stops |
 | `providers.binance.enabled` | true or false, protected | `true` | Use the public data of Binance: instruments and venue status |
 | `providers.deribit.enabled` | true or false, protected | `false` | Use the public data of Deribit: option chain and option trades |
 | `providers.deribit.accept_terms` | date "YYYY-MM-DD" or "", protected | `""` | The day on which you read and accepted the terms of Deribit |

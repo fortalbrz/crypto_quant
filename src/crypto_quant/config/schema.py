@@ -122,6 +122,19 @@ def _http_rule(name: str, relation: str, other: str) -> Callable[[Mapping[str, A
     return rule
 
 
+def _list_rule(name: str) -> Callable[[Mapping[str, Any]], Iterator[Issue]]:
+    """A rule for a list of ``[recorder]``: it holds something, and nothing twice."""
+
+    def rule(data: Mapping[str, Any]) -> Iterator[Issue]:
+        value = data["recorder"][name]
+        if not value or len(set(value)) < len(value):
+            wrong = "names something twice" if value else "is empty"
+            message = f"recorder.{name} {wrong}. Write each name once, and at least one."
+            yield Issue("bad_value", f"recorder.{name}", None, message)
+
+    return rule
+
+
 def _mode_doc(modes: tuple[str, ...]) -> str:
     """Describe the key ``mode``, with the modes that this release runs."""
     *first, last = modes
@@ -186,6 +199,21 @@ SCHEMA = Schema(
                 maximum=3600,
             ),
         ),
+        recorder=_frozen(
+            option_assets=Key("list[str]", "Coins whose options are recorded and fetched", choices=("BTC", "ETH")),
+            option_settlements=Key(
+                "list[str]",
+                "Which of these options: those settled in the coin, in USDC or both; what is not recorded is lost",
+                choices=("coin", "usdc"),
+            ),
+            min_free_gb=Key(
+                "float",
+                "GB (10^9 bytes) that stay free on the disk; below it nothing is recorded or fetched",
+                minimum=0,
+            ),
+            estimate_days=Key("int", "Days that `data fetch` loads before it says how much the rest needs", minimum=1),
+            max_failed_days=Key("int", "Days in a row without an answer after which `data fetch` stops", minimum=1),
+        ),
     ),
     named=_frozen(
         providers=_frozen(
@@ -203,6 +231,8 @@ SCHEMA = Schema(
         _http_rule("request_max_s", "be above", "read_timeout_s"),
         _http_rule("rate_limit_wait_s", "not be above", "max_wait_s"),
         _http_rule("max_hold_s", "not be below", "max_wait_s"),
+        _list_rule("option_assets"),
+        _list_rule("option_settlements"),
     ),
 )
 

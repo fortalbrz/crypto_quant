@@ -25,8 +25,8 @@ All under `src/crypto_quant/`.
 | Base | `errors`, `backend` (NumPy or CuPy), `special`, `_ui` | exists |
 | Base, further | `stats`, `units` | planned |
 | Configuration | `config/`, `profiles/` | exists for the tables of today |
-| Command line | `cli/` | `init`, `config`, `doctor`, `providers`, `test providers` exist |
-| Data | `models`, `instruments`, `licence`, `storage`, `coverage`, `providers/` | exists: the time vocabulary, the table schemas, dated specifications of instruments, licences and sources of values, the append-only store, the record of what was fetched and what is missing, the protocols and the registry of providers, an invented market, the public data of Binance and of Deribit, the HTTP client of the providers |
+| Command line | `cli/` | `init`, `config`, `doctor`, `providers`, `test providers`, `data` exist |
+| Data | `models`, `instruments`, `licence`, `storage`, `coverage`, `fetch`, `providers/` | exists: the time vocabulary, the table schemas, dated specifications of instruments, licences and sources of values, the append-only store, the record of what was fetched and what is missing, long downloads of option trades, the protocols and the registry of providers, an invented market, the public data of Binance and of Deribit, the HTTP client of the providers |
 | Data, further | `asof`, `calendars`, `quality`, `recorder`, further providers of data | planned (M0c to M1) |
 | Accounting and research | `ledger`, `funding`, `margin`, `panel`, `validation`, `study`, `signals/`, `portfolio` | planned (M2, M3) |
 | Event engine | `engine_nt/` | planned (M2) |
@@ -56,4 +56,5 @@ All under `src/crypto_quant/`.
 ## What runs today
 
 `config.toml` is read, checked against the schema and turned into `Settings`. `init` writes the file, `doctor` repairs it and checks
-the machine, and `config` shows it. Nothing downstream of the settings exists. See the [roadmap](roadmap.md).
+the machine, and `config` shows it. `data fetch` loads the past trades of the options of Deribit into the store, and `data status`, `gaps`
+and `licences` show what is there. Nothing downstream of the store exists. See the [roadmap](roadmap.md).

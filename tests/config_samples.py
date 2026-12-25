@@ -61,6 +61,15 @@ max_hold_s = 86400
 clock_warn_s = 60
 """
 
+RECORDER_TEXT = """
+[recorder]
+option_assets = ["BTC", "ETH"]
+option_settlements = ["coin", "usdc"]
+min_free_gb = 5
+estimate_days = 7
+max_failed_days = 3
+"""
+
 SAMPLE_TEXT = (
     """\
 # A sample file for the tests.
@@ -89,4 +98,5 @@ accept_terms = ""
 api_key_env = ""
 """
     + HTTP_TEXT
+    + RECORDER_TEXT
 )

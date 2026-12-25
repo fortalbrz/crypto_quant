@@ -418,7 +418,7 @@ def test_what_a_guide_calls_planned_is_marked_and_does_not_exist(name):
 def test_the_command_line_guide_shows_every_planned_command():
     shown = {" ".join(words[:n]) for words in planned_commands(read("docs/cli.md")) for n in (1, 2)}
     planned = planned_in_full(read("llms-full.txt"))
-    assert {"test execution", "data gaps", "trade halt", "wallet revoke", "report"} <= planned
+    assert {"test execution", "schedule", "trade halt", "wallet revoke", "report"} <= planned
     assert sorted(planned - shown) == []
 
 

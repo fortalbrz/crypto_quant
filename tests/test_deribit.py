@@ -23,7 +23,7 @@ from crypto_quant.models import Gap
 from crypto_quant.providers import registry
 from crypto_quant.providers._http import Http
 from crypto_quant.providers.base import OptionChainSource, Probe, TradeSource
-from crypto_quant.providers.deribit import DeribitProvider, parse_option
+from crypto_quant.providers.deribit import BLOCK_DELAY, DeribitProvider, option_scopes, parse_option
 from crypto_quant.providers.registry import build
 from crypto_quant.testing.data import data_checks, run_checks
 from tests.config_samples import SHIPPED
@@ -430,6 +430,26 @@ def test_an_unknown_scope_is_refused_before_any_request(scope):
     with pytest.raises(DataNotFoundError):
         provider(made).trades(scope, BEGIN, END)
     assert made.asked == []
+
+
+def test_the_scopes_of_coins_and_settlements_are_those_that_trades_knows():
+    scopes = option_scopes(["BTC", "ETH"], ["coin", "usdc"])
+    assert scopes == ("BTC", "BTC_USDC", "ETH", "ETH_USDC")
+    assert option_scopes(("ETH",), ("usdc",)) == ("ETH_USDC",)
+    made = provider(venue())
+    for scope in scopes:
+        assert made.trades(scope, BEGIN, BEGIN).gaps == ()  # known: no DataNotFoundError
+
+
+@pytest.mark.parametrize("wrong", [(["SOL"], ["coin"]), (["BTC"], ["usdt"]), (["btc"], ["coin"])])
+def test_the_scopes_of_something_unknown_are_refused(wrong):
+    with pytest.raises(ValueError, match="known"):
+        option_scopes(*wrong)
+
+
+def test_a_block_trade_is_late_by_the_public_delay():
+    (row,) = trades([option_trade(1, at(2), block_trade_id="B")]).frame.to_dict("records")
+    assert row["available_at"] - row["period_end"] == BLOCK_DELAY == 8 * HOUR
 
 
 def test_a_window_of_no_length_asks_nothing():

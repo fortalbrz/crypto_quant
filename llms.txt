@@ -6,11 +6,11 @@
 >
 > **Status (2026-12-25): milestones M0a and M0b are complete; M0c is next.** What exists is the version, the error classes, the compute backend,
 > the normal distribution functions, the configuration (schema, loading, `.env`, repair) and the checks of the machine, the commands
-> `crypto-quant --version`, `init`, `config show | diff | profile`, `doctor`, `providers list | test` and `test providers`, the time vocabulary and table schemas, the dated
+> `crypto-quant --version`, `init`, `config show | diff | profile`, `doctor`, `providers list | test`, `test providers` and `data fetch | status | gaps | licences`, the time vocabulary and table schemas, the dated
 > specifications of instruments, licences of sources and values that keep them,
 > the append-only store of the tables, the record of what was fetched and what is missing, the protocols and the registry of
-> data providers, an invented market, the Binance instruments and status and the Deribit option chain and trades (from Python; Deribit is off until the user
-> accepts its terms; no command stores them), the HTTP client
+> data providers, an invented market, the Binance instruments and status and the Deribit option chain and trades (Deribit is off until the user
+> accepts its terms; `data fetch` stores its option trades, the rest is from Python), the HTTP client
 > of the providers (private), the contract suite of data providers (`crypto_quant.testing`), the tooling and the tests. There is no release: it runs from a source checkout only. Describe everything else as planned.
 
 Names: distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository

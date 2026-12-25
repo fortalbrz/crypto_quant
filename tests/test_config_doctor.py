@@ -16,7 +16,7 @@ from crypto_quant.config.doctor import Change, Repair, read_bytes, repair, write
 from crypto_quant.config.loader import profile_text
 from crypto_quant.config.schema import SCHEMA, Key, validate
 from crypto_quant.errors import ConfigError, ConfigMissingError
-from tests.config_samples import HTTP_TEXT, SAMPLE, SAMPLE_TEXT
+from tests.config_samples import HTTP_TEXT, RECORDER_TEXT, SAMPLE, SAMPLE_TEXT
 
 NOW = datetime(2026, 12, 24, 13, 5, 9, tzinfo=UTC)
 SHIPPED_ON = {"binance"}
@@ -373,7 +373,9 @@ def test_a_file_without_a_last_line_break(ending):
 
 def test_a_table_written_in_parts_through_dotted_keys():
     broken = SAMPLE_TEXT.split("[providers.deribit]")[0] + (
-        "[providers]\nderibit.enabled = false\nderibit.acept_terms = ''\nderibit.api_key_env = ''\n" + HTTP_TEXT
+        "[providers]\nderibit.enabled = false\nderibit.acept_terms = ''\nderibit.api_key_env = ''\n"
+        + HTTP_TEXT
+        + RECORDER_TEXT
     )
     fixed = fix(broken)
     assert fixed.text == broken
@@ -411,7 +413,7 @@ def test_a_key_that_the_profile_does_not_have_is_left():
 
 
 def test_a_table_that_the_profile_does_not_have_is_left():
-    broken = SAMPLE_TEXT.split("[limits]")[0] + TABLE + HTTP_TEXT
+    broken = SAMPLE_TEXT.split("[limits]")[0] + TABLE + HTTP_TEXT + RECORDER_TEXT
     fixed = fix(broken, profile_text())
     assert fixed.text == broken
     assert ("missing_table", "limits") in codes(fixed)

@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Long downloads** (`crypto_quant.fetch`) and the commands `data fetch | status | gaps | licences`: the past trades of the options
+  of Deribit, day by day, with what is missing recorded, an estimate of the size before the disk is filled, and `--resume`.
+  `Store.summary` and `Store.free_bytes`; `option_scopes` and `BLOCK_DELAY` of `crypto_quant.providers.deribit`.
+  **Your file needs the new table `[recorder]`**: run `crypto-quant doctor`, which adds it with the shipped values. `doctor` now
+  warns below `[recorder] min_free_gb` instead of a fixed 5 GB.
 - **Deribit** (`crypto_quant.providers.deribit`): the option chain and the option trades of BTC and ETH, settled in the coin
   or in USDC. `[providers.deribit]` ships off; only you type the date on which you accepted the terms. New key
   `[http] clock_warn_s`.

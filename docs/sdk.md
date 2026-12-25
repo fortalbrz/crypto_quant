@@ -90,10 +90,10 @@ Missing market data is not an error. A provider returns the rows that it has, an
 | [Licences](#crypto_quantlicence): what a source allows, values that keep their sources | `licence` | works today |
 | [Store](#crypto_quantstorage): append and read the dated tables | `storage` | works today |
 | [Coverage](#crypto_quantcoverage): what was fetched and what is missing | `coverage` | works today |
+| [Long downloads](#crypto_quantfetch): the past of the options, day by day | `fetch` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
 | [Providers](#crypto_quantproviders): protocols, registry, synthetic market, Binance, Deribit | `providers` | works today |
 | [Tests for a data provider](#crypto_quanttesting): contract checks | `testing` | works today |
-| [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
 | [Recorder](#recorder) | `recorder` | planned, M0c |
 | [Charts](#charts) | `charts` | planned, M0c |
 | [Free data](#free-data) | `providers` | planned, M1 |
@@ -1214,8 +1214,8 @@ assert message == "option 'right' holds data, whose sources would be lost: pass 
 
 ### crypto_quant.storage
 
-The tables of [models](#crypto_quantmodels) as Parquet files on your disk. The store only adds files and never rewrites one. No
-command and no provider fills it yet, so you append the rows yourself.
+The tables of [models](#crypto_quantmodels) as Parquet files on your disk. The store only adds files and never rewrites one.
+[`data fetch`](cli.md#data-fetch) fills it with option trades; you append other rows yourself.
 
 **`Store(root: Path, extra: Iterable[Path] = ())`**
 
@@ -1247,6 +1247,16 @@ folder, and for a folder of `extra` that does not exist. An extra store without 
   store but holds `.parquet` files is logged too.
 - `.size(table: str | None = None) -> int` gives the bytes of the files under `root`, without the extra stores. Raises
   `SchemaError` for an unknown table and `StorageError` for a folder that cannot be read.
+- `.summary(table: str) -> Summary` says what is stored of a table, with the extra stores, from the end of each file and without reading
+  the rows. A sound end does not say that the rows before it are sound: `read` finds that. Raises `SchemaError` for an unknown table
+  and `StorageError` for what cannot be read now.
+- `.free_bytes() -> int` gives the free space of the disk of `root`, also before that folder exists. Raises `StorageError` when the disk
+  does not say it.
+
+**`Summary(rows: int, first: datetime | None, last: datetime | None, bytes: int, unreadable: tuple[Path, ...], venues: tuple[str, ...])`**
+
+`rows` counts a row that was stored twice twice. `first` and `last` are of the time column of the table. `unreadable` are the files whose
+end is damaged or does not fit the table: they count in `bytes` and `venues` only.
 
 **`open_store(settings: Settings) -> Store`**
 
@@ -1264,6 +1274,8 @@ closes = store.read("bars", venue="demo", start=start, end=start + hour, columns
 assert closes["close"].tolist() == [101.0]
 assert store.read("bars", end=start).empty
 assert store.unreadable() == () and store.size("bars") > 0
+stored = store.summary("bars")
+assert (stored.rows, stored.first, stored.venues) == (2, start, ("demo",))  # the row was stored twice
 
 later = store.append_batch("bars", batch)  # the rows of the example of Batch, and their download
 assert store.read("downloads")["bytes"].tolist() == [1024]
@@ -1276,8 +1288,8 @@ assert len(Store(store.root, [copy.root]).read("bars")) == 1
 ### crypto_quant.coverage
 
 What was asked for and what came back, kept in the table `coverage` of the [store](#crypto_quantstorage), so that a hole in the data
-is known and never looks like a zero. A stretch of time is half open, `[start, end)`; `Interval` is such a pair of stamps. No
-command and no provider fills it yet.
+is known and never looks like a zero. A stretch of time is half open, `[start, end)`; `Interval` is such a pair of stamps.
+[`fetch`](#crypto_quantfetch) fills it.
 
 **`subtract(whole: tuple[T, T], parts: Iterable[tuple[T, T]]) -> tuple[tuple[T, T], ...]`**
 
@@ -1326,6 +1338,94 @@ assert record.missing("bars", "demo", "AAA", day) == ((start + 3 * hour, start +
 (gap,) = record.gaps("bars").itertuples()
 assert (gap.start, gap.end, gap.detail) == (start + 3 * hour, start + 4 * hour, "error: no answer")
 assert record.last_end("bars", "demo", "AAA") == start + 3 * hour
+```
+
+### crypto_quant.fetch
+
+Loads the trades of options over a long time, one UTC day after the other, and goes on after a stop. The command
+[`data fetch`](cli.md#data-fetch) is this module with the values of your file. The rows go to the table `trades`, and `coverage` has them
+under the item `OPTION_TRADES`, which is `"option_trades"`.
+
+**`fetch_trades(source: TradeSource, store: Store, *, scopes: Sequence[str], start: datetime, end: datetime, now: datetime, settle: timedelta, estimate_days: int, max_failed_days: int, min_free_gb: float, confirm: Callable[[Estimate], bool], free_bytes: Callable[[], int], progress: Callable[[int, int], None]) -> FetchReport`**
+
+Asks for what `coverage` does not call done, up to `now`: all scopes of a day before the next day, the oldest day first. Each day is
+stored before the next one is asked. No value has a default: the shipped ones are in `[recorder]`.
+
+- `scopes`: what is asked of the source; [`option_scopes`](#crypto_quantprovidersderibit) makes those of Deribit.
+- `settle`: how long after a trade the venue may still publish it, `BLOCK_DELAY` for Deribit. What lies between `now - settle` and `now` is
+  stored and never recorded as done, so the next run asks for it again.
+- `free_bytes` is asked before each day. Below `min_free_gb` (in 10^9 bytes) nothing is asked of the source, and what is left of each
+  scope is recorded as a gap `disk`.
+- `confirm` gets one `Estimate`, after the first `estimate_days` days on which a scope gave a row, when days are left. False ends the run.
+- After `max_failed_days` days in a row on which one scope gave no row and a gap other than `empty`, the run ends. Days that were not
+  asked for stay missing.
+- `progress` gets the days that are done and the days in all.
+
+An exception of the source passes; the days before it are stored. Raises `ValueError` when `estimate_days` or `max_failed_days` is below
+1, and what `Store` and `Coverage` raise.
+
+**`FetchReport(rows: int, bytes: int, gaps: tuple[Gap, ...], days_done: int, days_left: int, stopped: Literal["", "estimate", "disk", "failures"], first_rows: Mapping[str, datetime])`**
+
+A day is one UTC day of one scope. `days_done` were asked and recorded, as done or as a gap; `days_left` were not asked and are still
+missing. `bytes` are those of the files. `first_rows` has the earliest `period_end` of each scope that gave a row in this run.
+
+**`store_window(store: Store, venue: str, scope: str, window: Interval, batch: Batch, *, settled: datetime, now: datetime) -> Stored`**
+
+The step for one window: writes the rows and the downloads, then the gaps, then what is done, in this order. So a stop between two of
+them never leaves something called done that was not stored. A gap is cut to the window; one without a length there counts for the whole
+window. What lies after `settled` is stored and not recorded.
+
+**`Stored(rows: int, bytes: int, gaps: tuple[Gap, ...])`**
+
+What it wrote. After `settled`, only gaps other than `empty` are in `gaps`.
+
+**`estimate(first_bytes: int, first: timedelta, whole: timedelta, free: int, min_free: int) -> Estimate`**
+
+How much a download needs, from the bytes that its first part took, which is on the disk already.
+
+**`Estimate(bytes_expected: int, bytes_free_after: int, allowed: bool)`**
+
+`bytes_expected` is for the whole, the first part included, rounded up. `allowed` says whether `min_free` stays free.
+
+```python
+from crypto_quant.fetch import OPTION_TRADES, estimate, fetch_trades, store_window
+from crypto_quant.providers.synthetic import SyntheticProvider, World
+
+week = timedelta(days=7)
+size = estimate(7, week, 10 * week, free=100, min_free=30)
+assert (size.bytes_expected, size.bytes_free_after, size.allowed) == (70, 37, True)
+
+
+class At:
+    def now(self):
+        return start + 48 * hour
+
+
+invented = Store(Path("invented"))
+market = SyntheticProvider(World(7, start=start, days=30), At())
+report = fetch_trades(
+    market,
+    invented,
+    scopes=["AAA"],
+    start=start,
+    end=start + 48 * hour,
+    now=At().now(),
+    settle=8 * hour,
+    estimate_days=7,
+    max_failed_days=3,
+    min_free_gb=0,
+    confirm=lambda size: size.allowed,
+    free_bytes=invented.free_bytes,
+    progress=lambda done, total: None,
+)
+assert (report.days_done, report.days_left, report.stopped) == (2, 0, "")
+assert report.rows == invented.summary("trades").rows > 0
+left = Coverage(invented).missing(OPTION_TRADES, "synthetic", "AAA", (start, start + 48 * hour))
+assert left == ((start + 40 * hour, start + 48 * hour),)  # what may still change
+again = store_window(
+    invented, "synthetic", "AAA", left[0], market.trades("AAA", *left[0]), settled=start + 48 * hour, now=start + 56 * hour
+)
+assert again.gaps == ()
 ```
 
 ### crypto_quant.profiles
@@ -1603,6 +1703,22 @@ assert (named.coin, named.strike, named.option_type, named.settlement) == ("BTC"
 assert named.expiry == datetime(2027, 1, 5, 8, tzinfo=UTC)
 ```
 
+**`option_scopes(assets: Iterable[str], settlements: Iterable[str]) -> tuple[str, ...]`**
+
+The scopes of `trades` for coins (`"BTC"`, `"ETH"`) and settlements (`"coin"`, `"usdc"`), such as the two lists of `[recorder]`. Something
+else is a `ValueError`.
+
+```python
+from crypto_quant.providers.deribit import BLOCK_DELAY, option_scopes
+
+assert option_scopes(["BTC", "ETH"], ["coin", "usdc"]) == ("BTC", "BTC_USDC", "ETH", "ETH_USDC")
+assert BLOCK_DELAY == timedelta(hours=8)
+```
+
+**`BLOCK_DELAY`**
+
+How late the venue may publish a block trade, which has the stamp of the trade itself.
+
 **`PER_SECOND`**
 
 The requests in a second that the venue allows. The pace to each host is `[http] requests_per_second` (5 as shipped), or this when
@@ -1817,21 +1933,6 @@ Once a provider is installed and allowed in your file, `crypto-quant providers t
 - The studies are measurements, each with an interval and the number of trials. None of them promises a gain.
 
 ### M0c: recorder and first real data
-
-#### Data fetch
-
-M0c brings the first providers of real data. [Binance](#crypto_quantprovidersbinance) already gives its instruments and status,
-and [Deribit](#crypto_quantprovidersderibit) option chains and option trades; Deribit stays off until you accept its terms.
-
-A long download will first load one week, show the size of the whole, and refuse when the disk is too small. It continues where it
-stopped.
-
-```text
-planned: M0c - not available yet
-crypto-quant data fetch --source deribit --table trades --start 2025-01-01
-crypto-quant data status
-crypto-quant data gaps
-```
 
 #### Recorder
 

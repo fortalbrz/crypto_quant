@@ -25,7 +25,7 @@ All constraints of M0a and M0b hold. In addition:
 - "HTTP 451 means `geo`"; "429 and 418 wait"; "an empty 200 is a gap"; "403 means `geo` too".
 - "`schedule` prints the timer, cron or Task Scheduler definition and installs nothing."
 - Volatility is a fraction in the store. A zero or missing bid, ask or volatility is NaN.
-- Deribit limits: `get_instruments` 1 per second, others 20 per second; this package asks for at most 5 per second.
+- Deribit limits: `get_instruments` 1 per second, others 20 per second. They are facts of the connector; the pace is `[http] requests_per_second`, 5 as shipped.
 - The `User-Agent` is `crypto-quant/<version>` and carries nothing about the user.
 - Tests use no network. Tests that do carry the marker `live` and never run in CI.
 
@@ -113,7 +113,7 @@ def test_an_absurd_wait_is_a_gap_at_once():                          # Retry-Aft
 
 def test_a_400_keeps_the_error_of_the_venue(): ...                   # reason "error", status 400, error_body["error"]["code"]
 
-def test_pace(): ...            # 3 calls at 5 per second with a fake clock: the sleeps sum to at least 0.4 s
+def test_pace(): ...            # 3 calls at 5 per second, the shipped `[http] requests_per_second`, with a fake clock: the sleeps sum to at least 0.4 s
 def test_user_agent_says_nothing_about_the_user():
     assert sent_headers()["User-Agent"] == f"crypto-quant/{crypto_quant.__version__}"
 def test_the_download_is_recorded():                                 # bytes and sha256 of the body as received

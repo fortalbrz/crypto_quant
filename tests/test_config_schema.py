@@ -11,9 +11,9 @@ import tomlkit
 
 from crypto_quant.config import schema as schema_module
 from crypto_quant.config.schema import SCHEMA, Issue, Key, Schema, find_line, validate
-from tests.config_samples import HTTP_TEXT, SAMPLE, SAMPLE_TEXT
+from tests.config_samples import HTTP_TEXT, RECORDER_TEXT, SAMPLE, SAMPLE_TEXT
 
-WITHOUT_PROVIDERS = SAMPLE_TEXT.split("\n[providers.deribit]")[0] + HTTP_TEXT
+WITHOUT_PROVIDERS = SAMPLE_TEXT.split("\n[providers.deribit]")[0] + HTTP_TEXT + RECORDER_TEXT
 TODAY = date(2026, 12, 24)
 SECRET = "hunter2"  # what a user might paste in the wrong place
 
@@ -391,6 +391,6 @@ def test_find_line_gives_nothing_when_the_parser_gives_up_on_nesting(monkeypatch
 
 
 def test_the_deepest_key_that_tomllib_accepts_is_an_unknown_table():
-    text = SAMPLE_TEXT + ".".join(["a"] * 1000) + " = 1\n"  # inside [http]
+    text = SAMPLE_TEXT + ".".join(["a"] * 1000) + " = 1\n"  # inside [recorder]
     (issue,) = issues(text)
-    assert (issue.code, issue.path, issue.line) == ("unknown_table", "http.a", len(text.splitlines()))
+    assert (issue.code, issue.path, issue.line) == ("unknown_table", "recorder.a", len(text.splitlines()))

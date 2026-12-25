@@ -10,7 +10,6 @@ import logging
 import os
 import re
 import secrets
-import shutil
 import signal
 import stat
 import subprocess
@@ -21,13 +20,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from crypto_quant._disk import free_bytes, nearest_folder
 from crypto_quant.backend import array_module
 from crypto_quant.config.loader import Settings
 from crypto_quant.config.schema import join_path
 from crypto_quant.errors import ConfigError, CryptoQuantError
 
-# Below this free space of the store: a warning. M0c replaces it with [recorder] min_free_gb.
-MIN_FREE_BYTES = 5 * 10**9
 GIT_TIMEOUT_SECONDS = 10
 # What git gets of the environment: enough to find itself, the user and the user's configuration. No secret of the
 # user, and nothing such as GIT_DIR that makes it look at another repository. PATH is added apart.
@@ -99,12 +97,10 @@ def check_compute(settings: Settings) -> Iterator[Finding]:
 def check_store(settings: Settings) -> Iterator[Finding]:
     """Try to write where the store is or will be, and look at the free space there. No folder is created."""
     try:
-        folder = settings.path("paths.store")
+        folder = nearest_folder(settings.path("paths.store"))
     except ConfigError as error:
         yield Finding("store", "problem", str(error))
         return
-    while not folder.exists() and folder != folder.parent:
-        folder = folder.parent
     if not folder.exists():
         detail = "no part of the path of paths.store exists, such as a drive that is not there"
         yield Finding("store", "problem", detail)
@@ -116,13 +112,14 @@ def check_store(settings: Settings) -> Iterator[Finding]:
     else:
         yield Finding("store", "ok", "paths.store can be written")
     try:
-        free = shutil.disk_usage(folder).free
+        free = free_bytes(folder)
     except OSError as error:
         yield Finding("disk", "warn", f"the free space for paths.store is not known: {type(error).__name__}")
         return
     detail = f"{free // 10**8 / 10} GB free for paths.store"
-    if free < MIN_FREE_BYTES:
-        yield Finding("disk", "warn", f"{detail}, less than {MIN_FREE_BYTES // 10**9} GB")
+    least = settings.table("recorder")["min_free_gb"]
+    if free < least * 10**9:
+        yield Finding("disk", "warn", f"{detail}, less than recorder.min_free_gb = {least}: nothing would be loaded")
     else:
         yield Finding("disk", "ok", detail)
 

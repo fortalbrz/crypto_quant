@@ -35,9 +35,11 @@ from crypto_quant.providers._http import Fetched, Http
 from crypto_quant.providers._rows import download, is_text, listed
 
 __all__ = [
+    "BLOCK_DELAY",
     "PER_SECOND",
     "DeribitProvider",
     "OptionName",
+    "option_scopes",
     "parse_option",
 ]
 
@@ -46,6 +48,7 @@ logger = logging.getLogger(__name__)
 # What the venue allows by default for the methods used here (docs/research/2026-12-24-market-data.md, table of
 # limits). The pace itself is ``[http] requests_per_second``.
 PER_SECOND = 20
+BLOCK_DELAY = timedelta(hours=8)  # a block trade may be published this late, with its own stamp (2.6)
 
 _SOURCE = "deribit:rest"
 _WWW = "https://www.deribit.com/api/v2/public/"
@@ -59,7 +62,6 @@ _ROWS = 1000  # the most that one answer holds
 # www keeps the trades of about 25 hours, and history has the newest ones too (addendum of the note): so a window that
 # starts before the line is read from history as a whole, also beyond the line.
 _WWW_KEEPS = timedelta(hours=24)
-_BLOCK_DELAY = timedelta(hours=8)  # a block trade may be published this late, with its own stamp (2.6)
 _OI_AGE = timedelta(hours=8)  # public open interest is that of this long ago (2.3)
 _EXPIRY_HOUR = 8  # options expire at 08:00 UTC (2.5)
 _REFUSED = ("geo", "rate_limit")  # after one of these, nobody else is asked for the venue
@@ -139,6 +141,27 @@ class _Half:
                 unknown[name] = None
             return False
         return (found.coin, found.settlement) == (self.coin, self.settlement)
+
+
+def option_scopes(assets: Iterable[str], settlements: Iterable[str]) -> tuple[str, ...]:
+    """The scopes of ``trades`` for some coins and settlements; the table ``coverage`` has them too.
+
+    Args:
+        assets: "BTC", "ETH" or both, as in ``[recorder] option_assets``.
+        settlements: "coin", "usdc" or both, as in ``[recorder] option_settlements``.
+
+    Returns:
+        One for each coin and settlement, such as "BTC" and "BTC_USDC", in the order of the arguments.
+
+    Raises:
+        ValueError: A coin or settlement that is not known.
+    """
+    coins, ways = tuple(assets), tuple(settlements)
+    if unknown := [name for name in coins if name not in _COINS] + [name for name in ways if name not in _SETTLEMENTS]:
+        raise ValueError(
+            f"known are the coins {', '.join(_COINS)} and the settlements {', '.join(_SETTLEMENTS)}: {unknown}"
+        )
+    return tuple(_Half(coin, way).name for coin in coins for way in ways)
 
 
 @dataclass
@@ -688,7 +711,7 @@ def _trade(trade_id: str, name: str, entry: dict[str, Any], half: _Half, now: da
         "venue_trade_id": trade_id,
         "ts_raw": stamp,
         "period_end": stamp,
-        "available_at": stamp + _BLOCK_DELAY if block else stamp,
+        "available_at": stamp + BLOCK_DELAY if block else stamp,
         "pit": "rule",
         "price": _positive(entry.get("price")),
         "price_unit": half.price_unit,

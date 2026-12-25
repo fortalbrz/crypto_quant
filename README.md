@@ -3,8 +3,8 @@
 A Python SDK and a set of studies for crypto trading: free data, honest accounting, backtests, and one guarded path from paper
 trading to exchanges and your own wallet.
 
-> **In development.** The first milestone, the configuration, is complete. No data is fetched or stored yet, no backtest or trading code
-> exists, and there is no release.
+> **In development.** The first milestone, the configuration, is complete. One command stores data, the past trades of the options of
+> Deribit; no backtest or trading code exists, and there is no release.
 
 **What it will do** (all of this is planned)
 
@@ -45,20 +45,27 @@ uv run crypto-quant config profile    # the shipped profile, which holds the def
 uv run crypto-quant doctor --check    # change nothing; exit code 1 or 3 for a problem
 uv run crypto-quant providers list    # the data providers and what your file says about them
 uv run crypto-quant providers test    # the contract checks of every provider that is allowed
+uv run crypto-quant data status       # what is stored: rows, days and bytes of each table
+uv run crypto-quant data gaps         # what did not come, with the reason
+uv run crypto-quant data licences     # what each source allows
 ```
 
 `init --defaults` writes the shipped profile without questions. Every key is explained in the
 [configuration reference](docs/configuration.md).
+
+Once you have read and accepted the terms of Deribit, start
+[`data fetch`](docs/quickstart.md#load-the-past-of-the-options) as soon as you can: it stores the past trades of its options, and the
+oldest day is lost every day.
 
 From Python, you can also [store dated tables](docs/sdk.md#crypto_quantstorage) on your disk and
 [record what was fetched and what is missing](docs/sdk.md#crypto_quantcoverage). You can
 [write a data provider of your own](docs/sdk.md#write-a-provider-of-your-own); three providers ship: the public
 [instruments and status of Binance](docs/sdk.md#crypto_quantprovidersbinance), without a key;
 [option chains and option trades of Deribit](docs/sdk.md#crypto_quantprovidersderibit), off until you have read its terms and typed
-the date; and an [invented market](docs/sdk.md#crypto_quantproviderssynthetic) to test with; no command fills the tables. The
+the date; and an [invented market](docs/sdk.md#crypto_quantproviderssynthetic) to test with. The
 [contract checks](docs/sdk.md#crypto_quanttesting) say whether a provider of yours keeps the rules.
 
-**What does not work yet:** market data, backtests, studies, charts, the API, paper trading and every kind of order.
+**What does not work yet:** other market data, backtests, studies, charts, the API, paper trading and every kind of order.
 Only the mode `paper` is accepted, and this version cannot send any order.
 
 ## Read more
