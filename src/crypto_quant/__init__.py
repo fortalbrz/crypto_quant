@@ -11,6 +11,7 @@ from crypto_quant.errors import (
     DataArgumentError,
     DataNotFoundError,
     DependencyError,
+    ProviderDisabledError,
     SchemaError,
     StorageError,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "DataArgumentError",
     "DataNotFoundError",
     "DependencyError",
+    "ProviderDisabledError",
     "SchemaError",
     "Settings",
     "StorageError",

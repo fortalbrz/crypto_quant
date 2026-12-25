@@ -27,7 +27,15 @@ from crypto_quant.config.doctor import (
     repair,
     write_with_backup,
 )
-from crypto_quant.config.loader import ConfigInvalidError, load_settings, locate, profile_text, read_document, target
+from crypto_quant.config.loader import (
+    ConfigInvalidError,
+    _with_plugins,
+    load_settings,
+    locate,
+    profile_text,
+    read_document,
+    target,
+)
 from crypto_quant.config.reference import differences, plain
 from crypto_quant.config.schema import SCHEMA, Issue, validate
 from crypto_quant.config.wizard import (
@@ -248,11 +256,12 @@ def _repair_file(source: Path, *, check: bool) -> None:
     except ConfigInvalidError as error:
         _print_issues("doctor cannot repair a file that is not valid TOML; correct it yourself:", error.issues)
         raise typer.Exit(3) from None
-    result = repair(text, SCHEMA, profile_text())
+    schema = _with_plugins(data, SCHEMA)
+    result = repair(text, schema, profile_text())
     if not result.changes and not result.left:
         _ui.ok("nothing to repair")
         return
-    _print_proposal(result, validate(data, text))
+    _print_proposal(result, validate(data, text, schema))
     if check or not interactive():
         if result.changes and not check:
             _ui.warn("no terminal to ask: nothing was written")

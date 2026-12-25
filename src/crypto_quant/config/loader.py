@@ -203,7 +203,7 @@ def load_settings(path: str | Path | None = None, *, schema: Schema = SCHEMA) ->
 
     Args:
         path: The TOML file; None searches ``CRYPTO_QUANT_CONFIG`` and then ``./config.toml``.
-        schema: What the file may contain.
+        schema: What the file may contain; the tables of the provider plugins that the file names are added.
 
     Returns:
         The checked settings.
@@ -213,7 +213,7 @@ def load_settings(path: str | Path | None = None, *, schema: Schema = SCHEMA) ->
     """
     source = locate(path, os.environ, Path.cwd())
     text, data = read_document(source)
-    if issues := validate(data, text, schema):
+    if issues := validate(data, text, _with_plugins(data, schema)):
         raise ConfigInvalidError(source, issues)
     canonical = None
     try:
@@ -225,6 +225,19 @@ def load_settings(path: str | Path | None = None, *, schema: Schema = SCHEMA) ->
         raise ConfigInvalidError(source, (issue,))
     digest = hashlib.sha256(canonical.encode()).hexdigest()
     return Settings(source, _freeze(data), read_env(source.parent, os.environ), digest)
+
+
+def _with_plugins(data: Mapping[str, Any], schema: Schema) -> Schema:
+    """Add the tables of provider plugins, and import their code only for a table that the schema does not know."""
+    tables = data.get("providers")
+    if not isinstance(tables, Mapping):
+        return schema
+    known = schema.named.get("providers", {})
+    if "*" in known or all(name in known or not isinstance(table, Mapping) for name, table in tables.items()):
+        return schema
+    from crypto_quant.providers.registry import schema_for  # it imports this module
+
+    return schema_for(data, schema)
 
 
 def profile_text(name: str = "paper-free") -> str:

@@ -469,6 +469,10 @@ Does two things, in this order:
 1. It repairs the configuration file. It lists the changes, shows them as a difference, and asks before it writes.
 2. When the file is valid, it checks the machine.
 
+A table `[providers.<name>]` of an installed [provider plugin](sdk.md#crypto_quantprovidersregistry) is checked like the others, so
+`doctor` loads the code of a plugin that the file names. It has no value of its own for a key of a plugin: a missing one is yours
+to add.
+
 | Option | Meaning |
 |---|---|
 | `--config PATH` | the file to repair; without it `CRYPTO_QUANT_CONFIG`, then `./config.toml` |

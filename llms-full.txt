@@ -29,11 +29,12 @@ tools/gpu_remote.py [implemented; not yet run on the server from this repository
   Options: --host --python --remote-dir --root --include --wheel --timeout --keep --attach RUN --command CMD --pause-service NAME -v;
   arguments after -- go to pytest.
   Exit codes: the payload's own; 21 local build, 22 transfer, 23 remote setup, 24 run lost, 25 timeout, 26 service not paused, 143 SIGTERM.
-src/crypto_quant/ [implemented: skeleton, backend, special functions, configuration, first commands, table schemas, instruments, internal helpers]
+src/crypto_quant/ [implemented: skeleton, backend, special functions, configuration, first commands, table schemas, instruments, provider
+  protocols and registry, internal helpers]
   The version, the error classes, backend.py, special.py and the configuration: schema and validation (config/schema.py), loading
   (config/loader.py), .env (config/secrets.py), the answers of init (config/wizard.py), the repair and the checks of the machine
   (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
-  profiles/paper-free.toml, models.py, instruments.py with instruments.toml (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
+  profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py and registry.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
   (console output).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
@@ -97,9 +98,7 @@ CryptoQuantError: base of everything the package raises.
   StorageError: the disk refused: a write or a folder sync failed (no temporary file left), a file or folder of the store
     cannot be read now, or an extra store is gone
   AmbiguousSpecError: a specification read without a date although the instrument has several
-
-# --- more errors --- [planned: M0b]
-  ProviderDisabledError(ConfigError): table missing, enabled = false, or terms not accepted
+  ProviderDisabledError(ConfigError): a data provider is not allowed: no table, enabled not true, or terms not accepted
 Recoverable data problems never raise: they come back as gaps in a Batch and as log lines.
 
 # --- compute backend (backend.py) --- [implemented]
@@ -356,26 +355,37 @@ Coverage(store)                    the table coverage; reads no clock: now is th
   interval, a stamp without a time zone, and in mark, mark_gaps, missing and last_end an item or scope that is blank or no
   text: SchemaError.
 
-# --- providers (providers/) --- [planned: base, registry, synthetic M0b; binance, deribit M0c; others M1; databento, tardis M3b;
-#     bitstamp, chainlink M5b]
-Protocols; each method returns a Batch and does not raise on a recoverable failure (the last two differ and come with their first use):
+# --- protocols and registry (providers/base.py, providers/registry.py) --- [implemented: no provider ships yet]
+Protocols, all runtime_checkable (isinstance looks at names only); each method returns a Batch and does not raise on a recoverable failure:
+  Source: name, licences (one per endpoint family, "archive", "rest", ...)
   BarSource.bars(spec, price_type, interval, start, end)      FundingSource.funding(spec, start, end)
   OpenInterestSource.open_interest(spec, start, end)          OptionChainSource.option_chain(asset_id)        (live snapshot)
   TradeSource.trades(scope, start, end)                       SeriesSource.series(series_id, start, end)
   InstrumentSource.instruments()                              StatusSource.status()
   AssetSource.asset_daily(asset_id, start, end)               BookSource.book(spec, depth)
-  BookHistorySource, OptionHistorySource
-  QuoteSource.quote(base, quote) -> Quote (live only, not stored)      LiquidationStream.liquidations(specs) -> Iterator[Batch]
-Every provider has name and licences ("archive", "rest", ...). build(name, settings) refuses before the user enabled it and, where needed,
-  typed the date on which they accepted its terms.
-To add one: a class with name, licences and one or more protocols, wrapped in
-  ProviderEntry(factory(table, env), licences, needs_terms, tables, keys, probe, network=True); keys are the entries of its TOML table.
-  In the package: providers/registry.py. Third party: an entry point of group "crypto_quant.providers" that gives a ProviderEntry.
-  No licences: ConfigError. It must pass `crypto-quant test providers NAME`.
+  BookHistorySource.book_history(spec, depth, start, end)     OptionHistorySource.option_history(asset_id, start, end)
+  scope: a spec, or an asset_id for all its options. Windows are [start, end).
+  [planned] QuoteSource.quote(base, quote) -> Quote (live only, not stored), LiquidationStream.liquidations(specs) -> Iterator[Batch]
+Probe(start, end, interval, spec, asset_id, series_id, open_interest_interval)    frozen; None: the provider has none
+ProviderEntry(factory(table, env), licences, needs_terms, tables, keys, probe, network=True)    frozen
+providers() -> Mapping[name, ProviderEntry]     built in (none yet) and entry points of group "crypto_quant.providers"; a plugin
+  that fails to load, is no ProviderEntry, takes a taken name or is named "*" is skipped with a warning
+build(name, settings, entries=None) -> Source    a provider with network, terms or keys needs [providers.<name>], enabled = true,
+  with needs_terms a date in accept_terms (typed by the user, never by a tool), then a Licence for every family. Not allowed:
+  ProviderDisabledError. Unknown name, no licence, or keys without protected enabled (bool) / accept_terms (date): ConfigError.
+schema_for(data, schema=SCHEMA) -> Schema       adds the tables of the plugins that the file names; load_settings and doctor call it
+  only for a table [providers.<name>] that the schema does not know. An unknown name stays an unknown table.
+all_licences() -> Mapping["provider:family", Licence]
+To add one: a class with name, licences and one or more protocols, wrapped in a ProviderEntry. Third party: an entry point of group
+  "crypto_quant.providers" that gives it; a plugin is code that runs on the user's machine. It must pass `crypto-quant test providers
+  NAME` [planned: M0b].
+
+# --- providers (providers/) --- [planned: synthetic M0b; binance, deribit M0c; others M1; databento, tardis M3b;
+#     bitstamp, chainlink M5b]
+synthetic: an invented market without network, to test with. The others fetch from venues and public sources (design 7.2).
 
 # --- contract suites (testing/) --- [planned: M0b data, M4 broker]
 data_checks(source, probe, now=) -> tuple[Check]     run_checks(checks) -> tuple[CheckResult]     no pytest needed
-Probe(start, end, interval, spec, asset_id, series_id, open_interest_interval)
 
 # --- strategy and runner (strategy.py, planner.py, runner.py) --- [planned: M2; live node M4]
 class Strategy(Protocol): name: str; lookback: timedelta; def on_bar(self, ctx: Context) -> Targets     pure; randomness through ctx.rng

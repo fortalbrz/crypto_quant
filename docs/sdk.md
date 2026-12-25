@@ -91,7 +91,8 @@ Missing market data will not be an error. A provider will return the rows that i
 | [Store](#crypto_quantstorage): append and read the dated tables | `storage` | works today |
 | [Coverage](#crypto_quantcoverage): what was fetched and what is missing | `coverage` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
-| [Providers](#providers): protocols, registry, synthetic market | `providers` | planned, M0b |
+| [Providers](#crypto_quantproviders): protocols and the registry | `providers` | works today |
+| [Synthetic market](#synthetic-market): an invented market as a provider | `providers` | planned, M0b |
 | [Tests for a data provider](#tests-for-a-data-provider) | `testing` | planned, M0b |
 | [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
 | [Recorder](#recorder) | `recorder` | planned, M0c |
@@ -148,7 +149,7 @@ create_file(Path("config.toml"), profile_text().encode())
 The package itself holds the names that most scripts need. Both `load_settings` and `Settings` are described under
 [crypto_quant.config.loader](#crypto_quantconfigloader), and the errors under [crypto_quant.errors](#crypto_quanterrors):
 `AmbiguousSpecError`, `BackendError`, `ConfigError`, `ConfigExistsError`, `ConfigMissingError`, `CryptoQuantError`,
-`DataArgumentError`, `DataNotFoundError`, `DependencyError`, `SchemaError`, `StorageError`. `__version__` is the version as a text.
+`DataArgumentError`, `DataNotFoundError`, `DependencyError`, `ProviderDisabledError`, `SchemaError`, `StorageError`. `__version__` is the version as a text.
 
 ```python
 import crypto_quant
@@ -172,6 +173,7 @@ The error classes. They take a message, like every Python exception.
 | `ConfigError` | `CryptoQuantError` | the configuration cannot be read or is wrong |
 | `ConfigMissingError` | `ConfigError` | there is no configuration file |
 | `ConfigExistsError` | `ConfigError` | something is already where a new file would go; it is never overwritten |
+| `ProviderDisabledError` | `ConfigError` | the file does not allow a [data provider](#crypto_quantprovidersregistry): no table, off, or terms not accepted |
 | `DependencyError` | `CryptoQuantError`, `ImportError` | an optional library is not installed; the message has the command that adds it |
 | `DataArgumentError` | `CryptoQuantError`, `TypeError` | data whose sources cannot be kept, see [licences](#crypto_quantlicence) |
 | `DataNotFoundError` | `CryptoQuantError` | the data that you named does not exist |
@@ -1312,6 +1314,153 @@ assert crypto_quant.profiles.__all__ == []
 assert 'mode = "paper"' in profile_text("paper-free")
 ```
 
+### crypto_quant.providers
+
+The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base` and `registry`. No provider of
+real or invented data ships yet, so today you [write one](#write-a-provider-of-your-own).
+
+```python
+import crypto_quant.providers
+
+assert crypto_quant.providers.__all__ == []
+```
+
+### crypto_quant.providers.base
+
+What a provider is. It fetches and does nothing else. Each kind of data is a small protocol, and each method returns a
+[`Batch`](#crypto_quantmodels): the rows, the gaps and the downloads. A refused request or a missing day is a gap in the batch and a
+line of the log, not an exception. A window is `[start, end)`.
+
+Every provider has `name` and `licences`, one [`Licence`](#crypto_quantlicence) for each family of endpoints: that is the protocol
+`Source`. The others add one method each. They are `runtime_checkable`: `isinstance(source, BarSource)` says whether an object has the
+method, without a look at its signature.
+
+| Protocol | Method | Table |
+|---|---|---|
+| `InstrumentSource` | `instruments()` | `instruments` |
+| `BarSource` | `bars(spec, price_type, interval, start, end)` | `bars` |
+| `FundingSource` | `funding(spec, start, end)` | `funding` |
+| `OpenInterestSource` | `open_interest(spec, start, end)` | `open_interest` |
+| `OptionChainSource` | `option_chain(asset_id)`, a live snapshot | `option_quotes` |
+| `OptionHistorySource` | `option_history(asset_id, start, end)` | `option_quotes` |
+| `TradeSource` | `trades(scope, start, end)`; scope is a specification, or an asset id for all its options | `trades` |
+| `SeriesSource` | `series(series_id, start, end)` | `series` |
+| `AssetSource` | `asset_daily(asset_id, start, end)` | `asset_daily` |
+| `BookSource` | `book(spec, depth)`, a live snapshot | `book_snapshots` |
+| `BookHistorySource` | `book_history(spec, depth, start, end)` | `book_snapshots` |
+| `StatusSource` | `status()` | `venue_status` |
+
+A protocol for live quotes and one for liquidations come with their first implementation.
+
+**`Probe(start: datetime, end: datetime, interval: str, spec: InstrumentSpec | None, asset_id: str | None, series_id: str | None, open_interest_interval: timedelta | None)`**
+
+What the [tests for a data provider](#tests-for-a-data-provider) will ask a provider for: a window, the interval of the bars, and one
+instrument, asset and series. None means that the provider has none. It is frozen.
+
+### crypto_quant.providers.registry
+
+Providers by name. The registry builds one only when you allow it, and it keeps nothing between calls.
+
+**`ProviderEntry(factory: Callable[[Mapping[str, Any], Env], Source], licences: Mapping[str, Licence], needs_terms: bool, tables: tuple[str, ...], keys: Mapping[str, Key], probe: Callable[[Source], Probe], network: bool = True)`**
+
+What the registry knows of a provider without building it.
+
+- `factory` makes the provider from its TOML table and the [`Env`](#crypto_quantconfigsecrets).
+- `licences` has one [`Licence`](#crypto_quantlicence) for each family of endpoints. An empty mapping is refused.
+- `needs_terms` says that you have to accept terms. `tables` names the tables that it fills.
+- `keys` are the [`Key`](#crypto_quantconfigschema) entries of its table `[providers.<name>]`. A provider that uses the network,
+  has terms or has keys needs `enabled` (bool) and, with terms, `accept_terms` (date), both protected. Empty keys fit only a provider
+  without network and without terms: it needs no table.
+- `probe` gives the [`Probe`](#crypto_quantprovidersbase) of a built provider.
+
+**`providers() -> Mapping[str, ProviderEntry]`**
+
+The built-in providers (none yet) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
+a name that is taken is skipped with a warning.
+
+**`build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None) -> Source`**
+
+Makes a provider by name; `entries` replaces `providers()`. It checks, in this order: the table `[providers.<name>]`, `enabled = true`,
+the date in `accept_terms` where there are terms, then the licences. The first three raise `ProviderDisabledError`, whose message says
+what to write. Only you may accept terms: no tool writes that date for you. An unknown name, a missing licence and keys that break the
+rule above raise `ConfigError`.
+
+**`schema_for(data: Mapping[str, Any], schema: Schema = SCHEMA) -> Schema`**
+
+The schema with the tables of the plugins that the data of a file names. `load_settings` and `doctor` call it, and only when the file
+has a table `[providers.<name>]` that the schema does not know, so plugin code is not imported at every start. A name that no plugin has
+is an unknown table. `doctor` has no value of its own for a key of a plugin: a missing one is left to you.
+
+**`all_licences() -> Mapping[str, Licence]`**
+
+The licence of every family of every provider, by `"provider:family"`, as [`output_class`](#crypto_quantlicence) takes it.
+
+#### Write a provider of your own
+
+A class with `name`, `licences` and the methods of one or more protocols, and a `ProviderEntry` that describes it. `AAA-INDEX` is an
+invented series.
+
+```python
+from datetime import UTC, date, datetime
+
+import pandas as pd
+
+from crypto_quant import ProviderDisabledError
+from crypto_quant.config.schema import Key
+from crypto_quant.licence import Licence
+from crypto_quant.models import Batch, Gap, conform, empty_frame
+from crypto_quant.providers.base import Probe, SeriesSource
+from crypto_quant.providers.registry import ProviderEntry, build
+
+LICENCE = Licence(storage="local", terms_url="https://example.invalid/terms", read_on=date(2026, 12, 25))
+
+
+class Mine:
+    name = "mine"
+    licences = {"rest": LICENCE}
+
+    def series(self, series_id, start, end):
+        if series_id != "AAA-INDEX":
+            return Batch(empty_frame("series"), (Gap(start, end, "empty"),))
+        stamp = datetime(2026, 1, 1, tzinfo=UTC)
+        row = {
+            "venue": "mine", "source": "mine:rest", "series_id": series_id, "period_start": stamp, "period_end": stamp,
+            "value": 1.0, "unit": "USD", "available_at": stamp, "first_seen_at": stamp, "retrieved_at": stamp, "pit": "rule",
+        }
+        return Batch(conform("series", pd.DataFrame([row])))
+
+
+def probe(source):
+    start, end = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
+    return Probe(start, end, "1d", None, None, "AAA-INDEX", None)
+
+
+local = ProviderEntry(lambda table, env: Mine(), Mine.licences, False, ("series",), {}, probe, network=False)
+source = build("mine", load_settings("config.toml"), {"mine": local})
+assert isinstance(source, SeriesSource)
+window = probe(source)
+assert len(source.series("AAA-INDEX", window.start, window.end).frame) == 1
+
+# A provider that uses the network stays off until you allow it in the file.
+keys = {"enabled": Key("bool", "Use this source", protected=True)}
+online = ProviderEntry(lambda table, env: Mine(), Mine.licences, False, ("series",), keys, probe)
+try:
+    build("mine", load_settings("config.toml"), {"mine": online})
+except ProviderDisabledError as error:
+    message = str(error)
+assert "add the table [providers.mine]" in message
+```
+
+To make it known by name to `build`, the file and `doctor`, install it in a package that names the entry as an entry point of the
+group `crypto_quant.providers`. The package itself is not changed.
+
+```toml
+[project.entry-points."crypto_quant.providers"]
+mine = "my_package.provider:ENTRY"
+```
+
+A plugin is code that runs on your machine, with your rights and with the variables of your `.env`. Install only one that you trust.
+
 ## Planned
 
 **Nothing below this line can be run or imported today.** It is taken from the
@@ -1326,15 +1475,10 @@ assert 'mode = "paper"' in profile_text("paper-free")
 
 ### M0b: store, licences and a synthetic market
 
-M0b also adds the error `ProviderDisabledError`, a `ConfigError`: the provider has no table, is off, or you have not accepted its
-terms.
+#### Synthetic market
 
-#### Providers
-
-A provider is a class that fetches and does nothing else. Each kind of data is a small protocol, such as `BarSource` or
-`FundingSource`, and each method returns a [`Batch`](#crypto_quantmodels). A refused request or a missing day comes back as a gap, not as
-an error. `build` makes a provider by name and refuses one that you did not enable. M0b brings one provider, `synthetic`: an
-invented market that needs no network and no account.
+M0b brings one provider, `synthetic`: an invented market that needs no network and no account, to test everything with. The
+[protocols and the registry](#crypto_quantproviders) work today.
 
 ```python
 # planned: M0b - does not run yet
@@ -1344,9 +1488,6 @@ source = build("synthetic", settings)
 batch = source.bars(spec, "trade", "1h", start, end)  # spec: an InstrumentSpec
 batch.frame, batch.gaps
 ```
-
-You will add a provider without a change to the package: write the class, describe it with a `ProviderEntry`, and register that as an
-entry point of the group `crypto_quant.providers`. Design 5.2 lists every extension point.
 
 #### Tests for a data provider
 

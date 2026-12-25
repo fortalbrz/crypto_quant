@@ -1,0 +1,193 @@
+"""Providers by name, built only when the user allows it (design 5.2 and 7.1).
+
+A third party adds one without a change to the package: an entry point of the group ``crypto_quant.providers`` that
+gives a ``ProviderEntry``. A plugin is code that runs on the user's machine.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Mapping, Set as AbstractSet
+from dataclasses import dataclass, replace
+from datetime import date
+from importlib.metadata import entry_points
+from types import MappingProxyType
+from typing import Any
+
+from crypto_quant.config.loader import Settings
+from crypto_quant.config.schema import SCHEMA, Key, Schema, join_path
+from crypto_quant.config.secrets import Env
+from crypto_quant.errors import ConfigError, ProviderDisabledError
+from crypto_quant.licence import Licence
+from crypto_quant.providers.base import Probe, Source
+
+__all__ = [
+    "ProviderEntry",
+    "all_licences",
+    "build",
+    "providers",
+    "schema_for",
+]
+
+logger = logging.getLogger(__name__)
+
+_GROUP = "crypto_quant.providers"
+_USER_ONLY = "Only you may accept terms: read them and type the date yourself."
+
+
+@dataclass(frozen=True)
+class ProviderEntry:
+    """What the registry knows of a provider without building it."""
+
+    factory: Callable[[Mapping[str, Any], Env], Source]  # its TOML table and the environment
+    licences: Mapping[str, Licence]
+    needs_terms: bool
+    tables: tuple[str, ...]  # the tables of the store that it fills
+    keys: Mapping[str, Key]  # what [providers.<name>] may hold; empty: it needs no table
+    probe: Callable[[Source], Probe]  # what the contract suite asks for
+    network: bool = True
+
+
+_BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType({})
+
+
+def _plugins(wanted: AbstractSet[str] | None = None) -> dict[str, ProviderEntry]:
+    """The entries of the installed plugins; with ``wanted``, only the code of these names is loaded."""
+    found: dict[str, ProviderEntry] = {}
+    for point in entry_points(group=_GROUP):
+        name = point.name
+        if wanted is not None and name not in wanted:
+            continue
+        if name in _BUILT_IN or name in found or name == "*":  # "*" means any name in a schema
+            logger.warning("plugin %r is skipped: the name is taken", name)
+            continue
+        try:
+            entry = point.load()
+        except Exception as error:  # whatever the code of somebody else raises
+            logger.warning("plugin %r is skipped: it cannot be loaded: %s: %s", name, type(error).__name__, error)
+            continue
+        if not isinstance(entry, ProviderEntry):
+            logger.warning("plugin %r is skipped: it gives no ProviderEntry", name)
+            continue
+        found[name] = entry
+    return found
+
+
+def providers() -> Mapping[str, ProviderEntry]:
+    """The built-in providers and those of the installed plugins, by name.
+
+    A plugin that cannot be loaded, gives no ``ProviderEntry`` or takes a name that is taken is skipped with a warning.
+    """
+    return MappingProxyType({**_BUILT_IN, **_plugins()})
+
+
+def _needs_table(name: str, entry: ProviderEntry) -> bool:
+    """Whether the user has to allow the provider in the file; keys that do not let them are a ``ConfigError``."""
+    keys = entry.keys
+    if isinstance(keys, Mapping):
+        if not (entry.network or entry.needs_terms or keys):
+            return False
+        wanted = {"enabled": "bool"}
+        if entry.needs_terms or "accept_terms" in keys:
+            wanted["accept_terms"] = "date"
+        found = [(keys.get(key), kind) for key, kind in wanted.items()]
+        if all(isinstance(key, Key) and key.kind == kind and key.protected for key, kind in found):
+            return True
+    raise ConfigError(
+        f"the provider {name!r} is broken: its keys must hold enabled (bool) and, when it has terms, accept_terms "
+        "(date), both protected. Report this to its author."
+    )
+
+
+def schema_for(data: Mapping[str, Any], schema: Schema = SCHEMA) -> Schema:
+    """Add to a schema the tables ``[providers.<name>]`` of the plugins that a file names.
+
+    Args:
+        data: The parsed file, of any shape.
+        schema: What the file may contain without plugins. It is not changed.
+
+    Returns:
+        The schema; the same one when the file has no table ``providers``. A plugin with keys that do not let the user
+        allow it is a ``ConfigError``.
+    """
+    tables = data.get("providers")
+    if not isinstance(tables, Mapping):
+        return schema
+    known = schema.named.get("providers", {})
+    found = _plugins(set(tables) - set(known))
+    added = {name: entry.keys for name, entry in found.items() if _needs_table(name, entry)}
+    # The group is there even without a plugin, so that a wrong name is reported as providers.<name>.
+    return replace(schema, named={**schema.named, "providers": {**known, **added}})
+
+
+def all_licences() -> Mapping[str, Licence]:
+    """The licence of every source of every provider, by ``"provider:family"``."""
+    return MappingProxyType(
+        {
+            f"{name}:{family}": licence
+            for name, entry in providers().items()
+            if isinstance(entry.licences, Mapping)
+            for family, licence in entry.licences.items()
+            if isinstance(licence, Licence)
+        }
+    )
+
+
+def _is_date(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _allowed(name: str, entry: ProviderEntry, settings: Settings) -> Mapping[str, Any]:
+    """The table of the provider, when it says that the user allows it."""
+    tables = settings.values.get("providers")
+    table = tables.get(name) if isinstance(tables, Mapping) else None  # not Settings.table: a name may hold a dot
+    path = f"[{join_path(('providers', name))}]"
+    terms = 'accept_terms = "YYYY-MM-DD", the day on which you read and accepted its terms'
+    if not isinstance(table, Mapping):
+        write = f"enabled = true and {terms}. {_USER_ONLY}" if entry.needs_terms else "enabled = true."
+        raise ProviderDisabledError(f"{name} is not allowed: add the table {path} to {settings.source} with {write}")
+    if table.get("enabled") is not True:
+        advice = f" {_USER_ONLY}" if entry.needs_terms else ""
+        raise ProviderDisabledError(f"{name} is off: write enabled = true in {path} of {settings.source}.{advice}")
+    if entry.needs_terms and not _is_date(table.get("accept_terms")):
+        raise ProviderDisabledError(
+            f"{name} has terms that are not accepted: write {terms}, in {path} of {settings.source}. {_USER_ONLY}"
+        )
+    return table
+
+
+def build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None) -> Source:
+    """Make a provider by name, when the user allows it.
+
+    A provider that uses the network or has keys needs the table ``[providers.<name>]`` with ``enabled = true`` and,
+    when it has terms, the date in ``accept_terms``. Then each of its licences is checked.
+
+    Args:
+        name: The name of the provider.
+        settings: The checked configuration.
+        entries: The providers to choose from; None: those of ``providers()``.
+
+    Returns:
+        What the factory of the entry makes.
+
+    Raises:
+        ConfigError: An unknown name, keys that do not let the user allow the provider, or no licence; its subclass
+            ``ProviderDisabledError`` when the file does not allow the provider.
+    """
+    known = providers() if entries is None else entries
+    entry = known.get(name)
+    if entry is None:
+        raise ConfigError(f"there is no provider {name!r}; known: {', '.join(sorted(known)) or 'none'}.")
+    table = _allowed(name, entry, settings) if _needs_table(name, entry) else MappingProxyType({})
+    licences = entry.licences
+    if not (
+        isinstance(licences, Mapping) and licences and all(isinstance(item, Licence) for item in licences.values())
+    ):
+        raise ConfigError(f"the provider {name!r} has no licence for each of its sources, so it cannot be used.")
+    return entry.factory(table, settings.env)
