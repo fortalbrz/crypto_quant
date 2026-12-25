@@ -25,6 +25,7 @@ from crypto_quant.models import SystemClock
 from crypto_quant.providers._http import Http
 from crypto_quant.providers.base import HttpLimits, InstrumentSource, Probe, Source
 from crypto_quant.providers.binance import SPOT_PER_SECOND, BinanceProvider
+from crypto_quant.providers.deribit import PER_SECOND as DERIBIT_PER_SECOND, DeribitProvider
 from crypto_quant.providers.synthetic import SyntheticProvider, World
 
 __all__ = [
@@ -95,6 +96,21 @@ def _binance_probe(source: Source) -> Probe:  # ruff: ignore[unused-function-par
     return Probe(now - timedelta(days=1), now, "1h", None, None, None, None)
 
 
+def _deribit(table: Mapping[str, Any], env: Env, limits: HttpLimits) -> Source:  # ruff: ignore[unused-function-parameter] - public data: no key and no secret
+    """A client for each of the two hosts; the date on which the user accepted the terms stands for their version."""
+    clock = SystemClock()
+    www, history = (
+        Http(clock, limits, venue_per_second=DERIBIT_PER_SECOND, terms_version=table["accept_terms"]) for _ in range(2)
+    )
+    return DeribitProvider(www, history)
+
+
+def _deribit_probe(source: Source) -> Probe:  # ruff: ignore[unused-function-parameter] - the window is by the clock
+    """The last 12 hours of the options of BTC, which the main host keeps."""
+    now = SystemClock().now()
+    return Probe(now - timedelta(hours=12), now, "1h", None, "BTC", None, None)
+
+
 _BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType(
     {
         "synthetic": ProviderEntry(
@@ -122,6 +138,14 @@ _BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType(
             tables=("instruments", "venue_status"),
             keys=cast("Mapping[str, Key]", SCHEMA.named["providers"]["binance"]),
             probe=_binance_probe,
+        ),
+        "deribit": ProviderEntry(
+            _deribit,
+            DeribitProvider.licences,
+            needs_terms=True,
+            tables=("option_quotes", "trades"),
+            keys=cast("Mapping[str, Key]", SCHEMA.named["providers"]["deribit"]),
+            probe=_deribit_probe,
         ),
     }
 )

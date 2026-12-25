@@ -1341,8 +1341,9 @@ assert 'mode = "paper"' in profile_text("paper-free")
 
 ### crypto_quant.providers
 
-The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base`, `binance`, `registry` and `synthetic`.
-Two providers ship: [Binance](#crypto_quantprovidersbinance) and an [invented market](#crypto_quantproviderssynthetic). You can
+The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base`, `binance`, `deribit`, `registry` and `synthetic`.
+Three providers ship: [Binance](#crypto_quantprovidersbinance), [Deribit](#crypto_quantprovidersderibit) and an
+[invented market](#crypto_quantproviderssynthetic). You can
 [write one](#write-a-provider-of-your-own).
 
 ```python
@@ -1383,7 +1384,7 @@ A protocol for live quotes and one for liquidations come with their first implem
 What the [contract suite](#crypto_quanttestingdata) asks a provider for: a window, the interval of the bars, and one
 instrument, asset and series. None means that the provider has none. It is frozen.
 
-**`HttpLimits(requests_per_second: float, connect_timeout_s: float, read_timeout_s: float, request_max_s: float, max_body_mb: int, retries: int, backoff_s: float, rate_limit_wait_s: float, rate_limit_tries: int, max_wait_s: float, max_hold_s: float)`**
+**`HttpLimits(requests_per_second: float, connect_timeout_s: float, read_timeout_s: float, request_max_s: float, max_body_mb: int, retries: int, backoff_s: float, rate_limit_wait_s: float, rate_limit_tries: int, max_wait_s: float, max_hold_s: float, clock_warn_s: float)`**
 
 The table `[http]` of the file: how a provider asks. The [configuration reference](configuration.md) says what each key means. No field
 has a default, since the file holds them. The registry gives it to the factory of a provider; one that sends requests keeps to it, and
@@ -1421,7 +1422,7 @@ What the registry knows of a provider without building it.
 
 **`providers() -> Mapping[str, ProviderEntry]`**
 
-The built-in providers (`synthetic`, `binance`) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
+The built-in providers (`synthetic`, `binance`, `deribit`) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
 a name that is taken is skipped with a warning.
 
 **`build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None, *, today: date | None = None) -> Source`**
@@ -1553,6 +1554,56 @@ nothing between calls. `licences` holds `rest` (local use only) and `archive` (f
 **`SPOT_PER_SECOND`**
 
 The requests in a second to the spot host at most, a limit of the venue; `[http] requests_per_second` can only be lower in effect.
+
+### crypto_quant.providers.deribit
+
+Option chains and option trades of BTC and ETH, without a key. The registry holds it as `deribit`, and builds it only when
+`[providers.deribit]` says `enabled = true` and `accept_terms` holds the day on which **you** read and accepted the
+[terms](https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE), which allow personal use only. The shipped file keeps it off. Its methods ask the venue over the network, so this
+guide runs no example of them.
+
+**`DeribitProvider(http: Http, history: Http)`**
+
+Takes one HTTP client for `www.deribit.com` and one for `history.deribit.com`; the client is private, so build the provider through
+the registry. `licences` holds `rest`: local use and automated fetching only. It asks for the options settled in the coin and in
+USDC.
+
+- `.settling_in(settlements: Iterable[str]) -> DeribitProvider`: one with the same clients whose chain holds `"coin"`, `"usdc"` or
+  both. Anything else is a `ValueError`.
+- `.option_chain(asset_id: str) -> Batch`: `"BTC"` or `"ETH"`. Rows of `option_quotes` as of the answer. The premium is in the coin,
+  or in USDC for USDC-settled options; volatility is a fraction; `oi_base` is in coins and is 8 hours old. The venue gives no bid or
+  ask volatility and no greeks here. A half that fails is a gap that names it (`BTC` or `BTC_USDC`) and the other half is kept;
+  without the index, `index_price` is empty and a gap says so.
+- `.trades(scope: str, start: datetime, end: datetime) -> Batch`: all options of one coin and settlement: `"BTC"`, `"ETH"`,
+  `"BTC_USDC"` or `"ETH_USDC"`. Rows of `trades`; a block trade is available 8 hours after it happened. A window that starts more
+  than 24 hours ago is read from the history host. When the venue has switched that host off, the older part is a gap `retired` and
+  the last day still comes from the main host. Pages that stop short leave one gap from the last stamp read to the end.
+
+Whether the history host answers for USDC, and from which day, is not known yet: an empty answer is a gap `empty` and a failure a
+gap with its reason, for that half only.
+
+**`parse_option(name: str) -> OptionName`**
+
+Reads `BTC-5JAN27-100000-C`, or `BTC_USDC-5JAN27-100000-C` for one settled in USDC. Another text is a `SchemaError`.
+
+**`OptionName(coin: str, expiry: datetime, strike: Decimal, option_type: Literal["C", "P"], settlement: Literal["coin", "usdc"])`**
+
+What a name says; the expiry is at 08:00 UTC. It is a named tuple.
+
+```python
+from crypto_quant.providers.deribit import parse_option
+
+named = parse_option("BTC_USDC-5JAN27-100000-C")
+assert (named.coin, named.strike, named.option_type, named.settlement) == ("BTC", 100000, "C", "usdc")
+assert named.expiry == datetime(2027, 1, 5, 8, tzinfo=UTC)
+```
+
+**`PER_SECOND`**
+
+The requests in a second to each host at most, below the limit of the venue; `[http] requests_per_second` can only be lower in effect.
+
+A test of these two methods against the venue runs with `pytest -m live` when the variable `CRYPTO_QUANT_TEST_CONFIG` names a file
+in which you accepted the terms.
 
 ### crypto_quant.providers.synthetic
 
@@ -1763,8 +1814,8 @@ Once a provider is installed and allowed in your file, `crypto-quant providers t
 
 #### Data fetch
 
-M0c brings the first providers of real data. [Binance](#crypto_quantprovidersbinance) already gives its instruments and status.
-Deribit gives option chains and option trades. [Deribit](quickstart.md#deribit) stays off until you accept its terms.
+M0c brings the first providers of real data. [Binance](#crypto_quantprovidersbinance) already gives its instruments and status,
+and [Deribit](#crypto_quantprovidersderibit) option chains and option trades; Deribit stays off until you accept its terms.
 
 A long download will first load one week, show the size of the whole, and refuse when the disk is too small. It continues where it
 stopped.

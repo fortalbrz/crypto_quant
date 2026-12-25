@@ -9,7 +9,8 @@
 > `crypto-quant --version`, `init`, `config show | diff | profile`, `doctor`, `providers list | test` and `test providers`, the time vocabulary and table schemas, the dated
 > specifications of instruments, licences of sources and values that keep them,
 > the append-only store of the tables, the record of what was fetched and what is missing, the protocols and the registry of
-> data providers, an invented market, the Binance instruments and status (from Python; no command stores them), the HTTP client
+> data providers, an invented market, the Binance instruments and status and the Deribit option chain and trades (from Python; Deribit is off until the user
+> accepts its terms; no command stores them), the HTTP client
 > of the providers (private), the contract suite of data providers (`crypto_quant.testing`), the tooling and the tests. There is no release: it runs from a source checkout only. Describe everything else as planned.
 
 Names: distribution `PyCryptoQuant`, import `crypto_quant`, command `crypto-quant`, repository

@@ -246,9 +246,9 @@ def test_the_schema_is_not_changed_and_only_named_plugins_are_loaded(monkeypatch
     loaded = plugins(monkeypatch, good=entry(), other=entry())
     named = SCHEMA.named
     found = schema_for({"providers": {"good": 1, "goood": {}}})
-    assert dict(found.named["providers"]) == {"binance": SCHEMA.named["providers"]["binance"], "good": GOOD_KEYS}
+    assert dict(found.named["providers"]) == {**SCHEMA.named["providers"], "good": GOOD_KEYS}
     assert SCHEMA.named is named
-    assert list(SCHEMA.named["providers"]) == ["binance"]
+    assert list(SCHEMA.named["providers"]) == ["binance", "deribit"]
     assert loaded == ["good"]
 
 
@@ -404,14 +404,14 @@ def test_building_a_provider_runs_no_other_plugin(name, expected, monkeypatch):
 
 def test_an_unknown_name_lists_the_installed_ones_without_loading_them(monkeypatch):
     loaded = plugins(monkeypatch, good=entry(), other=entry(), synthetic=entry())
-    with pytest.raises(ConfigError, match=r"known: binance, good, other, synthetic\.$"):
+    with pytest.raises(ConfigError, match=r"known: binance, deribit, good, other, synthetic\.$"):
         build("nothing", settings_with(None))
     assert loaded == []
 
 
 def test_a_plugin_that_cannot_be_loaded_is_not_listed_as_known_beside_itself(monkeypatch):
     plugins(monkeypatch, bad=raise_importerror)
-    with pytest.raises(ConfigError, match=r"'bad'; known: binance, synthetic\.$"):
+    with pytest.raises(ConfigError, match=r"'bad'; known: binance, deribit, synthetic\.$"):
         build("bad", settings_with(None))
 
 

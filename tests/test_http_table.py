@@ -24,6 +24,7 @@ VALUES = {
     "rate_limit_tries": 5,
     "max_wait_s": 120,
     "max_hold_s": 86400,
+    "clock_warn_s": 60,
 }
 
 
@@ -57,6 +58,7 @@ def test_the_shipped_values():
         ("rate_limit_tries", 0), ("rate_limit_tries", 11),
         ("max_wait_s", 0.9), ("max_wait_s", 3601),
         ("max_hold_s", 604801),
+        ("clock_warn_s", 0.9), ("clock_warn_s", 3601),
     ],
 )  # fmt: skip
 def test_a_value_outside_its_bounds_is_refused(name, value, tmp_path):
@@ -71,9 +73,9 @@ def test_a_value_outside_its_bounds_is_refused(name, value, tmp_path):
     "values",
     [
         {"requests_per_second": 0.1, "connect_timeout_s": 1, "read_timeout_s": 1, "request_max_s": 1.1, "retries": 0},
-        {"max_body_mb": 1, "backoff_s": 0.1, "rate_limit_wait_s": 1, "rate_limit_tries": 1, "max_wait_s": 1, "max_hold_s": 1},
+        {"max_body_mb": 1, "backoff_s": 0.1, "rate_limit_wait_s": 1, "rate_limit_tries": 1, "max_wait_s": 1, "max_hold_s": 1, "clock_warn_s": 1},
         {"requests_per_second": 20, "connect_timeout_s": 60, "read_timeout_s": 300, "request_max_s": 3600, "retries": 10},
-        {"max_body_mb": 2048, "backoff_s": 60, "rate_limit_wait_s": 600, "rate_limit_tries": 10, "max_wait_s": 3600, "max_hold_s": 604800},
+        {"max_body_mb": 2048, "backoff_s": 60, "rate_limit_wait_s": 600, "rate_limit_tries": 10, "max_wait_s": 3600, "max_hold_s": 604800, "clock_warn_s": 3600},
     ],
 )  # fmt: skip
 def test_the_bounds_themselves_are_allowed(values, tmp_path):

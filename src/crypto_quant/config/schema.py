@@ -179,13 +179,23 @@ SCHEMA = Schema(
                 "Seconds; a longer wait that a venue asks for is held for this time only; not below max_wait_s",
                 maximum=604800,
             ),
+            clock_warn_s=Key(
+                "float",
+                "Seconds that our clock may differ from the time in an answer before a warning",
+                minimum=1,
+                maximum=3600,
+            ),
         ),
     ),
     named=_frozen(
         providers=_frozen(
             binance=_frozen(
                 enabled=Key("bool", "Use the public data of Binance: instruments and venue status", protected=True)
-            )
+            ),
+            deribit=_frozen(
+                enabled=Key("bool", "Use the public data of Deribit: option chain and option trades", protected=True),
+                accept_terms=Key("date", "The day on which you read and accepted the terms of Deribit", protected=True),
+            ),
         )
     ),
     rules=(

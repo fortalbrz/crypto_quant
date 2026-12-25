@@ -151,7 +151,7 @@ uv run crypto-quant init
 | `Number of parallel workers; the results do not depend on it [1]` | How many tasks may run at the same time. `1` is fine. |
 
 Then `init` shows the addresses of the terms of Binance, whose public data the file switches on: read them, because to use that
-data is to accept them. Next it shows the whole file and asks `Write this file? [y/N]`. Type `y`. With `n` or an empty line nothing is written. After a `y`:
+data is to accept them. It also shows the address of the terms of Deribit, which stays off until you accept them. Next it shows the whole file and asks `Write this file? [y/N]`. Type `y`. With `n` or an empty line nothing is written. After a `y`:
 
 ```
 written: .../crypto_quant/config.toml
@@ -169,6 +169,8 @@ file: .../crypto_quant/config.toml
 Binance is on in this file. Using its data means accepting its terms; read them:
   https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf
   https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md
+Deribit is off. To use it, read its terms and type the date in [providers.deribit] yourself:
+  https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE
 written: .../crypto_quant/config.toml
 next: crypto-quant doctor
 ```
@@ -206,9 +208,14 @@ rate_limit_wait_s = 10                  # seconds after a 429 or 418 that does n
 rate_limit_tries = 5                    # calls that end in a 429 or 418; 1 to 10
 max_wait_s = 120                        # seconds; when a venue asks for a longer wait, it is a gap at once; 1 to 3600
 max_hold_s = 86400                      # seconds; the longest time that such a wait is held; not below max_wait_s, up to 604800
+clock_warn_s = 60                       # seconds that our clock may differ from that of an answer before a warning; 1 to 3600
 
 [providers.binance]                     # public data, no key; using it means accepting the terms of Binance
 enabled = true
+
+[providers.deribit]                     # public data, no key; off until you have read its terms and typed the date
+enabled = false
+accept_terms = ""                       # "YYYY-MM-DD": the day on which you accepted the terms of Deribit
 ```
 
 You can change it with any text editor. The [configuration reference](configuration.md) explains each key.
@@ -257,27 +264,30 @@ uv run crypto-quant config show
 ```
 file: .../crypto_quant/config.toml
 
-| key                       | value        | bound                    |
-|---------------------------|--------------|--------------------------|
-| config_version            | 1            |                          |
-| mode                      | "paper"      |                          |
-| paths.store               | "data/store" |                          |
-| paths.extra_stores        | []           |                          |
-| compute.device            | "cpu"        |                          |
-| compute.n_jobs            | 1            | at least 1               |
-| compute.seed              | 20260101     | at least 0               |
-| http.requests_per_second  | 5            | at least 0.1, at most 20 |
-| http.connect_timeout_s    | 5            | at least 1, at most 60   |
-| http.read_timeout_s       | 60           | at least 1, at most 300  |
-| http.request_max_s        | 300          | at most 3600             |
-| http.max_body_mb          | 256          | at least 1, at most 2048 |
-| http.retries              | 3            | at least 0, at most 10   |
-| http.backoff_s            | 1            | at least 0.1, at most 60 |
-| http.rate_limit_wait_s    | 10           | at least 1, at most 600  |
-| http.rate_limit_tries     | 5            | at least 1, at most 10   |
-| http.max_wait_s           | 120          | at least 1, at most 3600 |
-| http.max_hold_s           | 86400        | at most 604800           |
-| providers.binance.enabled | true         |                          |
+| key                            | value        | bound                    |
+|--------------------------------|--------------|--------------------------|
+| config_version                 | 1            |                          |
+| mode                           | "paper"      |                          |
+| paths.store                    | "data/store" |                          |
+| paths.extra_stores             | []           |                          |
+| compute.device                 | "cpu"        |                          |
+| compute.n_jobs                 | 1            | at least 1               |
+| compute.seed                   | 20260101     | at least 0               |
+| http.requests_per_second       | 5            | at least 0.1, at most 20 |
+| http.connect_timeout_s         | 5            | at least 1, at most 60   |
+| http.read_timeout_s            | 60           | at least 1, at most 300  |
+| http.request_max_s             | 300          | at most 3600             |
+| http.max_body_mb               | 256          | at least 1, at most 2048 |
+| http.retries                   | 3            | at least 0, at most 10   |
+| http.backoff_s                 | 1            | at least 0.1, at most 60 |
+| http.rate_limit_wait_s         | 10           | at least 1, at most 600  |
+| http.rate_limit_tries          | 5            | at least 1, at most 10   |
+| http.max_wait_s                | 120          | at least 1, at most 3600 |
+| http.max_hold_s                | 86400        | at most 604800           |
+| http.clock_warn_s              | 60           | at least 1, at most 3600 |
+| providers.binance.enabled      | true         |                          |
+| providers.deribit.enabled      | false        |                          |
+| providers.deribit.accept_terms | ""           |                          |
 ```
 
 `bound` says between which numbers a value must lie. The table `[http]` limits how the package asks for data.
@@ -360,18 +370,20 @@ Git ignores `config.toml`, but not a file with another name. Keep such a file ou
 
 ### Test the data providers
 
-Two providers ship: `synthetic`, an invented market that needs no network and no account, and `binance`, the public instruments
-and status of Binance, without a key. No command stores their data yet.
+Three providers ship: `synthetic`, an invented market that needs no network and no account; `binance`, the public instruments
+and status of Binance, without a key; and `deribit`, option chains and option trades, off until you accept its terms
+([how](#deribit)). No command stores their data yet.
 
 ```bash
 uv run crypto-quant providers list
 ```
 
 ```
-| name      | tables                                                                                 | enabled | terms      | network |
-|-----------|----------------------------------------------------------------------------------------|---------|------------|---------|
-| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed | no      |
-| binance   | instruments, venue_status                                                              | yes     | not needed | yes     |
+| name      | tables                                                                                 | enabled | terms        | network |
+|-----------|----------------------------------------------------------------------------------------|---------|--------------|---------|
+| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed   | no      |
+| binance   | instruments, venue_status                                                              | yes     | not needed   | yes     |
+| deribit   | option_quotes, trades                                                                  | no      | not accepted | yes     |
 ```
 
 This runs the checks that every provider has to pass, and ends with exit code 0 when all pass:
@@ -506,6 +518,7 @@ You do nothing to use these, except to read the terms. Read on 2026-12-24.
 | Service | From | What to know | Pages |
 |---|---|---|---|
 | Binance public data | M0c (instruments and status work today) | Needs no key. The terms of the data archive allow non-commercial use and personal trading on your own account. They count access as agreement, so read them before you use it: the shipped file switches this source on. | [data](https://github.com/binance/binance-public-data), [terms](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md) |
+| Deribit public data | M0c (option chains and trades work today) | Needs no key. Off until you accept its terms, which allow personal use only ([how](#deribit)). | [API](https://docs.deribit.com/), [terms](https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE) |
 | Bybit public data | M1 | Answered without a key. Requests from the United States and Mainland China are refused. | [API guide](https://bybit-exchange.github.io/docs/v5/guide), [excluded countries](https://www.bybit.com/en/help-center/article/Service-Restricted-Countries) |
 | Hyperliquid public data | M1 | The guide of the interface names no key. The plan ships this source switched on, for funding. The [terms](https://app.hyperliquid.xyz/terms) could not be read for this guide: open them in your browser first. | [API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals) |
 | Open Crypto Pricing | M1 | Files with factor returns, for download without a key. Licence CC BY 4.0: name the source. The plan ships this source switched on. | [data and licence](https://opencryptopricing.com/download.html) |
@@ -520,7 +533,7 @@ The next two also need no account, but they stay off until you have read their t
 
 #### Deribit
 
-Needed from M0c, only if you want to record option data. Read on 2026-12-24.
+Option chains and option trades work from Python today; you need this only if you want them. Read on 2026-12-24.
 
 1. Read the [membership terms](https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE).
    They allow market data "for personal use only", and they forbid "any systematic or automated data collection activities".
@@ -528,7 +541,8 @@ Needed from M0c, only if you want to record option data. Read on 2026-12-24.
    filling in past data through the public API. The two texts point in different directions.
 3. Read the list of [restricted countries](https://support.deribit.com/hc/en-us/articles/25944487427741-Restricted-Jurisdictions).
 4. Decide for yourself. If you do not accept, leave the source off: the other sources do not depend on it.
-5. If you accept, you will write `enabled = true` and the date of your decision in `[providers.deribit]`, once M0c is there.
+5. If you accept, write `enabled = true` and the date of your decision, as `"YYYY-MM-DD"` in `accept_terms`, in
+   `[providers.deribit]` of your file. No tool writes that date for you.
 
 There is no key and no variable. Requests without a login are
 [more likely to be blocked](https://docs.deribit.com/articles/api-usage-policy) than requests with one.
@@ -793,7 +807,8 @@ Do not add the tables of a later milestone to your file now: this version refuse
 
 #### M0c: recorder and first real data
 
-Instruments and status from Binance, options from Deribit, and a recorder for data that nobody can download later. A timer calls
+Instruments and status from Binance and options from Deribit work today from Python. A recorder for data that nobody can
+download later is planned. A timer calls
 `record` every hour. `schedule` prints the timer, and you install it yourself.
 
 ```text

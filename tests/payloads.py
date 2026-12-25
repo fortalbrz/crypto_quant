@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import io
 import json
+import socket
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import parse_qsl
 
 import requests
 import urllib3
 from requests.adapters import BaseAdapter, HTTPAdapter
+from urllib3.exceptions import MaxRetryError, NameResolutionError
 
 START = datetime(2026, 1, 5, 12, tzinfo=UTC)
 LISTED = 1_700_000_000_000  # ms: 2023-11-14
@@ -135,3 +138,133 @@ def answers(
     made.update(paths)
     where = {"spot": SPOT_PATH, "futures": FUTURES_PATH, "funding": FUNDING_PATH, "state": STATE_PATH}
     return {where[name]: answer for name, answer in made.items()}
+
+
+WWW_HOST, HISTORY_HOST = "www.deribit.com", "history.deribit.com"
+CHAIN, INDEX = "get_book_summary_by_currency", "get_index_price"
+TRADES = "get_last_trades_by_currency_and_time"
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def millis(stamp: datetime) -> int:
+    return (stamp - EPOCH) // timedelta(milliseconds=1)
+
+
+def option_summary(name: str = "BTC-5JAN27-100000-C", **other: Any) -> dict:
+    """One row of a chain; the values differ, so that a field read from its neighbour shows."""
+    row = {
+        "instrument_name": name,
+        "bid_price": 0.011,
+        "ask_price": 0.013,
+        "mark_price": 0.012,
+        "mid_price": 0.0125,
+        "last": 0.077,
+        "mark_iv": 58.0,
+        "underlying_price": 50_100.0,
+        "open_interest": 12.0,
+        "volume": 33.0,
+    }
+    return row | other
+
+
+def option_trade(number: int = 1, at: int = 0, name: str = "BTC-5JAN27-100000-C", **other: Any) -> dict:
+    """One trade at ``at`` milliseconds since 1970."""
+    row = {
+        "trade_id": f"T{number}",
+        "trade_seq": number + 7,
+        "instrument_name": name,
+        "timestamp": at,
+        "price": 0.021,
+        "mark_price": 0.022,
+        "iv": 61.0,
+        "index_price": 50_200.0,
+        "amount": 0.5,
+        "contracts": 0.7,
+        "direction": "buy",
+    }
+    return row | other
+
+
+class Venue:
+    """Deribit, invented: both hosts have the same trades, and each answers from the query.
+
+    ``fail`` replaces answers by ``(host, method)``: a status and a body, ``"unresolved"`` for a host whose name
+    cannot be resolved, or a function of the query that gives one of these, or None for the usual answer.
+    """
+
+    def __init__(
+        self,
+        clock: Clock,
+        trades: list | None = None,
+        chains: Mapping[str, list] | None = None,
+        index: Mapping[str, float] | None = None,
+    ) -> None:
+        self.clock, self.trades = clock, trades or []
+        self.chains = {"BTC": [option_summary()], "USDC": []} if chains is None else dict(chains)
+        self.index = {"btc_usd": 50_000.0, "eth_usd": 3_000.0} if index is None else dict(index)
+        self.fail: dict[tuple[str, str], Any] = {}
+        self.asked: list[tuple[str, str, dict[str, str]]] = []
+        self.clock_error = timedelta(0)
+
+    def session(self, host: str) -> requests.Session:
+        made = requests.Session()
+        made.mount("https://", _Deribit(self, host))
+        return made
+
+    def answer(self, host: str, method: str, query: dict[str, str]) -> Any:
+        found = self.fail.get((host, method))
+        found = found(query) if callable(found) else found
+        if found is not None:
+            return found
+        now = {"usOut": millis(self.clock.now() + self.clock_error) * 1000, "jsonrpc": "2.0"}
+        if method == CHAIN:
+            return 200, now | {"result": self.chains[query["currency"]]}
+        if method == INDEX:
+            price = self.index[query["index_name"]]
+            return 200, now | {"result": {"index_price": price, "estimated_delivery_price": price + 1}}
+        assert method == TRADES, method
+        low, high = int(query["start_timestamp"]), int(query["end_timestamp"])
+        mine = [
+            trade
+            for trade in self.trades
+            if (
+                ("_USDC-" in trade["instrument_name"])
+                if query["currency"] == "USDC"
+                else trade["instrument_name"].startswith(f"{query['currency']}-")
+            )
+            and low <= trade["timestamp"] <= high
+        ]
+        mine.sort(key=lambda trade: trade["timestamp"])
+        count = int(query["count"])
+        return 200, now | {"result": {"trades": mine[:count], "has_more": len(mine) > count}}
+
+
+class _Deribit(BaseAdapter):
+    """The transport of one host: a request for another host is a mistake of the client."""
+
+    def __init__(self, venue: Venue, host: str) -> None:
+        super().__init__()
+        self.venue, self.host = venue, host
+
+    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
+        url = urllib3.util.parse_url(request.url)
+        assert url.host == self.host, f"the client of {self.host} asked {url.host}"
+        prefix, _, method = (url.path or "").rpartition("/")
+        assert prefix == "/api/v2/public", url.path
+        query = dict(parse_qsl(url.query or ""))
+        self.venue.asked.append((url.host, method, query))
+        found = self.venue.answer(url.host, method, query)
+        if found == "unresolved":
+            why = NameResolutionError(url.host, None, socket.gaierror("no such host"))  # pyrefly: ignore[bad-argument-type]
+            raise requests.ConnectionError(MaxRetryError(None, url.path, why))  # pyrefly: ignore[bad-argument-type]
+        status, body = found
+        raw = urllib3.HTTPResponse(  # bytes: a body that no encoder would write
+            body=io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode()),
+            status=status,
+            preload_content=False,
+            decode_content=False,
+        )
+        return HTTPAdapter().build_response(request, raw)
+
+    def close(self) -> None:
+        pass

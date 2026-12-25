@@ -411,7 +411,7 @@ def test_a_key_that_the_profile_does_not_have_is_left():
 
 
 def test_a_table_that_the_profile_does_not_have_is_left():
-    broken = SAMPLE_TEXT.split("[limits]")[0] + HTTP_TEXT
+    broken = SAMPLE_TEXT.split("[limits]")[0] + TABLE + HTTP_TEXT
     fixed = fix(broken, profile_text())
     assert fixed.text == broken
     assert ("missing_table", "limits") in codes(fixed)

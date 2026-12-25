@@ -19,6 +19,7 @@ from crypto_quant.config.loader import profile_text
 from crypto_quant.config.schema import SCHEMA, Key
 from crypto_quant.config.wizard import default_answers
 from crypto_quant.providers.binance import BinanceProvider
+from crypto_quant.providers.deribit import DeribitProvider
 from tests.config_samples import SAMPLE, SAMPLE_TEXT
 from tests.conftest import run
 
@@ -397,3 +398,11 @@ def test_the_wizard_shows_the_terms_before_it_asks_to_write(terminal, empty_fold
     result = run("init", input=YES)
     assert result.exit_code == 0, result.output
     assert result.stdout.index(BinanceProvider.licences["archive"].terms_url) < result.stdout.index(LAST_QUESTION)
+
+
+def test_init_shows_the_terms_of_deribit_and_writes_no_date(empty_folder):
+    result = run("init", "--defaults")
+    assert result.exit_code == 0, result.output
+    assert DeribitProvider.licences["rest"].terms_url in result.stdout
+    written = tomllib.loads((empty_folder / "config.toml").read_text(encoding="utf-8"))
+    assert written["providers"]["deribit"] == {"enabled": False, "accept_terms": ""}

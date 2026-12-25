@@ -285,6 +285,8 @@ Number of parallel workers; the results do not depend on it [1]:
 Binance is on in this file. Using its data means accepting its terms; read them:
   https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf
   https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md
+Deribit is off. To use it, read its terms and type the date in [providers.deribit] yourself:
+  https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE
 the file:
 # crypto-quant, profile paper-free: paper trading with free data, no key and no account.
 ...
@@ -300,7 +302,7 @@ next: crypto-quant doctor
 - With the answer `cuda`, the last lines name the extra to install:
   ``this setup needs the extra gpu: in the source checkout, run `uv sync --inexact --extra gpu` ``.
 - Before it writes, `init` shows the addresses of the terms of Binance, whose public data the file switches on. To use it is to
-  accept them.
+  accept them. It shows the address of the terms of Deribit too, which ships off: only you type the date.
 - It never overwrites a file and creates no folder. The folder of the data is not created either.
 - With `n`, with Ctrl+C or when the input ends, it says `nothing was written`.
 
@@ -337,6 +339,8 @@ file: .../config.toml
 Binance is on in this file. Using its data means accepting its terms; read them:
   https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf
   https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md
+Deribit is off. To use it, read its terms and type the date in [providers.deribit] yourself:
+  https://support.deribit.com/hc/en-us/articles/25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE
 written: .../config.toml
 next: crypto-quant doctor
 ```
@@ -374,27 +378,30 @@ uv run crypto-quant config show
 ```
 file: .../config.toml
 
-| key                       | value        | bound                    |
-|---------------------------|--------------|--------------------------|
-| config_version            | 1            |                          |
-| mode                      | "paper"      |                          |
-| paths.store               | "data/store" |                          |
-| paths.extra_stores        | []           |                          |
-| compute.device            | "cpu"        |                          |
-| compute.n_jobs            | 1            | at least 1               |
-| compute.seed              | 20260101     | at least 0               |
-| http.requests_per_second  | 5            | at least 0.1, at most 20 |
-| http.connect_timeout_s    | 5            | at least 1, at most 60   |
-| http.read_timeout_s       | 60           | at least 1, at most 300  |
-| http.request_max_s        | 300          | at most 3600             |
-| http.max_body_mb          | 256          | at least 1, at most 2048 |
-| http.retries              | 3            | at least 0, at most 10   |
-| http.backoff_s            | 1            | at least 0.1, at most 60 |
-| http.rate_limit_wait_s    | 10           | at least 1, at most 600  |
-| http.rate_limit_tries     | 5            | at least 1, at most 10   |
-| http.max_wait_s           | 120          | at least 1, at most 3600 |
-| http.max_hold_s           | 86400        | at most 604800           |
-| providers.binance.enabled | true         |                          |
+| key                            | value        | bound                    |
+|--------------------------------|--------------|--------------------------|
+| config_version                 | 1            |                          |
+| mode                           | "paper"      |                          |
+| paths.store                    | "data/store" |                          |
+| paths.extra_stores             | []           |                          |
+| compute.device                 | "cpu"        |                          |
+| compute.n_jobs                 | 1            | at least 1               |
+| compute.seed                   | 20260101     | at least 0               |
+| http.requests_per_second       | 5            | at least 0.1, at most 20 |
+| http.connect_timeout_s         | 5            | at least 1, at most 60   |
+| http.read_timeout_s            | 60           | at least 1, at most 300  |
+| http.request_max_s             | 300          | at most 3600             |
+| http.max_body_mb               | 256          | at least 1, at most 2048 |
+| http.retries                   | 3            | at least 0, at most 10   |
+| http.backoff_s                 | 1            | at least 0.1, at most 60 |
+| http.rate_limit_wait_s         | 10           | at least 1, at most 600  |
+| http.rate_limit_tries          | 5            | at least 1, at most 10   |
+| http.max_wait_s                | 120          | at least 1, at most 3600 |
+| http.max_hold_s                | 86400        | at most 604800           |
+| http.clock_warn_s              | 60           | at least 1, at most 3600 |
+| providers.binance.enabled      | true         |                          |
+| providers.deribit.enabled      | false        |                          |
+| providers.deribit.accept_terms | ""           |                          |
 ```
 
 ```bash
@@ -427,11 +434,16 @@ uv run crypto-quant config show --json
       "rate_limit_wait_s": 10,
       "rate_limit_tries": 5,
       "max_wait_s": 120,
-      "max_hold_s": 86400
+      "max_hold_s": 86400,
+      "clock_warn_s": 60
     },
     "providers": {
       "binance": {
         "enabled": true
+      },
+      "deribit": {
+        "enabled": false,
+        "accept_terms": ""
       }
     }
   }
@@ -707,10 +719,11 @@ uv run crypto-quant providers list
 ```
 
 ```
-| name      | tables                                                                                 | enabled | terms      | network |
-|-----------|----------------------------------------------------------------------------------------|---------|------------|---------|
-| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed | no      |
-| binance   | instruments, venue_status                                                              | yes     | not needed | yes     |
+| name      | tables                                                                                 | enabled | terms        | network |
+|-----------|----------------------------------------------------------------------------------------|---------|--------------|---------|
+| synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed   | no      |
+| binance   | instruments, venue_status                                                              | yes     | not needed   | yes     |
+| deribit   | option_quotes, trades                                                                  | no      | not accepted | yes     |
 ```
 
 - `enabled`: `yes` for a provider that needs no table, or whose table says `enabled = true`.
@@ -719,6 +732,8 @@ uv run crypto-quant providers list
 - `network`: whether it uses the network.
 - `synthetic` is an invented market. It needs no network and no table in your file.
 - `binance` gives the public instruments and status of Binance, without a key. The shipped file switches it on.
+- `deribit` gives option chains and option trades, without a key. It ships off: read its terms, then write `enabled = true` and the
+  date in `accept_terms` yourself.
 - A broken plugin is listed with `enabled` `no`, and standard error says why, also when your file names it. The others are not affected. When nothing is known of
   it, its terms count as `not accepted` and it counts as using the network.
 
@@ -750,6 +765,15 @@ uv run crypto-quant providers list --json
     ],
     "enabled": true,
     "terms": "not needed",
+    "network": true
+  },
+  "deribit": {
+    "tables": [
+      "option_quotes",
+      "trades"
+    ],
+    "enabled": false,
+    "terms": "not accepted",
     "network": true
   }
 }
@@ -858,7 +882,7 @@ uv run crypto-quant providers test binanse
 ```
 
 ```
-error: there is no provider 'binanse'; known: binance, synthetic.
+error: there is no provider 'binanse'; known: binance, deribit, synthetic.
 ```
 
 **Exit codes:** 0 every check passed; 1 a check failed or a provider could not be built; 2 no provider of that name; 3 the

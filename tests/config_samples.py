@@ -58,6 +58,7 @@ rate_limit_wait_s = 10
 rate_limit_tries = 5
 max_wait_s = 120
 max_hold_s = 86400
+clock_warn_s = 60
 """
 
 SAMPLE_TEXT = (

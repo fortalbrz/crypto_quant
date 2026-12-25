@@ -1,0 +1,601 @@
+"""Deribit: the chain of options and their trades (design 7.2 and 7.3). No key; off until the user accepts the terms.
+
+The options of a coin settled in the coin and those settled in USDC are two halves, each asked for by itself: a half
+that fails is a gap that names it (``BTC`` or ``BTC_USDC``), and the other one is kept. Rows of other coins are left out
+in silence, a name that is no option with a warning, and a row that cannot be read is also a gap. ``oi_base`` and
+``qty_base`` are the venue's ``open_interest`` and ``amount``, which are coins for options; no contract size is assumed.
+The premium is in the coin, or in USDC for the other half.
+
+``www.deribit.com`` keeps the trades of about the last day. A window that starts earlier goes to
+``history.deribit.com``, which the venue has said it will switch off: then what is older than a day is a gap "retired",
+and the last day still comes from the main host.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from types import MappingProxyType
+from typing import Any, Literal, NamedTuple, cast
+
+import pandas as pd
+
+from crypto_quant._redact import clean
+from crypto_quant.errors import DataNotFoundError, SchemaError
+from crypto_quant.instruments import InstrumentSpec, make_id
+from crypto_quant.licence import Licence
+from crypto_quant.models import Batch, Download, Gap, GapReason, conform, empty_frame, utc
+from crypto_quant.providers._http import Fetched, Http
+from crypto_quant.providers._rows import download, is_text, listed
+
+__all__ = [
+    "PER_SECOND",
+    "DeribitProvider",
+    "OptionName",
+    "parse_option",
+]
+
+logger = logging.getLogger(__name__)
+
+# The venue allows 20 requests a second to the methods used here (research of 2026-12-24, note on market data, 2.2);
+# the plan asks for no more than 5.
+PER_SECOND = 5
+
+_SOURCE = "deribit:rest"
+_WWW = "https://www.deribit.com/api/v2/public/"
+_HISTORY = "https://history.deribit.com/api/v2/public/"
+_CHAIN = "get_book_summary_by_currency"
+_INDEX = "get_index_price"
+_TRADES = "get_last_trades_by_currency_and_time"
+_COINS = ("BTC", "ETH")  # the coins with options and an index
+_SETTLEMENTS = ("coin", "usdc")
+_ROWS = 1000  # the most that one answer holds
+_WWW_KEEPS = timedelta(hours=24)  # the main host keeps the trades of about 25 hours (2.6)
+_BLOCK_DELAY = timedelta(hours=8)  # a block trade may be published this late, with its own stamp (2.6)
+_OI_AGE = timedelta(hours=8)  # public open interest is that of this long ago (2.3)
+_EXPIRY_HOUR = 8  # options expire at 08:00 UTC (2.5)
+_SWITCHED_OFF = "method_switched_off_by_admin"  # what the venue answers for a method that it took away (2.6)
+_GONE = (404, 410)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MILLISECOND = timedelta(milliseconds=1)
+_MICROSECOND = timedelta(microseconds=1)
+_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+_NAME = re.compile(
+    r"([A-Z0-9]+)(_USDC)?-([1-9]|[12][0-9]|3[01])(" + "|".join(_MONTHS) + r")([0-9]{2})-([1-9][0-9]{0,11})-([CP])",
+    re.ASCII,
+)
+
+
+class OptionName(NamedTuple):
+    """What the name of an option says."""
+
+    coin: str
+    expiry: datetime
+    strike: Decimal
+    option_type: Literal["C", "P"]
+    settlement: Literal["coin", "usdc"]
+
+
+def parse_option(name: str) -> OptionName:
+    """Read a name such as ``BTC-5JAN27-100000-C``, or ``BTC_USDC-5JAN27-100000-C`` for one settled in USDC.
+
+    Args:
+        name: As the venue writes it.
+
+    Returns:
+        The coin, the expiry at 08:00 UTC, the strike, "C" or "P", and the settlement.
+
+    Raises:
+        SchemaError: Not the name of an option.
+    """
+    parts = _NAME.fullmatch(name) if isinstance(name, str) else None
+    if parts:
+        coin, usdc, day, month, year, strike, kind = parts.groups()
+        try:
+            expiry = datetime(2000 + int(year), _MONTHS.index(month) + 1, int(day), _EXPIRY_HOUR, tzinfo=UTC)
+        except ValueError:  # such as the 31st of February
+            pass
+        else:
+            return OptionName(coin, expiry, Decimal(strike), cast("Any", kind), "usdc" if usdc else "coin")
+    raise SchemaError(f"not the name of an option: {clean(repr(name))}")
+
+
+@dataclass(frozen=True)
+class _Half:
+    """The options of one coin with one settlement."""
+
+    coin: str
+    settlement: str
+
+    @property
+    def name(self) -> str:
+        return self.coin if self.settlement == "coin" else f"{self.coin}_USDC"
+
+    @property
+    def currency(self) -> str:
+        return self.coin if self.settlement == "coin" else "USDC"
+
+    @property
+    def price_unit(self) -> str:
+        return self.coin if self.settlement == "coin" else "USDC"
+
+    def holds(self, name: str, unknown: dict[str, None]) -> bool:
+        """Whether a name is an option of this half; one that is no option goes to ``unknown``."""
+        try:
+            found = parse_option(name)
+        except SchemaError:
+            prefix = name.partition("-")[0]
+            # The answer for USDC holds every coin: how another one writes its names is not our matter.
+            if not (self.settlement == "usdc" and prefix.endswith("_USDC") and prefix != self.name):
+                unknown[name] = None
+            return False
+        return (found.coin, found.settlement) == (self.coin, self.settlement)
+
+
+@dataclass
+class _Call:
+    """What one call of the provider gathers, over its requests."""
+
+    limit_s: float
+    gaps: list[Gap] = field(default_factory=list)
+    downloads: list[Download] = field(default_factory=list)
+    unknown: dict[str, None] = field(default_factory=dict)  # names that are no options, in their order
+    skewed: bool = False
+
+    def clocks(self, fetched: Fetched) -> None:
+        """Note an answer whose own time is far from ours."""
+        sent = fetched.payload.get("usOut") if isinstance(fetched.payload, dict) else None
+        if type(sent) is int:
+            self.skewed |= abs(sent - (fetched.received_at - _EPOCH) // _MICROSECOND) > self.limit_s * 1_000_000
+
+    def warn(self) -> None:
+        """One line for each cause, whatever the number of rows and requests."""
+        if self.unknown:
+            logger.warning("no option has such a name; left out: %s", listed(list(self.unknown)))
+        if self.skewed:
+            logger.warning("the clock of the venue differs from ours by more than %s s", self.limit_s)
+
+
+class DeribitProvider:
+    """The public data of Deribit: the tables ``option_quotes`` and ``trades``."""
+
+    name: str = "deribit"
+    licences: Mapping[str, Licence] = MappingProxyType(
+        {
+            # Membership terms of Deribit FZE, 2.10: market data is for personal use only.
+            "rest": Licence(
+                storage="local",
+                automated=True,
+                retention="unknown",
+                terms_url="https://support.deribit.com/hc/en-us/articles/"
+                "25944532191645-Deribit-Exchange-Membership-Terms-Deribit-FZE",
+                read_on=date(2026, 12, 24),
+            )
+        }
+    )
+
+    def __init__(self, http: Http, history: Http) -> None:
+        """Take one client for each host; both settlements are asked for.
+
+        Args:
+            http: For ``www.deribit.com``.
+            history: For ``history.deribit.com``.
+        """
+        self._http = http
+        self._history = history
+        self._settlements: tuple[str, ...] = _SETTLEMENTS
+
+    def settling_in(self, settlements: Iterable[str]) -> DeribitProvider:
+        """One with the same clients whose chain holds the options of some settlements only.
+
+        Args:
+            settlements: "coin", "usdc" or both.
+
+        Returns:
+            A new provider; this one stays as it is.
+
+        Raises:
+            ValueError: None is named, or one that is not known.
+        """
+        chosen = list(settlements)
+        if not chosen or any(one not in _SETTLEMENTS for one in chosen):
+            raise ValueError(f"settlements are some of {', '.join(_SETTLEMENTS)}: {chosen}")
+        made = DeribitProvider(self._http, self._history)
+        made._settlements = tuple(one for one in _SETTLEMENTS if one in chosen)
+        return made
+
+    def option_chain(self, asset_id: str) -> Batch:
+        """The options of a coin as quoted now.
+
+        Args:
+            asset_id: "BTC" or "ETH".
+
+        Returns:
+            The rows of the table ``option_quotes``, seen when their answer came, and the gaps. Another asset is a
+            ``DataNotFoundError``.
+        """
+        if asset_id not in _COINS:
+            raise DataNotFoundError(f"deribit has the options of {', '.join(_COINS)}, not of {asset_id!r}")
+        call = _Call(self._http.limits.clock_warn_s)
+        rows: list[dict[str, Any]] = []
+        for settlement in self._settlements:
+            rows += self._quotes(_Half(asset_id, settlement), call)
+        index = self._index(asset_id, call)
+        call.warn()
+        frame = empty_frame("option_quotes")
+        if rows:
+            frame = conform("option_quotes", pd.DataFrame(rows).assign(index_price=index))
+        return Batch(frame, tuple(call.gaps), tuple(call.downloads))
+
+    def _quotes(self, half: _Half, call: _Call) -> list[dict[str, Any]]:
+        """The rows of one half of a chain."""
+        fetched = self._http.get_json(_WWW + _CHAIN, {"currency": half.currency, "kind": "option"})
+        call.clocks(fetched)
+        now = fetched.received_at
+        entries = _result(fetched)
+        if not (isinstance(entries, list) and entries):
+            call.downloads += download(fetched, 0)
+            reason: GapReason = "empty" if entries == [] else fetched.reason or "error"
+            call.gaps.append(_failed(half.name, fetched, now, now, reason))
+            return []
+        found: dict[str, dict[str, Any]] = {}
+        broken: list[str] = []
+        twice: dict[str, None] = {}
+        for entry in entries:
+            name = entry.get("instrument_name") if isinstance(entry, dict) else None
+            if not isinstance(name, str):
+                broken.append("?")
+                continue
+            if not half.holds(name, call.unknown):
+                continue
+            try:
+                row = _quote(name, entry, half, now)
+            except (TypeError, ValueError, ArithmeticError, SchemaError):
+                broken.append(name)
+            else:
+                if name in found:
+                    twice[name] = None
+                found[name] = row
+        if twice:
+            logger.warning("listed more than once; the last one wins: %s", listed(list(twice)))
+        if broken:
+            call.gaps.append(_unread(half.name, broken, now, now))
+        call.downloads += download(fetched, len(found))
+        return list(found.values())
+
+    def _index(self, coin: str, call: _Call) -> float:
+        """The price of the index of a coin; NaN, with a gap, when the venue does not give it."""
+        fetched = self._http.get_json(_WWW + _INDEX, {"index_name": f"{coin.lower()}_usd"})
+        call.clocks(fetched)
+        result = _result(fetched)
+        try:
+            price = _positive(result["index_price"])
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            now = fetched.received_at
+            call.gaps.append(_failed(coin, fetched, now, now, fetched.reason or "error"))
+            call.downloads += download(fetched, 0)
+            return math.nan
+        call.downloads += download(fetched, 1)
+        return price
+
+    def trades(self, scope: InstrumentSpec | str, start: datetime, end: datetime) -> Batch:
+        """The trades of all options of one coin and settlement; a block trade is known 8 hours later.
+
+        Args:
+            scope: "BTC" or "ETH" for the options settled in the coin, "BTC_USDC" or "ETH_USDC" for those in USDC.
+            start: The first ``period_end``.
+            end: The first ``period_end`` that is not wanted.
+
+        Returns:
+            The rows of the table ``trades``, and the gaps: one from the last stamp that was read to the end when the
+            pages stop, "empty" for a stretch for which the venue has no trade at all. Another scope is a
+            ``DataNotFoundError``.
+        """
+        halves = {half.name: half for coin in _COINS for half in (_Half(coin, one) for one in _SETTLEMENTS)}
+        if not (isinstance(scope, str) and scope in halves):
+            raise DataNotFoundError(f"deribit has the trades of the options of {', '.join(halves)}, not of {scope!r}")
+        low, high = utc(start), utc(end)
+        if high < low:
+            raise SchemaError(f"a window ends ({high.isoformat()}) before it starts ({low.isoformat()})")
+        tape = _Tape(halves[scope], _millis(low), _millis(high), _Call(self._http.limits.clock_warn_s))
+        if tape.first < tape.stop:
+            self._read(tape, low, high)
+        return tape.batch()
+
+    def _read(self, tape: _Tape, low: datetime, high: datetime) -> None:
+        """Ask the host that holds the window, and the main one for what a retired history leaves."""
+        cut = self._http.clock.now() - _WWW_KEEPS
+        if low >= cut:
+            failed = self._pages(self._http, _WWW, tape, tape.first, tape.stop)
+            if failed:
+                tape.lost(failed, low, high)
+            elif not tape.answered:
+                tape.empty(low, high)
+            return
+        failed = self._pages(self._history, _HISTORY, tape, tape.first, tape.stop)
+        if not failed:
+            if not tape.answered:
+                tape.empty(low, high)
+            return
+        fetched = failed.fetched
+        message = _error(fetched).get("message")
+        if not (fetched.status in _GONE or fetched.unknown_host or message == _SWITCHED_OFF):
+            tape.lost(failed, low, high)
+            return
+        split = max(failed.cursor, min(_millis(cut), tape.stop))
+        later = None
+        reached = not fetched.unknown_host
+        if split < tape.stop:
+            tape.answered = False
+            later = self._pages(self._http, _WWW, tape, split, tape.stop)
+            reached = reached or tape.reached
+        elif not reached:
+            # A machine without a network sees an unknown host too: only the main host can tell the two apart.
+            probe = self._http.get_json(_WWW + _INDEX, {"index_name": f"{tape.half.coin.lower()}_usd"})
+            reached = probe.status is not None
+        if not reached:
+            tape.lost(failed, low, high)
+            return
+        until = max(tape.stamp(failed.cursor, low), min(cut, high))
+        if tape.stamp(failed.cursor, low) < until:
+            detail = _detail(tape.half.name, fetched)
+            logger.warning("gap: %s", detail)
+            tape.call.gaps.append(Gap(tape.stamp(failed.cursor, low), until, "retired", detail))
+        if later:
+            tape.lost(later, until, high)
+        elif split < tape.stop and not tape.answered:
+            tape.empty(until, high)
+
+    def _pages(self, client: Http, base: str, tape: _Tape, first: int, stop: int) -> _Failed | None:
+        """Read the trades of ``[first, stop)`` in milliseconds, a page after the other; None when all of them came.
+
+        The next page starts at the last stamp of the page before, because several trades share a millisecond: the
+        rows that come again are told by their id.
+        """
+        cursor = first
+        tape.reached = False
+        while True:
+            params = {
+                "currency": tape.half.currency,
+                "kind": "option",
+                "start_timestamp": cursor,
+                "end_timestamp": stop - 1,  # the venue includes it
+                "count": _ROWS,
+                "sorting": "asc",
+            }
+            fetched = client.get_json(base + _TRADES, params)
+            tape.reached |= fetched.status is not None
+            tape.call.clocks(fetched)
+            result = _result(fetched)
+            rows = result.get("trades") if isinstance(result, dict) else None
+            more = result.get("has_more") if isinstance(result, dict) else None
+            if not (isinstance(rows, list) and isinstance(more, bool)):
+                tape.call.downloads += download(fetched, 0)
+                return _Failed(fetched, cursor, fetched.reason or "error")
+            stamps = [
+                row["timestamp"]
+                for row in rows
+                if isinstance(row, dict) and type(row.get("timestamp")) is int and cursor <= row["timestamp"] < stop
+            ]
+            tape.call.downloads += download(fetched, tape.take(rows, stamps, cursor, stop, fetched.received_at))
+            tape.answered |= bool(rows)
+            if not more:
+                return None
+            if not stamps or stamps != sorted(stamps) or stamps[-1] <= cursor:
+                return _Failed(fetched, cursor, "error", "the pages do not advance")
+            cursor = stamps[-1]
+
+
+@dataclass(frozen=True)
+class _Failed:
+    """Where the pages stopped, and why."""
+
+    fetched: Fetched
+    cursor: int  # milliseconds: from here on, trades are missing
+    reason: GapReason
+    wrong: str = ""
+
+
+@dataclass
+class _Tape:
+    """The trades of one call."""
+
+    half: _Half
+    first: int  # milliseconds: the window is [first, stop)
+    stop: int
+    call: _Call
+    rows: dict[str, dict[str, Any]] = field(default_factory=dict)  # by the id of the trade
+    broken: dict[str, tuple[int, int]] = field(default_factory=dict)  # where each unreadable row may lie
+    answered: bool = False  # the venue had a trade, of whatever coin
+    reached: bool = False  # a request of the last read got an answer
+
+    def take(self, rows: list[Any], stamps: list[int], cursor: int, stop: int, now: datetime) -> int:
+        """Keep the trades of one page; how many are new."""
+        before = len(self.rows)
+        page = (stamps[0], stamps[-1] + 1) if stamps else (cursor, stop)
+        for number, row in enumerate(rows):
+            entry = row if isinstance(row, dict) else {}
+            trade_id, name = entry.get("trade_id"), entry.get("instrument_name")
+            if isinstance(trade_id, str) and trade_id in self.rows:
+                continue
+            if isinstance(name, str) and not self.half.holds(name, self.call.unknown):
+                continue
+            stamp = entry.get("timestamp")
+            inside = type(stamp) is int and self.first <= stamp < self.stop
+            try:
+                if is_text(trade_id) and isinstance(name, str) and inside:
+                    self.rows[cast("str", trade_id)] = _trade(cast("str", trade_id), name, entry, self.half, now)
+                    continue
+            except (TypeError, ValueError, ArithmeticError, SchemaError):
+                pass
+            label = trade_id if is_text(trade_id) else f"{cursor}/{number}"
+            where = (stamp, stamp + 1) if inside else page
+            self.broken[cast("str", label)] = where
+        return len(self.rows) - before
+
+    def stamp(self, cursor: int, low: datetime) -> datetime:
+        """The instant of a cursor; the start of the window as it was asked, before the first page."""
+        return low if cursor <= self.first else _EPOCH + cursor * _MILLISECOND
+
+    def lost(self, failed: _Failed, low: datetime, high: datetime) -> None:
+        detail = _detail(self.half.name, failed.fetched, failed.wrong)
+        logger.warning("gap: %s", detail)
+        start = max(low, self.stamp(failed.cursor, low))
+        self.call.gaps.append(Gap(start, max(start, high), failed.reason, detail))
+
+    def empty(self, low: datetime, high: datetime) -> None:
+        detail = f"{self.half.name}: the venue has no trade in this window"
+        logger.warning("gap: %s", detail)
+        self.call.gaps.append(Gap(low, high, "empty", detail))
+
+    def batch(self) -> Batch:
+        if self.broken:
+            start = _EPOCH + min(low for low, _ in self.broken.values()) * _MILLISECOND
+            end = _EPOCH + max(high for _, high in self.broken.values()) * _MILLISECOND
+            self.call.gaps.append(_unread(self.half.name, list(self.broken), start, end))
+        self.call.warn()
+        frame = conform("trades", pd.DataFrame(list(self.rows.values()))) if self.rows else empty_frame("trades")
+        return Batch(frame, tuple(self.call.gaps), tuple(self.call.downloads))
+
+
+def _millis(stamp: datetime) -> int:
+    """The first whole millisecond since 1970 that is not before a stamp."""
+    return -((_EPOCH - stamp) // _MILLISECOND)
+
+
+def _error(fetched: Fetched) -> dict[str, Any]:
+    """The error that the venue wrote, in an answer of any status; empty when it wrote none."""
+    body = fetched.error_body if fetched.payload is None else fetched.payload
+    error = body.get("error") if isinstance(body, dict) else None
+    return error if isinstance(error, dict) else {}
+
+
+def _result(fetched: Fetched) -> Any:
+    """What the venue answered with; None for a failed request, an error or another shape."""
+    payload = fetched.payload
+    return payload.get("result") if isinstance(payload, dict) and "error" not in payload else None
+
+
+def _detail(half: str, fetched: Fetched, wrong: str = "") -> str:
+    """Method, host, path, status and the code of the error: never the parameters or a text of the venue."""
+    said = fetched.detail
+    if not said:
+        address = fetched.download.url if fetched.download else "the answer"
+        said = f"{address.removeprefix('https://')}: status {fetched.status}"
+    code = _error(fetched).get("code")
+    if type(code) is int and -(10**9) < code < 10**9:
+        said = f"{said}, error {code}"
+    return f"{half}: GET {said}" + (f", {wrong}" if wrong else "")
+
+
+def _failed(half: str, fetched: Fetched, start: datetime, end: datetime, reason: GapReason) -> Gap:
+    detail = _detail(half, fetched)
+    logger.warning("gap: %s", detail)
+    return Gap(start, end, reason, detail)
+
+
+def _unread(half: str, names: list[str], start: datetime, end: datetime) -> Gap:
+    detail = f"{half}: {len(names)} rows cannot be read and are left out: {listed(names)}"
+    logger.warning("gap: %s", detail)
+    return Gap(start, end, "error", detail)
+
+
+def _number(value: object) -> float:
+    """A finite number of JSON."""
+    if type(value) not in {int, float}:
+        raise TypeError("not a number")
+    number = float(cast("float", value))  # a huge integer raises OverflowError
+    if not math.isfinite(number):
+        raise ValueError("not a finite number")
+    return number
+
+
+def _or_missing(value: object) -> float:
+    """A number that is not below zero; NaN when there is none."""
+    if value is None:
+        return math.nan
+    number = _number(value)
+    if number < 0:
+        raise ValueError("below zero")
+    return number
+
+
+def _quoted(value: object) -> float:
+    """A price or a volatility: the venue has none when it is missing or zero."""
+    return _or_missing(value) or math.nan
+
+
+def _positive(value: object) -> float:
+    number = _number(value)
+    if number <= 0:
+        raise ValueError("not above zero")
+    return number
+
+
+def _common(name: str, now: datetime) -> dict[str, Any]:
+    return {
+        "venue": "deribit",
+        "instrument_id": make_id("deribit", "option", name),
+        "source": _SOURCE,
+        "first_seen_at": now,
+        "retrieved_at": now,
+    }
+
+
+def _quote(name: str, entry: dict[str, Any], half: _Half, now: datetime) -> dict[str, Any]:
+    """One row of a chain. It has no bid or ask volatility and no greeks."""
+    return {
+        **_common(name, now),
+        "period_end": now,
+        "available_at": now,
+        "pit": "seen",
+        "bid": _quoted(entry.get("bid_price")),
+        "ask": _quoted(entry.get("ask_price")),
+        "mark": _or_missing(entry.get("mark_price")),
+        "price_unit": half.price_unit,
+        "bid_iv": math.nan,
+        "ask_iv": math.nan,
+        "mark_iv": _quoted(entry.get("mark_iv")) / 100,  # the venue writes percent
+        "forward": _quoted(entry.get("underlying_price")),
+        "index_price": math.nan,  # the same for all rows, asked after them
+        "oi_base": _or_missing(entry.get("open_interest")),
+        "oi_period_end": now - _OI_AGE,
+        "delta": math.nan,
+        "gamma": math.nan,
+        "vega": math.nan,
+        "theta": math.nan,
+        "greeks_source": "none",
+    }
+
+
+def _trade(trade_id: str, name: str, entry: dict[str, Any], half: _Half, now: datetime) -> dict[str, Any]:
+    stamp = _EPOCH + entry["timestamp"] * _MILLISECOND
+    side = entry.get("direction")
+    if side not in {"buy", "sell"}:
+        raise ValueError("no side")
+    amount = _positive(entry.get("amount"))
+    block = entry.get("block_trade_id") is not None or entry.get("block_rfq_id") is not None
+    return {
+        **_common(name, now),
+        "venue_trade_id": trade_id,
+        "ts_raw": stamp,
+        "period_end": stamp,
+        "available_at": stamp + _BLOCK_DELAY if block else stamp,
+        "pit": "rule",
+        "price": _positive(entry.get("price")),
+        "price_unit": half.price_unit,
+        "qty_base": amount,
+        "raw_qty": amount,
+        "raw_unit": half.coin,
+        "side": side,
+        "iv": _quoted(entry.get("iv")) / 100,
+        "mark": _quoted(entry.get("mark_price")),
+        "index_price": _quoted(entry.get("index_price")),
+        "is_block": block,
+        "is_liquidation": entry.get("liquidation") is not None,
+    }

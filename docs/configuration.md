@@ -26,4 +26,7 @@ The defaults below are those of the shipped profile `paper-free.toml`.
 | `http.rate_limit_tries` | whole number, at least 1, at most 10 | `5` | Calls that end in a 429 or 418 before a gap |
 | `http.max_wait_s` | number, at least 1, at most 3600 | `120` | Seconds; a longer wait that a venue asks for is a gap at once |
 | `http.max_hold_s` | number, at most 604800 | `86400` | Seconds; a longer wait that a venue asks for is held for this time only; not below max_wait_s |
+| `http.clock_warn_s` | number, at least 1, at most 3600 | `60` | Seconds that our clock may differ from the time in an answer before a warning |
 | `providers.binance.enabled` | true or false, protected | `true` | Use the public data of Binance: instruments and venue status |
+| `providers.deribit.enabled` | true or false, protected | `false` | Use the public data of Deribit: option chain and option trades |
+| `providers.deribit.accept_terms` | date "YYYY-MM-DD" or "", protected | `""` | The day on which you read and accepted the terms of Deribit |

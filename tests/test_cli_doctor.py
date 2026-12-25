@@ -215,7 +215,8 @@ def test_an_offer_alone_does_not_make_the_file_wrong(offered, terminal, args, an
 def test_an_offer_that_is_taken_is_written(offered, terminal):
     result = run("doctor", input="y\n")
     assert result.exit_code == 0, result.output
-    assert tomllib.loads(offered.read_text(encoding="utf-8"))["providers"]["binance"] == {"enabled": False}
+    tables = tomllib.loads(offered.read_text(encoding="utf-8"))["providers"]
+    assert tables == {"binance": {"enabled": False}, "deribit": {"enabled": False, "accept_terms": ""}}
 
 
 def test_an_offer_without_a_terminal_writes_nothing(offered, monkeypatch):

@@ -19,7 +19,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 
@@ -39,6 +39,7 @@ from crypto_quant.instruments import (
 from crypto_quant.licence import Licence
 from crypto_quant.models import Batch, Download, Gap, GapReason, conform, empty_frame
 from crypto_quant.providers._http import Fetched, Http
+from crypto_quant.providers._rows import download, is_text, listed
 
 __all__ = [
     "SPOT_PER_SECOND",
@@ -73,7 +74,6 @@ _CLASSES: Mapping[str, AssetClass | None] = MappingProxyType(
     }
 )
 _STATES = ("normal", "maintenance")  # by the status of the system, 0 and 1
-_NAMED = 10  # symbols of a list that are written out
 # Characters of a number, and its power of ten. No price, size or rate comes near; without the bound, a text such as
 # "1E+99999999" is written out digit by digit and takes all the memory.
 _WIDEST = 40
@@ -146,7 +146,7 @@ class BinanceProvider:
         ]
         frames = [frame for frame in frames if len(frame)]
         if absent:
-            logger.warning("no funding information for perpetuals that have not ended; left out: %s", _listed(absent))
+            logger.warning("no funding information for perpetuals that have not ended; left out: %s", listed(absent))
         rows = conform("instruments", pd.concat(frames)) if frames else empty_frame("instruments")
         return Batch(rows, tuple(gaps), tuple(downloads))
 
@@ -161,7 +161,7 @@ class BinanceProvider:
         payload = fetched.payload if isinstance(fetched.payload, dict) else {}
         code = payload.get("status")
         known = type(code) is int and 0 <= code < len(_STATES)
-        downloads = _download(fetched, int(known))
+        downloads = download(fetched, int(known))
         if not known:
             return Batch(empty_frame("venue_status"), (_gap(fetched, now, "no status of the system"),), downloads)
         row = {
@@ -176,11 +176,6 @@ class BinanceProvider:
         return Batch(conform("venue_status", pd.DataFrame([row])), (), downloads)
 
 
-def _download(fetched: Fetched, rows: int) -> tuple[Download, ...]:
-    """The record of an answer that had a body, with the rows that were taken from it."""
-    return () if fetched.download is None else (replace(fetched.download, rows=rows),)
-
-
 def _gap(fetched: Fetched, now: datetime, wrong: str) -> Gap:
     """Why an answer gave nothing: the reason of the request, or what is wrong with its body."""
     reason: GapReason = fetched.reason or "error"
@@ -192,18 +187,11 @@ def _gap(fetched: Fetched, now: datetime, wrong: str) -> Gap:
     return Gap(now, now, reason, detail)
 
 
-def _listed(symbols: list[str]) -> str:
-    """Symbols as they may be shown; of a long list the first ones and the count of the others."""
-    shown = clean(", ".join(map(repr, symbols[:_NAMED])))
-    more = len(symbols) - _NAMED
-    return f"{shown} and {more} more" if more > 0 else shown
-
-
 def _warn_twice(symbols: Iterable[object]) -> None:
     """One warning for the symbols that an answer has more than once."""
     twice = [name for name, count in Counter(name for name in symbols if isinstance(name, str)).items() if count > 1]
     if twice:
-        logger.warning("listed more than once; the last one wins: %s", _listed(twice))
+        logger.warning("listed more than once; the last one wins: %s", listed(twice))
 
 
 def _schedules(
@@ -217,7 +205,7 @@ def _schedules(
     if not (isinstance(payload, list) and payload):
         gap = _gap(fetched, now, "no funding information")
         gaps.append(replace(gap, reason="empty") if payload == [] else gap)
-        downloads += _download(fetched, 0)
+        downloads += download(fetched, 0)
         return None
     found: dict[str, FundingSchedule | None] = {}
     nameless = 0
@@ -228,7 +216,7 @@ def _schedules(
             found[symbol] = _schedule(row)
         else:
             nameless += 1
-    downloads += _download(fetched, len(found))
+    downloads += download(fetched, len(found))
     if nameless:
         gaps.append(_gap(fetched, now, f"{nameless} rows name no symbol"))
     return found or None
@@ -257,7 +245,7 @@ def _specs(
     if not (isinstance(entries, list) and entries):
         gap = _gap(fetched, now, "no list of symbols")
         gaps.append(replace(gap, reason="empty") if entries == [] else gap)
-        downloads += _download(fetched, 0)
+        downloads += download(fetched, 0)
         return []
     _warn_twice(entry.get("symbol") for entry in entries if isinstance(entry, dict))
     found: dict[str, InstrumentSpec] = {}
@@ -277,12 +265,12 @@ def _specs(
             if spec is not None:
                 found[spec.instrument_id] = spec
     for why, symbols in unknown.items():
-        logger.warning("%s; left out: %s", why, _listed(symbols))
+        logger.warning("%s; left out: %s", why, listed(symbols))
     if broken:
-        detail = f"{len(broken)} symbols cannot be read and are left out: {_listed(broken)}"
+        detail = f"{len(broken)} symbols cannot be read and are left out: {listed(broken)}"
         logger.warning("%s", detail)
         gaps.append(Gap(now, now, "error", detail))
-    downloads += _download(fetched, len(found))
+    downloads += download(fetched, len(found))
     return list(found.values())
 
 
@@ -411,9 +399,9 @@ def _filters(entry: Mapping[str, Any]) -> Mapping[str, Mapping[str, Any]]:
 
 
 def _text(value: object) -> str:
-    if not (isinstance(value, str) and value and value.isprintable()):
+    if not is_text(value):
         raise ValueError(value)
-    return value
+    return cast("str", value)
 
 
 def _number(value: object) -> Decimal:

@@ -50,6 +50,7 @@ from crypto_quant.config.wizard import (
 from crypto_quant.errors import ConfigError, ConfigMissingError
 from crypto_quant.models import SystemClock
 from crypto_quant.providers.binance import BinanceProvider
+from crypto_quant.providers.deribit import DeribitProvider
 from crypto_quant.providers.registry import schema_for
 
 FIRST_QUESTION = "What do you want to do (study, paper or live)"
@@ -197,11 +198,18 @@ def _write_config(source: Path, *, ask: bool) -> None:
 
 
 def _name_terms(text: str) -> None:
-    """Show the terms of Binance when the file switches it on, as using it counts as agreement (design 7.2)."""
-    if tomllib.loads(text).get("providers", {}).get("binance", {}).get("enabled"):
+    """Show the terms of Binance when the file switches it on, as using it counts as agreement (design 7.2).
+
+    Show those of Deribit while they are not accepted: only the user writes the date.
+    """
+    tables = tomllib.loads(text).get("providers", {})
+    if tables.get("binance", {}).get("enabled"):
         _ui.info("Binance is on in this file. Using its data means accepting its terms; read them:")
         for licence in BinanceProvider.licences.values():
             _ui.info(f"  {licence.terms_url}")
+    if "deribit" in tables and not tables["deribit"].get("accept_terms"):
+        _ui.info("Deribit is off. To use it, read its terms and type the date in [providers.deribit] yourself:")
+        _ui.info(f"  {DeribitProvider.licences['rest'].terms_url}")
 
 
 def _ask_answers() -> Answers:

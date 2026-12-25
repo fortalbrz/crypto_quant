@@ -157,6 +157,7 @@ class HttpLimits:
     rate_limit_tries: int
     max_wait_s: float
     max_hold_s: float
+    clock_warn_s: float
 
     @classmethod
     def of(cls, table: Mapping[str, Any]) -> Self:

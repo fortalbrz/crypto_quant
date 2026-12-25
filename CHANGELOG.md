@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Deribit** (`crypto_quant.providers.deribit`): the option chain and the option trades of BTC and ETH, settled in the coin
+  or in USDC. `[providers.deribit]` ships off; only you type the date on which you accepted the terms. New key
+  `[http] clock_warn_s`.
 - **Binance** (`crypto_quant.providers.binance`), the first provider of real data: instruments of spot and USD-M futures and
   the status of the venue, without a key. `[providers.binance]` ships switched on; `init` shows the terms of the venue.
 - **Package skeleton** (`crypto_quant`, distribution `PyCryptoQuant`): the version, the error hierarchy under

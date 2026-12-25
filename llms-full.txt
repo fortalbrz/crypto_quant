@@ -9,10 +9,10 @@ STATUS, 2026-12-25: MILESTONES M0a AND M0b ARE COMPLETE; M0c IS NEXT.
   What exists: the version, the error classes, the compute backend, the normal distribution functions, the configuration (schema,
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
   `config show | diff | profile`, `doctor`, `providers list | test` and `test providers`; the protocols, the registry, an invented
-  market and the Binance instruments and status of data providers (providers/); the contract suite of data providers (testing/); the time vocabulary and the table schemas (models.py); the dated specifications of instruments
+  market, the Binance instruments and status and the Deribit option chain and trades of data providers (providers/); the contract suite of data providers (testing/); the time vocabulary and the table schemas (models.py); the dated specifications of instruments
   (instruments.py); licences and values that keep their sources (licence.py); the append-only store of the tables (storage.py);
   the record of what was fetched and what is missing (coverage.py); the tooling and the tests.
-  Only Binance instruments and status are fetched, from Python, and no command stores any data; no backtest or order code. No release on PyPI.
+  Only Binance instruments and status and Deribit options (off until the terms are accepted) are fetched, from Python, and no command stores any data; no backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
@@ -35,7 +35,7 @@ src/crypto_quant/ [implemented: skeleton, backend, special functions, configurat
   The version, the error classes, backend.py, special.py and the configuration: schema and validation (config/schema.py), loading
   (config/loader.py), .env (config/secrets.py), the answers of init (config/wizard.py), the repair and the checks of the machine
   (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
-  profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py, registry.py, binance.py and synthetic.py, testing/data.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
+  profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py, registry.py, binance.py, deribit.py and synthetic.py, testing/data.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
   (console output) and providers/_http.py (the HTTP client of the providers: every failed request is a reason, never an exception) with providers/_limit.py (the deadline of a try, kept by the TLS socket).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
@@ -383,11 +383,11 @@ Protocols, all runtime_checkable (isinstance looks at names only); each method r
   [planned] QuoteSource.quote(base, quote) -> Quote (live only, not stored), LiquidationStream.liquidations(specs) -> Iterator[Batch]
 Probe(start, end, interval, spec, asset_id, series_id, open_interest_interval)    frozen; None: the provider has none
 HttpLimits(requests_per_second, connect_timeout_s, read_timeout_s, request_max_s, max_body_mb, retries, backoff_s, rate_limit_wait_s,
-  rate_limit_tries, max_wait_s, max_hold_s)    frozen; no default: the values of [http]. HttpLimits.of(settings.table("http")). The pace
+  rate_limit_tries, max_wait_s, max_hold_s, clock_warn_s)    frozen; no default: the values of [http]. HttpLimits.of(settings.table("http")). The pace
   is that to one provider: two hosts of one share it or are asked one after the other. A longer wait of a venue than max_wait_s is a gap
   at once, and is held for all calls for max_hold_s at most
 ProviderEntry(factory(table, env, limits), licences, needs_terms, tables, keys, probe, network=True)    frozen
-providers() -> Mapping[name, ProviderEntry]     built in (synthetic, binance) and entry points of group "crypto_quant.providers"; a plugin
+providers() -> Mapping[name, ProviderEntry]     built in (synthetic, binance, deribit) and entry points of group "crypto_quant.providers"; a plugin
   that fails to load, is no ProviderEntry, takes a taken name or is named "*" is skipped with a warning
 build(name, settings, entries=None, *, today=None) -> Source    loads only the plugin of that name. A provider with network, terms
   or keys needs [providers.<name>], enabled = true, with needs_terms a date YYYY-MM-DD in accept_terms, not after today (typed by
@@ -431,7 +431,26 @@ BinanceProvider(spot: Http, futures: Http)     name "binance"; InstrumentSource,
   maintenance_tiers empty; fees standard.
   .status(): venue_status item "system", state "normal" | "maintenance", else no row and a gap.
 
-# --- providers (providers/) --- [planned: deribit M0c; others M1; databento, tardis M3b; bitstamp, chainlink M5b]
+# --- Deribit (providers/deribit.py) --- [implemented: option chain and option trades; other data planned: M1]
+DeribitProvider(http: Http, history: Http)     name "deribit"; OptionChainSource, TradeSource; source deribit:rest. Built by the
+  registry only with [providers.deribit] enabled = true and accept_terms = a date the user typed (off as shipped), one private client
+  per host (www, history), no key, PER_SECOND = 5 each. licences "rest": local, automated, nothing else, retention unknown.
+  .settling_in(("coin",) | ("usdc",) | both) -> DeribitProvider     same clients; empty or unknown: ValueError. Built with both.
+  .option_chain("BTC" | "ETH")  option_quotes, pit seen, both halves (currency=<coin>, currency=USDC), index asked once. price_unit
+    coin or USDC; mark_iv fraction; zero or missing bid, ask, mark_iv: NaN; no bid_iv, ask_iv or greeks; oi_base coins, 8 h old.
+    A failed or empty half is a gap whose detail names it (BTC, BTC_USDC); index failure: index_price NaN and a gap.
+  .trades("BTC" | "ETH" | "BTC_USDC" | "ETH_USDC", start, end)  trades, pit rule, qty_base = raw_qty = amount (coins), available_at =
+    period_end + 8 h for a block trade. Another scope: DataNotFoundError. A window starting over 24 h ago is read on the history host,
+    pages of 1000 from the last stamp, rows told apart by trade_id. Stopped pages: gap from the last stamp to end. No trade at all:
+    gap "empty". History gone (404, 410, method switched off, or unknown host while www answers): gap "retired" for the part older
+    than 24 h, the rest from www. Unreadable row: left out and a gap; unknown name: left out and warned; other coins: silent.
+    Warns once when the clock of the venue differs from ours by more than [http] clock_warn_s.
+  Open: whether the history host answers for currency=USDC, and from which day.
+parse_option(name) -> OptionName     "BTC-5JAN27-100000-C" or "BTC_USDC-..."; else SchemaError
+OptionName(coin, expiry, strike, option_type, settlement)     named tuple; expiry 08:00 UTC; settlement "coin" | "usdc"
+  Live test: pytest -m live tests/test_deribit_live.py, with CRYPTO_QUANT_TEST_CONFIG naming a file in which the terms are accepted.
+
+# --- providers (providers/) --- [planned: others M1; databento, tardis M3b; bitstamp, chainlink M5b]
 They fetch from venues and public sources (design 7.2).
 
 # --- contract suite of data providers (testing/data.py) --- [implemented]
@@ -566,8 +585,9 @@ Keys of this release [implemented]:
   (root)      config_version mode
   [paths]     store extra_stores
   [compute]   device n_jobs seed
-  [http]      requests_per_second connect_timeout_s read_timeout_s request_max_s max_body_mb retries backoff_s rate_limit_wait_s rate_limit_tries max_wait_s max_hold_s
+  [http]      requests_per_second connect_timeout_s read_timeout_s request_max_s max_body_mb retries backoff_s rate_limit_wait_s rate_limit_tries max_wait_s max_hold_s clock_warn_s
   [providers.binance] enabled
+  [providers.deribit] enabled accept_terms
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
 Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
   table of a later release is an unknown key, so an error: start from `init`, never from this list.
@@ -576,7 +596,7 @@ Tables named after something that can be added may be absent; every other table 
 All tables as designed [planned: with each milestone]:
   config_version, mode = "paper" | "demo" | "live"
   [paths] store journal state extra_stores                 [compute] device n_jobs seed
-  [http] the keys listed above, clock_warn_s
+  [http] the keys listed above
   [data] bars funding options macro usdc_usd usdc_usd_sources
   [providers.<name>] enabled accept_terms api_key_env max_cost_usd
   [recorder] items option_assets option_settlements ("coin" and "usdc" as shipped; from M0c) min_free_gb heartbeat_url_env
