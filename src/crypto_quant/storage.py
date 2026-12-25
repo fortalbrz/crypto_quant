@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from functools import partial
+from itertools import takewhile
 from pathlib import Path
 
 import numpy as np
@@ -268,12 +269,18 @@ class Store:
         return found
 
     def _report(self, skipped: list[Path]) -> None:
-        """Warn once about each folder that holds ``.parquet`` files which no read looks at."""
+        """Warn once for each folder about ``.parquet`` files which no read looks at.
+
+        A skipped folder is named. Of files that lie loose in a folder that is read, one file is named: its folder can
+        hold sound months too.
+        """
         for path in skipped:
-            folder = path if path.is_dir() else path.parent
-            if folder not in self._named and (folder != path or any(path.rglob("*.parquet"))):
+            loose = not path.is_dir()
+            folder = path.parent if loose else path
+            if folder not in self._named and (loose or any(path.rglob("*.parquet"))):
                 self._named.add(folder)
-                logger.warning("not read, the folder does not fit the layout of the store: %s: move its files", folder)
+                what = "the file is not where the store looks" if loose else "the folder does not fit the layout"
+                logger.warning("not read, %s: %s: move what belongs to the store", what, path)
 
     def _load(self, path: Path, schema: TableSchema, columns: list[str]) -> pa.Table | None:
         """The columns of one file, or None for a file whose content is damaged or does not fit the table."""
@@ -307,11 +314,13 @@ class Store:
                 if len(held.names) != len(schema.columns) or {f.name: f.type for f in held} != dict(schema.columns):
                     raise _UnfitError("its columns are not those of the table")
                 if self._verified.get(path) == mark or len(columns) == len(schema.columns):
-                    part = file.read(columns=columns, use_threads=False).replace_schema_metadata(None).select(columns)
+                    read = file.read(columns=columns, use_threads=False)
+                    chunks = {name: read.column(name).chunks for name in columns}
                 else:  # decode every column to find damage, in batches so that only the asked ones are held
-                    batches = file.iter_batches(use_threads=False)
-                    wanted = pa.schema([(name, schema.columns[name]) for name in columns])
-                    part = pa.Table.from_batches([batch.select(columns) for batch in batches], schema=wanted)
+                    batches = [batch.select(columns) for batch in file.iter_batches(use_threads=False)]
+                    chunks = {name: [batch.column(name) for batch in batches] for name in columns}
+                # One schema for every file: what a file says beyond names and types must not stop the joining.
+                part = pa.table({name: pa.chunked_array(chunks[name], type=schema.columns[name]) for name in columns})
                 # A damaged row count in the footer gives fewer rows without any other sign.
                 if part.num_rows != file.metadata.num_rows:
                     raise _UnfitError("it gives another number of rows than it says it holds")
@@ -349,12 +358,8 @@ def _to_sync(folder: Path) -> set[Path]:
     The whole chain up to the root, because another writer may have made a folder and not synced it yet, and the
     parent of every level that does not exist yet.
     """
-    found = {folder, *folder.parents[:3]}
-    for level in (folder, *folder.parents):
-        if level.exists():
-            break
-        found.add(level.parent)
-    return found
+    missing = takewhile(lambda level: not level.exists(), (folder, *folder.parents))
+    return {folder, *folder.parents[:3], *(level.parent for level in missing)}
 
 
 def _sync_folder(folder: Path) -> None:

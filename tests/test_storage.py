@@ -586,8 +586,28 @@ def test_a_skipped_folder_with_parquet_files_is_named_once(store, bars, caplog):
     found = warnings_of(caplog)
     assert len(found) == len(odd)
     for folder in odd:
-        assert sum(f"{table / folder}:" in line for line in found) == 1
+        named = table / folder / "x.parquet" if folder == "venue=okx" else table / folder
+        assert sum(f"{named}:" in line for line in found) == 1
     assert not [line for line in found if "other" in line]
+
+
+def test_a_file_out_of_place_is_named_and_not_its_folder(store, bars, caplog):
+    store.append("bars", bars)
+    stray = store.root / "bars" / "venue=binance" / "x.parquet"
+    stray.write_bytes(b"junk")
+    stray.with_name("y.parquet").write_bytes(b"junk")
+    for _ in range(2):
+        assert len(store.read("bars")) == len(bars)
+    (line,) = warnings_of(caplog)  # once for the folder
+    assert str(stray) in line or str(stray.with_name("y.parquet")) in line
+
+
+def test_a_plain_file_with_a_name_of_the_layout_hides_nothing(store, bars, caplog):
+    store.append("bars", bars)
+    for name in ("venue=okx", "venue=binance/month=2025-01", "venue=binance/notes.txt"):
+        (store.root / "bars" / name).write_bytes(b"junk")
+    pd.testing.assert_frame_equal(store.read("bars"), conform("bars", bars))
+    assert not caplog.records
 
 
 def test_a_folder_that_is_gone_after_the_listing_is_an_error(store, bars, monkeypatch):
@@ -823,6 +843,16 @@ def test_damage_that_keeps_size_and_time_counts_for_every_read_once_seen(store, 
     assert store.read("bars").empty
     assert store.read("bars", columns=["close"]).empty
     assert store.unreadable() == (path,)
+
+
+@pytest.mark.parametrize("columns", [None, ["close"]], ids=["every column", "one column"])
+def test_a_file_whose_fields_take_no_missing_value_fits_the_table(store, bars, columns):
+    (january, _) = store.append("bars", bars)
+    table = pq.ParquetFile(january).read()
+    pq.write_table(table.cast(pa.schema([field.with_nullable(False) for field in table.schema])), january)
+    expected = conform("bars", bars)
+    pd.testing.assert_frame_equal(store.read("bars", columns=columns), expected[columns or list(expected.columns)])
+    assert store.unreadable() == ()
 
 
 def test_unreadable_files_are_sorted(store, bars):
