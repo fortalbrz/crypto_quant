@@ -1888,7 +1888,7 @@ Third round, 2026-12-25. "Changes" are those of this document that a spec lists;
 | Six guards | `price_collar`, `reference_max_age_s`, `clock_warn_ms`, `clock_block_ms`, `clock_max_age_min`, `peer_max_age_s`: stricter allowed, looser refused (13.1) |
 | OKX as a source | public data, by name only, off until the date is typed; off for good if its terms forbid automated access (7.2) |
 | Additions from the plans of M3a and M4 | the options of 13.4, the module `premium.py` (5.1), the optional table `[fees.<venue>]` (13.1) |
-| Difference to the simulation | halts in live, only alerts in paper and demo (10) |
+| Difference to the simulation | halts in live, only alerts in the paper run of M4 (the same for demo is a default, 10) |
 | Strategy of the 14 days of M4 | `trend` (17) |
 | Hyperliquid | the package may read an agent key under the seven conditions of the spec of M5c, with a new wallet that holds only the money of that run; the author makes the real deposit that the testnet asks for when that part is finished |
 | Deribit | one sub-account per run in place of isolated margin |
