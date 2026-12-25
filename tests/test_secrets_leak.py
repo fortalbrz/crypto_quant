@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import html
+import itertools
 import json
 import logging
 import os
@@ -712,6 +713,12 @@ def test_each_line_of_a_key_is_a_value():
         "WALLET_MNEMONIC",
         "PRIVATE",
         "BASIC_AUTH",
+        "API_KEYS",
+        "TOKENS",
+        "API_KEY2",
+        "BINANCE_KEY1",
+        "KEYS2_OLD",
+        "DB_PASSWORDS",
     ],
 )
 def test_a_variable_with_the_name_of_a_secret_is_known_from_the_start(name):
@@ -721,7 +728,7 @@ def test_a_variable_with_the_name_of_a_secret_is_known_from_the_start(name):
     assert "481516" not in repr(env)
 
 
-@pytest.mark.parametrize("name", ["KEYBOARD_LAYOUT", "AUTHOR", "TOKENIZER", "HOME", "SECRETARY"])
+@pytest.mark.parametrize("name", ["KEYBOARD_LAYOUT", "AUTHOR", "TOKENIZER", "HOME", "SECRETARY", "KEYSTONE", "KEY1ST"])
 def test_a_variable_with_another_name_is_not_known_unasked(name):
     env = Env({name: "env-value-481516"}, {})
     assert env.redact("got env-value-481516") == "got env-value-481516"
@@ -825,6 +832,10 @@ def test_a_cell_that_holds_json_in_json_shows_no_key(cell, flags, empty_folder, 
         ("token481516ab", "no file C:\\keys\\token481516ab"),
         ("nd'ab481516", "no file C:\\keys\\nd\\'ab481516"),
         ("ab12cd34ef", "done 100%ab12cd34ef"),
+        ("ab12cd34ef", "done 100%%61%62%31%32%63%64%33%34%65%66"),
+        ("ab&amp;cd\\x41481516", "%2561b%26amp%3Bcd%5Cx41481516"),
+        ("abc de fgh ij", "'abc de '\n  'fgh ij"),
+        ("abc de fgh ij", "'abc de '\\n  'fgh ij"),
         ("ab\\ncd481516", "ab%5Cncd481516"),
         ("ab\\u00e9cd481516", "ab%255Cu00e9cd481516"),
         ("ab&cd481516", "ab%26amp%3Bcd481516"),
@@ -837,11 +848,13 @@ def test_a_cell_that_holds_json_in_json_shows_no_key(cell, flags, empty_folder, 
         ("\u043f\u0430\u0440\u043e\u043b\u044c", quote(quote("\u043f\u0430\u0440\u043e\u043b\u044c"))),
         ("ab\\c?d", "ab\\\\\\\\c%3Fd"),
         ("?#@/:%", "%3F%23%40%2F%3A%25"),
+        ("=}&[%,", "%3D%7D%26%5B%25%2C"),
     ],
 )
 def test_a_value_is_found_whatever_was_escaped_around_it_and_in_it(value, text):
     said = clean_text(text, Env({}, {"KEY": value}))
     assert said.endswith("***"), said
+    assert "abc" not in said
     assert "481516" not in said
 
 
@@ -937,7 +950,7 @@ def test_a_filter_that_fails_hides_the_message(flags, empty_folder, monkeypatch,
         raise ValueError(f"cannot read {text}")
 
     installed(empty_folder, monkeypatch, f"MY_KEY={SECRET}\n", lambda key: f"the key {key}")
-    monkeypatch.setattr(_redact, "_read", failing)
+    monkeypatch.setattr(_redact, "_rounds", failing)
     result = run("providers", "test", "bad", *flags)
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
@@ -963,8 +976,8 @@ def test_what_follows_a_quoted_url_stays(flags, empty_folder, monkeypatch):
 
 QUOTED = {
     "a list": (
-        "['https://a.example/x?k=1','https://me:pw@b.example/y']",
-        "['https://a.example/x','https://b.example/y']",
+        "['https://a.example/x?k=1', 'https://me:pw@b.example/y']",
+        "['https://a.example/x', 'https://b.example/y']",
     ),
     "brackets": ("open('https://a.example/x?k=1')", "open('https://a.example/x')"),
     "a blank": ("GET 'https://a.example/x?k=1' failed", "GET 'https://a.example/x' failed"),
@@ -972,6 +985,10 @@ QUOTED = {
     "a quote inside": ("GET 'https://a.example/x?k=it's&n=1' failed", "GET 'https://a.example/x' failed"),
     "no quote before": ("GET https://a.example/x?k='a','b' failed", "GET https://a.example/x failed"),
     "a password": ("GET 'https://me:pa':Ss48@a.example/x' failed", "GET 'https://a.example/x' failed"),
+    "an address after it": (
+        "['https://a.invalid/x','mail me@b.invalid']",
+        "['https://a.invalid/x','mail me@b.invalid']",
+    ),
     "slashes escaped": ('{"u":"https:\\/\\/me:pw@a.example\\/x?k=1"}', '{"u":"https:\\/\\/a.example\\/x"}'),
 }
 
@@ -981,6 +998,24 @@ def test_where_a_url_ends(text, expected):
     assert clean_text(text) == expected
 
 
+HIDDEN_HOST, SHOWN_HOST = "GET 'https://*** failed", "GET 'https://a.example/x' failed"
+
+
+@pytest.mark.parametrize(
+    ("user", "expected"),
+    [
+        ("me:p/a',Ss48", SHOWN_HOST),
+        ("me:p?a',Ss48", HIDDEN_HOST),
+        ("me:p#a',Ss48", HIDDEN_HOST),
+        ("me:pa',S/s48", SHOWN_HOST),
+        ("me:p/a')S/s48", SHOWN_HOST),
+        ("Ab12',Ss48", SHOWN_HOST),
+    ],
+)
+def test_a_quote_before_an_at_does_not_end_a_url(user, expected):
+    assert clean_text(f"GET 'https://{user}@a.example/x' failed") == expected
+
+
 def test_a_value_that_crosses_the_quote_goes_whole_and_so_does_the_query():
     env = Env({}, {"KEY": "AB12',CD34"})
     said = clean_text("{'url':'https://a.invalid/x?t=Zz481516&k=AB12',CD34&n=Yy481516','status':429}", env)
@@ -988,3 +1023,71 @@ def test_a_value_that_crosses_the_quote_goes_whole_and_so_does_the_query():
     assert "'status':429}" in said
     for part in ("481516", "AB12", "CD34"):
         assert part not in said, said
+
+
+# What of a value shows alone: each URL and each key of a list, the parts of a URL whatever they hold, the lines of a key.
+
+NODES = (
+    "wss://a.example/v3/Qa4815162342zx,https://b.example:8545/v2/Wb4815162342cv\thttps://me:Er4815162342df@c.example/x"
+)
+PASSWORD_URL = "https://user4815162342:Pa?ss#4815162342/w@node.example/v3/Key4815162342#Frag&4815162342?ment"
+KEY_LINE = "MIIinvented4815162342abc"
+IN_ONE_LINE = "-----BEGIN PRIVATE KEY-----{0}" + KEY_LINE + "{0}q8Zinvented4815162342de{0}-----END PRIVATE KEY-----{0}"
+SHOWN_ALONE = {
+    "a line break at the end": ("Tk4815162342ab\n", ["Tk4815162342ab"]),
+    "a list of URLs": (NODES, ["Qa4815162342zx", "Wb4815162342cv", "Er4815162342df"]),
+    "a password with marks": (
+        PASSWORD_URL,
+        ["user4815162342", "Pa?ss#4815162342/w", "Key4815162342", "Frag&4815162342?ment", "Pa%3Fss%234815162342%2Fw"],
+    ),
+    "a password like a port": (
+        "https://user4815162342:80?4815162342@node.example",
+        ["user4815162342", "80?4815162342"],
+    ),
+    "a list of keys": ("Ka4815162342,Kb4815162342; Kc4815162342", ["Ka4815162342", "Kb4815162342", "Kc4815162342"]),
+    "a list as JSON": (json.dumps(["Ka4815162342", "Kb4815162342"]), ["Ka4815162342", "Kb4815162342"]),
+    "a key in one line": (IN_ONE_LINE.format("\\n"), [KEY_LINE, "q8Zinvented4815162342de"]),
+    "a key in one line of Windows": (IN_ONE_LINE.format("\\r\\n"), [KEY_LINE, "q8Zinvented4815162342de"]),
+    "a key with blanks": (IN_ONE_LINE.format(" "), [KEY_LINE, "q8Zinvented4815162342de"]),
+}
+
+
+@FLAGS
+@pytest.mark.parametrize(("value", "parts"), SHOWN_ALONE.values(), ids=SHOWN_ALONE)
+def test_what_of_a_value_can_show_alone_is_found(value, parts, flags, empty_folder, monkeypatch):
+    installed(empty_folder, monkeypatch, "", lambda key: f"refused {' and '.join(parts)}.", BAD_KEY=value)
+    result = run("providers", "test", "bad", *flags)
+    assert f"refused {' and '.join(['***'] * len(parts))}." in result.output, result.output
+
+
+@pytest.mark.parametrize("value", [value for value, _ in SHOWN_ALONE.values()], ids=SHOWN_ALONE)
+def test_the_hosts_of_a_value_and_the_frame_of_a_key_stay(value):
+    text = "a.example, b.example:8545, c.example, node.example; -----BEGIN PRIVATE KEY----- is missing"
+    assert clean_text(text, Env({"BAD_KEY": value}, {})) == text
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://node.example:8545/v2/x?mail=me@home.example",
+        "https://node.example/@scope/x",
+        "https://node.example?mail=me@home.example",
+        "https://me:pa?@node.example",
+        "http://localhost:8545/x?t=a:b@c",
+        "http://10.11.12.13:8545/?t=a:b@c",
+    ],
+)
+def test_the_host_of_a_url_with_an_at_elsewhere_stays(value):
+    text = "cannot reach node.example or node.example:8545, localhost:8545, 10.11.12.13:8545"
+    assert clean_text(text, Env({}, {"RPC_URL": value})) == text
+
+
+def test_the_parts_of_a_url_value_leave_no_run():
+    for user, password, segment, asked, mark in itertools.batched(invented(1000), 5, strict=True):
+        parts = (user, password, segment, asked, mark)
+        url = f"https://{quote(user, safe='')}:{password}@node.example/v2/{quote(segment, safe='')}/x"
+        env = Env({}, {"RPC_URL": f"{url}?n=1&key={quote(asked, safe='')}#{quote(mark, safe='')}"})
+        for part in parts:
+            for message in messages(part):
+                nothing_left(part, clean_text(message, env))
+        assert "node.example" in clean_text("cannot reach node.example", env)

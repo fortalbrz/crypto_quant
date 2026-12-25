@@ -1628,24 +1628,28 @@ Runs every check. It never raises for what a check or the source raises: that be
 `AssertionError`; its message says what was asked, what was found and what is expected. An error of the source can name a key in
 a URL, so the message of a check of `data_checks` holds no user, password, query or fragment of any URL, and the failure has no
 chain to the original error, which pytest would print. Where an `@` could end a password or stand in the query, the host
-goes too and the URL shows as `scheme://***`. A URL in quotes `'` ends at the closing quote, so the text after it stays. Of a long
+goes too and the URL shows as `scheme://***`. A URL in quotes `'` ends at the closing quote, so the text after it stays,
+unless an `@` follows before the next blank: then the quote may stand in a password. Of a long
 message only the first 4,000 characters are shown, with a note of how many are missing.
 
 Two rules say what else counts as a value of the `Env`:
 
 - **A value that is a URL** (`scheme://...`) counts with its parts: the user, the password, each segment of the path and each
-  value of the query, as written and percent-decoded, of at least 6 characters. Never the scheme or the host, so a message still
-  says where it failed. A value of several lines, such as a PEM key, counts with each line of at least 6 characters, except its
-  `-----BEGIN ...-----` and `-----END ...-----` lines.
+  value of the query, and the fragment, of at least 6 characters. Never the scheme or the host, so a message still says where it
+  failed. A list counts with each of its items, between blanks, commas, semicolons or quotes `"`, and a value of several lines,
+  such as a PEM key, with each line, also when it stands in one line with a literal `\n` between; its `-----BEGIN ...-----` and
+  `-----END ...-----` lines stay.
 - **A variable of the real environment whose name is that of a secret** is known from the start, asked for or not: a part of the
   name between underscores is or ends in `KEY`, `SECRET`, `TOKEN`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`,
-  `CREDENTIALS`, `MNEMONIC`, `PRIVATE` or `AUTH`, in any case (`API_KEY`, `APIKEY`). The path in a variable such as
-  `SSH_AUTH_SOCK` is hidden too: no value is looked up as a file. A value shorter than 6 characters stays.
+  `MNEMONIC`, `PRIVATE` or `AUTH`, also in the plural and with digits after it, in any case (`API_KEY`, `APIKEY`, `API_KEYS`,
+  `API_KEY2`). The path in a variable such as `SSH_AUTH_SOCK` is hidden too: no value is looked up as a file. A value shorter than
+  6 characters stays.
 
 What the filter cannot do:
 
 - Without an `Env`, as with `data_checks` and `run_checks` in your own tests, a key in the path of a URL is not found, nor what
-  follows a blank in a query that is not percent-encoded.
+  follows a blank in a query that is not percent-encoded, nor, when the URL stands in quotes `'`, what follows a `'` in the query
+  that has one of `, : ; ) ] }` after it.
 - A value of the `Env` shorter than 6 characters is left alone.
 - A secret of the real environment under another name that nobody asked for with `get` is not known.
 - Every other value of `.env` is hidden wherever it stands, also an ordinary word or a host name. A value is found by its letters

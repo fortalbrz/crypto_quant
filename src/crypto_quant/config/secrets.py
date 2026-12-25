@@ -11,7 +11,6 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
-from urllib.parse import unquote, unquote_plus
 
 from dotenv import dotenv_values
 
@@ -27,10 +26,14 @@ __all__ = [
 LIVE_ACCOUNT = "CRYPTO_QUANT_LIVE_ACCOUNT"  # one of the opt-ins for live: only the real environment may set it
 _LOGGER = logging.getLogger(__name__)
 _URL_VALUE = re.compile(r"[a-z][a-z0-9+.-]*://(.*)", re.IGNORECASE | re.DOTALL)
-_ARMOUR = re.compile(r"-----(BEGIN|END) ")  # the first and the last line of a PEM key, which are no secret
-# A word of a secret at the end of a part of a name between underscores, as in API_KEY and APIKEY.
+_HOST = re.compile(r"(localhost|[\w-]+(?:\.[\w-]+)+)(:\d*)?")
+_ARMOUR = re.compile(r"-----(BEGIN|END) [^-]*-----")  # the first and the last line of a PEM key, which are no secret
+_BETWEEN = re.compile(
+    r"""(?:[\s,;"]|\\[rn])+"""
+)  # the items of a list and the lines of a key, also written in one line
+# A word of a secret at the end of a part of a name between underscores, as in API_KEY, APIKEY, API_KEYS and API_KEY2.
 _SECRET_NAME = re.compile(
-    r"(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIALS?|MNEMONIC|PRIVATE|AUTH)(_|$)", re.IGNORECASE
+    r"(KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE|CREDENTIAL|MNEMONIC|PRIVATE|AUTH)S?\d*(_|$)", re.IGNORECASE
 )
 
 
@@ -94,8 +97,7 @@ class Env:
     def _values(self) -> set[str]:
         """What a text of somebody else must not show."""
         named = (value for name, value in self._environ.items() if _SECRET_NAME.search(name))
-        whole = {value.lstrip("=") for value in (*self._file.values(), *self._asked, *named)}  # "=": a padded key
-        return whole.union(*map(_parts, whole))
+        return set().union(*map(_parts, (*self._file.values(), *self._asked, *named)))
 
     def origin(self, name: str) -> Literal["environment", "file"] | None:
         """Say where the value of a variable comes from; None when it is not set or empty."""
@@ -117,19 +119,35 @@ class Env:
 
 
 def _parts(value: str) -> set[str]:
-    """What of a value can show alone: the parts of a URL that may be keys, or the lines of a text of several lines.
+    """A value and what of it can show alone: the items of a list, the lines of a key, and the parts of each URL."""
+    items = set(_BETWEEN.split(_ARMOUR.sub(" ", value)))
+    if value.count("://") == 1:
+        items.add(value)  # one URL, of which a password can hold what stands between the items of a list
+    urls = [url[1] for url in map(_URL_VALUE.match, items) if url]
+    # A line "KEY==" gives the value "=...": the name was a padded key.
+    return {value, value.strip(), value.lstrip("=")}.union(items, *map(_url_parts, urls))
 
-    Never the scheme or the host of a URL: an error has to say where it happened.
-    """
-    url = _URL_VALUE.match(value)
-    if not url:
-        lines = value.splitlines()
-        return {line.strip() for line in lines if not _ARMOUR.match(line.strip())} if len(lines) > 1 else set()
-    head, _, query = url[1].partition("#")[0].partition("?")
-    userinfo, _, address = head.rpartition("@")
-    asked = {pair.partition("=")[2] or pair for pair in query.split("&")}
-    found = {*userinfo.partition(":")[::2], *address.split("/")[1:], *asked}
-    return found | {unquote(part) for part in found} | {unquote_plus(part) for part in asked}
+
+def _url_parts(url: str) -> set[str]:
+    """What of a URL, given without its scheme, may be a key; never the host: an error has to say where it happened."""
+    parts: set[str] = set()
+    hosts: set[str] = set()
+    # A user or a password that is not encoded can hold "/", "?" and "#", and a path or a query can hold "@". So each
+    # "@" that may end the password is tried: the last one before the path, before the query, and of all.
+    for text in (re.split(r"[/?#]", url)[0], re.split(r"[?#]", url)[0], url):
+        at = text.rfind("@")
+        user, _, password = url[: max(at, 0)].partition(":")
+        address, *asked = re.split(r"[?#&]", url[at + 1 :])
+        host, *segments = address.split("/")
+        parts |= {user, password, *segments, *(pair.partition("=")[2] or pair for pair in asked)}
+        parts.add(url[at + 1 :].partition("#")[2])
+        if name := _HOST.fullmatch(host):
+            hosts |= {_plain(name[1]), _plain(host)}
+    return {part for part in parts if _plain(part) not in hosts}
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", text)
 
 
 def read_env(folder: Path, environ: Mapping[str, str]) -> Env:

@@ -1,8 +1,9 @@
 r"""Take what can be a key out of a text of somebody else before it is shown (private).
 
-A text is read in four ways: as it is and decoded, each with all its characters and with its letters and digits only.
-A value is read in the same four ways, and it is found where one of its readings stands in the same reading of the text.
-So it does not matter how often a client escaped the value, nor what became of its signs.
+A text is decoded round by round until nothing is left to decode, and a value is searched in it after each round.
+However often a client escaped a value, after as many rounds it stands there as it is. A value that itself holds what
+looks like an escape is searched decoded too, and each value also by its letters and digits alone, whatever became of
+its signs.
 
 Everything is searched in the text as it is. What is found is removed in one step, so nothing is searched in a text that
 was already changed, and no order of the searches matters.
@@ -22,20 +23,22 @@ _SHOWN = 4000  # characters of a text that are shown at most
 _READ = 2 * _SHOWN  # and read, so that what begins in the part that is shown is found whole
 _PIECE = 250  # a longer value is searched in pieces, which fit in what is read more even if each sign has 16 characters
 _SHORTEST = 6  # a shorter value would take ordinary words out of a text, and is no key
-_LEAST = (_SHORTEST, 4, _SHORTEST, _SHORTEST)  # for each reading; decoded, a value has lost its backslashes
+_LEAST = (4, _SHORTEST)  # with all signs and with letters and digits only; decoded, a value has lost its backslashes
 _ROUNDS = 10  # of decoding; four times JSON is one, each time percent-encoded is one more
 _HIDDEN = "(this message is hidden: it could not be searched for secrets)"
 
 _CODED = re.compile(  # H is a hexadecimal digit
     r"""
-    \\+ (?: x(HH) | u([Dd][89ABab]HH)\\+u([Dd][C-Fc-f]HH) | u(HHHH) | U(000HHHHH|0010HHHH) )?  # after any backslashes
+    \\+ (?: x(HH) | u([Dd][89ABab]HH)\\+u([Dd][C-Fc-f]HH) | u(HHHH) | U(000HHHHH|0010HHHH)
+            | (?P<sign>[nrtbf]) )?  # after any number of backslashes
     | (?P<percent> %[C-Fc-f]H (?: %[89ABab]H ){1,3} | %HH )  # a character of UTF-8, or a byte
     | &(?: \#\d{1,7} | \#xH{1,6} | quot | apos | lt | gt | amp );
     """.replace("H", "[0-9A-Fa-f]"),
     re.VERBOSE,
 )
-# Of an escape such as \n the backslash is dropped and the letter stays, so the sign itself is read as that letter. Then
-# a value that follows a backslash, as in C:\name, keeps its first letter. A blank in a query can be a "+".
+_WRITTEN: dict[str, str] = dict(zip("nrtbf", "\n\r\t\b\f", strict=True))
+# A line break is searched as the "n" of its escape. Then a value that follows a backslash, as in C:\name, keeps its
+# first letter. A blank in a query can be a "+".
 _SIGNS = str.maketrans("\n\r\t\b\f+", "nrtbf ")
 
 # "://", also with escaped slashes, and the quote before its scheme.
@@ -47,7 +50,7 @@ _CLOSING = re.compile(r"'(?=[,:;)\]}]|\Z)")
 
 type _Reading = tuple[str, Sequence[int], Sequence[int]]  # characters, and where each starts and ends in the text
 type _Span = tuple[int, int, bool]  # start, end, whether "***" is written in its place
-type Needles = tuple[frozenset[str], ...]  # what to search in each reading
+type Needles = tuple[frozenset[str], ...]  # what to search with all signs, and with letters and digits only
 
 
 def clean(text: str, env: Env | None = None, *, urls: bool = True) -> str:
@@ -76,24 +79,21 @@ def needles(values: Iterable[str]) -> Needles:
     """What to search for these values; made once for many texts."""
     found: tuple[set[str], ...] = tuple(set() for _ in _LEAST)
     for value in values:
-        if len(value) >= _SHORTEST:
-            for (needle, _, _), least, known in zip(_readings(value), _LEAST, found, strict=True):
+        if len(value) < _SHORTEST:
+            continue
+        as_it_is, *decoded = _rounds(value)
+        for reading in (as_it_is, *decoded[-1:]):
+            for (needle, _, _), least, known in zip(_both(reading), _LEAST, found, strict=True):
                 if len(needle) >= least:
                     known.add(needle[-_PIECE:])
                     known.update(needle[at : at + _PIECE] for at in range(0, len(needle) - _PIECE, _PIECE))
     return tuple(map(frozenset, found))
 
 
-def _readings(text: str) -> tuple[_Reading, ...]:
-    """A text as it is and decoded, then the letters and digits of both."""
-    as_it_is = text, range(len(text)), range(1, len(text) + 1)
-    both = as_it_is, _read(text)
-    return *both, *map(_letters, both)
-
-
-def _read(text: str) -> _Reading:
-    """Decode a text until nothing is left to decode. Each character keeps the place of the escape that it came from."""
+def _rounds(text: str) -> Iterator[_Reading]:
+    """A text as it is and after each round of decoding. A character keeps the place of the escape that it came from."""
     starts, ends = list(range(len(text))), list(range(1, len(text) + 1))
+    yield text, starts, ends
     for _ in range(_ROUNDS):
         parts: list[str] = []
         first: list[int] = []
@@ -107,14 +107,16 @@ def _read(text: str) -> _Reading:
             last += ends[at:start] + [ends[end - 1]] * len(sign)
             at = end
         if not at:
-            break
+            return
         text = "".join([*parts, text[at:]])
         starts, ends = first + starts[at:], last + ends[at:]
-    return text.translate(_SIGNS), starts, ends
+        yield text, starts, ends
 
 
 def _decoded(found: re.Match[str]) -> str:
-    """What an escape stands for; nothing for backslashes without a number after them."""
+    """What an escape stands for; nothing for backslashes that stand before another sign."""
+    if found["sign"]:
+        return _WRITTEN[found["sign"]]
     if found["percent"]:
         return bytes.fromhex(found["percent"].replace("%", "")).decode("utf-8", "replace")
     if found[0].startswith("&"):
@@ -123,19 +125,22 @@ def _decoded(found: re.Match[str]) -> str:
     return signs.encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass")  # JSON writes an emoji as two
 
 
-def _letters(reading: _Reading) -> _Reading:
+def _both(reading: _Reading) -> tuple[_Reading, _Reading]:
+    """A reading with all its signs, and with its ASCII letters and digits only."""
     text, starts, ends = reading
     kept = [at for at, sign in enumerate(text) if sign.isascii() and sign.isalnum()]
-    return "".join(text[at] for at in kept), [starts[at] for at in kept], [ends[at] for at in kept]
+    letters = "".join(text[at] for at in kept)
+    return (text.translate(_SIGNS), starts, ends), (letters, [starts[at] for at in kept], [ends[at] for at in kept])
 
 
 def _value_spans(text: str, known: Needles) -> Iterator[_Span]:
-    for (letters, starts, ends), wanted in zip(_readings(text), known, strict=True):
-        for needle in wanted:
-            at = letters.find(needle)
-            while at >= 0:
-                yield starts[at], ends[at + len(needle) - 1], True
-                at = letters.find(needle, at + 1)  # occurrences that overlap are found too
+    for reading in _rounds(text):
+        for (signs, starts, ends), wanted in zip(_both(reading), known, strict=True):
+            for needle in wanted:
+                at = signs.find(needle)
+                while at >= 0:
+                    yield starts[at], ends[at + len(needle) - 1], True
+                    at = signs.find(needle, at + 1)  # occurrences that overlap are found too
 
 
 def _without(text: str, spans: Iterable[_Span]) -> str:
@@ -180,12 +185,9 @@ def _end(text: str, start: int, *, quoted: bool) -> int:
     stop = _STOP.search(text, start)
     end = stop.start() if stop else len(text)
     closing = _CLOSING.search(text, start, end) if quoted else None
-    if not closing:
-        return end
-    inside, after = text[start : closing.start()], text[closing.end() : end]
-    if ":" in inside and _first(inside, r"[/?#]") == len(inside) and "@" in after.partition("/")[0]:
-        return end  # the quote stands in a password
-    return closing.start()
+    if closing and "@" not in text[closing.end() : end]:  # else the quote may stand in a password
+        return closing.start()
+    return end
 
 
 def _first(text: str, signs: str) -> int:
