@@ -426,8 +426,9 @@ BinanceProvider(spot: Http, futures: Http)     name "binance"; InstrumentSource,
   TRADIFI_PERPETUAL -> perp, CURRENT_QUARTER and NEXT_QUARTER -> future. Class by underlyingType; COIN by the asset map. valid_to =
   deliveryDate for DELIVERING, DELIVERED, SETTLING, CLOSE and a delivered future. asset_id = baseAsset as written (1000SHIB stays).
   Silent: PENDING_TRADING, spot BREAK. Warned and left out: unknown status, contractType or underlyingType, a symbol no id holds.
-  A symbol that cannot be read: warned, left out, a gap. fundingInfo failed: perpetuals left out, a gap. Trading perpetual without
-  a row: schedule None, warning. maintenance_tiers empty; fees standard.
+  A symbol that cannot be read: warned, left out, a gap. fundingInfo failed: perpetuals left out, a gap (also for a row that names
+  no symbol). A perpetual without a row: left out, warned, no gap, until deliveryDate has passed; then kept, schedule None, ended.
+  maintenance_tiers empty; fees standard.
   .status(): venue_status item "system", state "normal" | "maintenance", else no row and a gap.
 
 # --- providers (providers/) --- [planned: deribit M0c; others M1; databento, tardis M3b; bitstamp, chainlink M5b]

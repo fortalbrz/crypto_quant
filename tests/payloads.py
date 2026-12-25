@@ -19,6 +19,11 @@ START = datetime(2026, 1, 5, 12, tzinfo=UTC)
 LISTED = 1_700_000_000_000  # ms: 2023-11-14
 EXPIRY = 1_900_000_000_000  # ms: 2030-03-17
 NEVER = 4_133_404_800_000  # ms: the year 2100, which a perpetual has as its delivery date
+SPOT_HOST, FUTURES_HOST = "api.binance.com", "fapi.binance.com"
+SPOT_PATH = f"{SPOT_HOST}/api/v3/exchangeInfo"
+FUTURES_PATH = f"{FUTURES_HOST}/fapi/v1/exchangeInfo"
+FUNDING_PATH = f"{FUTURES_HOST}/fapi/v1/fundingInfo"
+STATE_PATH = f"{SPOT_HOST}/sapi/v1/system/status"
 
 
 class Clock:
@@ -36,16 +41,17 @@ class Clock:
 
 
 class Script(BaseAdapter):
-    """Answers each path with its status and JSON body."""
+    """Answers each host and path with its status and JSON body."""
 
-    def __init__(self, answers: Mapping[str, tuple[int, Any]]) -> None:
+    def __init__(self, answers: Mapping[str, tuple[int, Any]], asked: list[str]) -> None:
         super().__init__()
-        self.answers, self.asked = dict(answers), []
+        self.answers, self.asked = dict(answers), asked
 
     def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
-        path = urllib3.util.parse_url(request.url).path or ""
-        self.asked.append(path)
-        status, body = self.answers[path]
+        url = urllib3.util.parse_url(request.url)
+        where = f"{url.host}{url.path}"
+        self.asked.append(where)
+        status, body = self.answers[where]
         raw = urllib3.HTTPResponse(
             body=io.BytesIO(json.dumps(body).encode()), status=status, preload_content=False, decode_content=False
         )
@@ -55,10 +61,10 @@ class Script(BaseAdapter):
         pass
 
 
-def session(answers: Mapping[str, tuple[int, Any]]) -> requests.Session:
-    """A session that sends nothing."""
+def session(answers: Mapping[str, tuple[int, Any]], host: str, asked: list[str]) -> requests.Session:
+    """A session that sends nothing and has the answers of one host only; ``asked`` gets what is asked of it."""
     made = requests.Session()
-    made.mount("https://", Script(answers))
+    made.mount("https://", Script({where: found for where, found in answers.items() if where.startswith(host)}, asked))
     return made
 
 
@@ -70,7 +76,7 @@ def spot_symbol(symbol: str = "AAAUSDT", base: str = "AAA", status: str = "TRADI
         "quoteAsset": "USDT",
         "filters": [
             {"filterType": "PRICE_FILTER", "tickSize": tick},
-            {"filterType": "LOT_SIZE", "minQty": "0.00100000", "stepSize": "0.00100000"},
+            {"filterType": "LOT_SIZE", "minQty": "0.00200000", "stepSize": "0.00100000"},
             {"filterType": "NOTIONAL", "minNotional": "7.00000000"},
         ],
     }
@@ -94,10 +100,10 @@ def futures_symbol(
         "deliveryDate": delivery,
         "baseAsset": base,
         "quoteAsset": "USDT",
-        "marginAsset": "USDT",
+        "marginAsset": "BNFCR",
         "filters": [
             {"filterType": "PRICE_FILTER", "tickSize": "0.0010"},
-            {"filterType": "LOT_SIZE", "minQty": "0.1", "stepSize": "0.1"},
+            {"filterType": "LOT_SIZE", "minQty": "0.3", "stepSize": "0.1"},
             {"filterType": "MIN_NOTIONAL", "notional": "6"},
         ],
     }
@@ -127,10 +133,5 @@ def answers(
         "state": (200, {"status": status, "msg": "normal" if status == 0 else "system maintenance"}),
     }
     made.update(paths)
-    where = {
-        "spot": "/api/v3/exchangeInfo",
-        "futures": "/fapi/v1/exchangeInfo",
-        "funding": "/fapi/v1/fundingInfo",
-        "state": "/sapi/v1/system/status",
-    }
+    where = {"spot": SPOT_PATH, "futures": FUTURES_PATH, "funding": FUNDING_PATH, "state": STATE_PATH}
     return {where[name]: answer for name, answer in made.items()}

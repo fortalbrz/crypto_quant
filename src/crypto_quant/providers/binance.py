@@ -4,9 +4,10 @@ Spot and USD-M futures, each with its own HTTP client, asked one after the other
 pair in a break and a symbol that is not trading yet are left out, so that ``changes`` leaves what is stored as it is.
 
 A symbol with a type or a state that nobody here knows is left out with a warning. One that cannot be read is left out
-and is also a gap. Without the funding information the perpetuals are left out, since a missing schedule would be
-stored as a change. ``maintenance_tiers`` is empty, as the venue gives them only to a key, and the fees are the
-standard ones of ``instruments.toml``. ``asset_id`` is the base asset as the venue writes it.
+and is also a gap. A missing funding schedule would be stored as a change, so without the funding information the
+perpetuals are left out, with a gap, and so is one perpetual that the information misses while it has not ended, with a
+warning only. ``maintenance_tiers`` is empty, as the venue gives them only to a key, and the fees are the standard ones
+of ``instruments.toml``. ``asset_id`` is the base asset as the venue writes it.
 """
 
 from __future__ import annotations
@@ -72,6 +73,9 @@ _CLASSES: Mapping[str, AssetClass | None] = MappingProxyType(
 )
 _STATES = ("normal", "maintenance")  # by the status of the system, 0 and 1
 _NAMED = 10  # symbols of a list that are written out
+# Characters of a number, and its power of ten. No price, size or rate comes near; without the bound, a text such as
+# "1E+99999999" is written out digit by digit and takes all the memory.
+_WIDEST = 40
 
 
 class BinanceProvider:
@@ -116,7 +120,8 @@ class BinanceProvider:
 
         Returns:
             The rows of the table ``instruments``, seen now. ``valid_from`` of a contract is its listing date at the
-            venue, that of a spot pair the time of this snapshot.
+            venue, that of a spot pair the time of this snapshot. A perpetual that the funding information misses has
+            no row until it has ended by our clock.
         """
         spot = self._spot.get_json(_SPOT)
         futures = self._futures.get_json(_FUTURES)
@@ -126,17 +131,21 @@ class BinanceProvider:
         downloads: list[Download] = []
         schedules = None if funding is None else _schedules(funding, now, gaps, downloads)
 
+        absent: list[str] = []
+
         def pair(entry: Mapping[str, Any]) -> InstrumentSpec | None:
             return _pair(entry, now)
 
         def contract(entry: Mapping[str, Any]) -> InstrumentSpec | None:
-            return _contract(entry, now, schedules)
+            return _contract(entry, now, schedules, absent)
 
         frames = [
             to_rows(_specs(fetched, read, now, gaps, downloads), source=_SOURCE, basis=basis, now=now)
             for fetched, read, basis in ((spot, pair, "first_seen"), (futures, contract, "venue"))
         ]
         frames = [frame for frame in frames if len(frame)]
+        if absent:
+            logger.warning("no funding information for perpetuals that have not ended; left out: %s", _listed(absent))
         rows = conform("instruments", pd.concat(frames)) if frames else empty_frame("instruments")
         return Batch(rows, tuple(gaps), tuple(downloads))
 
@@ -192,7 +201,10 @@ def _listed(symbols: list[str]) -> str:
 def _schedules(
     fetched: Fetched, now: datetime, gaps: list[Gap], downloads: list[Download]
 ) -> Mapping[str, FundingSchedule | None] | None:
-    """The funding schedule of each symbol; None for one that cannot be read, and for all when the answer gives none."""
+    """The funding schedule of each symbol, None for one that cannot be read.
+
+    None for all when the answer names no symbol: then a gap says so, as it does for single rows without one.
+    """
     payload = fetched.payload
     if not (isinstance(payload, list) and payload):
         gap = _gap(fetched, now, "no funding information")
@@ -200,13 +212,17 @@ def _schedules(
         downloads += _download(fetched, 0)
         return None
     found: dict[str, FundingSchedule | None] = {}
+    nameless = 0
     for row in payload:
         symbol = row.get("symbol") if isinstance(row, dict) else None
-        if not isinstance(symbol, str):
-            continue
-        found[symbol] = _schedule(row)
+        if isinstance(symbol, str) and symbol:
+            found[symbol] = _schedule(row)
+        else:
+            nameless += 1
     downloads += _download(fetched, len(found))
-    return found
+    if nameless:
+        gaps.append(_gap(fetched, now, f"{nameless} rows name no symbol"))
+    return found or None
 
 
 def _schedule(row: Mapping[str, Any]) -> FundingSchedule | None:
@@ -298,9 +314,15 @@ def _pair(entry: Mapping[str, Any], now: datetime) -> InstrumentSpec | None:
 
 
 def _contract(
-    entry: Mapping[str, Any], now: datetime, schedules: Mapping[str, FundingSchedule | None] | None
+    entry: Mapping[str, Any],
+    now: datetime,
+    schedules: Mapping[str, FundingSchedule | None] | None,
+    absent: list[str],
 ) -> InstrumentSpec | None:
-    """A contract of USD-M futures; None for one that does not trade yet, and for a perpetual without funding."""
+    """A contract of USD-M futures; None for one that does not trade yet, and for a perpetual without funding.
+
+    A perpetual that the funding information misses and that has not been delivered is added to ``absent``.
+    """
     status = entry["status"]
     if status in _NOT_YET:
         return None
@@ -321,8 +343,11 @@ def _contract(
             schedule = schedules[symbol]
             if schedule is None:
                 raise ValueError("its funding information cannot be read")
-        elif status == "TRADING":
-            logger.warning("%s trades and has no funding information; its schedule is unknown", _listed([symbol]))
+        elif delivery > now:
+            absent.append(symbol)
+            return None
+        else:
+            ended = True  # the closing row: ``changes`` keeps the stored schedule
     base = _text(entry["baseAsset"])
     return _spec(
         entry,
@@ -383,8 +408,10 @@ def _number(value: object) -> Decimal:
     """A number that the venue writes as a text, exactly."""
     if not isinstance(value, str):
         raise TypeError(value)
+    if len(value) > _WIDEST:
+        raise ValueError(value)
     number = Decimal(value)
-    if not number.is_finite():
+    if not number.is_finite() or abs(number.adjusted()) > _WIDEST:
         raise ValueError(value)
     return number
 

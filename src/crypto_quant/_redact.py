@@ -69,6 +69,7 @@ def clean(text: str, env: Env | None = None, *, urls: bool = True) -> str:
                 letters[start:end] = "x" * (end - start)
             spans += [*_url_spans(read), *_url_spans("".join(letters))]
         shown = _without(read[:_SHOWN], spans)
+        shown = shown.encode("utf-8", "replace").decode()  # a lone surrogate cannot be stored or written
         left = len(text) - _SHOWN
         return shown if left <= 0 else f"{shown} [{left:,} more characters are not shown]"
     except Exception:  # an error of the filter can hold the text

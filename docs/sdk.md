@@ -1544,9 +1544,10 @@ nothing between calls. `licences` holds `rest` (local use only) and `archive` (f
 - `.instruments() -> Batch`: the spot pairs that trade and the contracts of USD-M futures. `valid_from` of a contract is its listing
   date, that of a spot pair the time of the snapshot. Left out without a word: what is not trading yet, and a spot pair in a break.
   Left out with a warning: a type or a state that the package does not know, and a symbol that no id can hold. A symbol that cannot
-  be read is left out and is a gap. Without the funding information the perpetuals are left out, with a gap. A trading perpetual
-  that has no funding row is kept without a schedule, with a warning. `maintenance_tiers` is empty, and the fees are the standard
-  ones.
+  be read is left out and is a gap. Without the funding information the perpetuals are left out, with a gap; a row of it that
+  names no symbol is a gap too. A perpetual that the funding information misses is left out with a warning, and no gap, until its
+  delivery has passed by the clock; then it is kept without a schedule, so that `changes` closes the stored version and keeps its
+  schedule. `maintenance_tiers` is empty, and the fees are the standard ones.
 - `.status() -> Batch`: one row of `venue_status`, item `system`, state `normal` or `maintenance`.
 
 **`SPOT_PER_SECOND`**

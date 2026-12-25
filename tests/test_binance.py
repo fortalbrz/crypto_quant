@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import pandas as pd
 import pytest
 
 from crypto_quant.config.loader import load_settings, profile_text
@@ -19,18 +20,41 @@ from crypto_quant.providers.base import Probe
 from crypto_quant.providers.binance import BinanceProvider
 from crypto_quant.testing.data import data_checks, run_checks
 from tests.config_samples import SHIPPED
-from tests.payloads import EXPIRY, LISTED, START, Clock, answers, funding_row, futures_symbol, session, spot_symbol
+from tests.payloads import (
+    EXPIRY,
+    FUNDING_PATH,
+    FUTURES_HOST,
+    FUTURES_PATH,
+    LISTED,
+    SPOT_HOST,
+    SPOT_PATH,
+    START,
+    STATE_PATH,
+    Clock,
+    answers,
+    funding_row,
+    futures_symbol,
+    session,
+    spot_symbol,
+)
 
 LISTING = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=LISTED)
 
 
-def provider(scripted: dict, clock: Clock | None = None) -> BinanceProvider:
+def provider(scripted: dict, clock: Clock | None = None, asked: list[str] | None = None) -> BinanceProvider:
     clock = clock or Clock()
-    made = session(scripted)
+    asked = [] if asked is None else asked
     unpaced = replace(SHIPPED, requests_per_second=1e9)  # or the pace would move the clock between two requests
     spot, futures = (
-        Http(clock, unpaced, session=made, sleep=clock.sleep, timer=lambda: clock.passed, terms_version="v")
-        for _ in range(2)
+        Http(
+            clock,
+            unpaced,
+            session=session(scripted, host, asked),
+            sleep=clock.sleep,
+            timer=lambda: clock.passed,
+            terms_version="v",
+        )
+        for host in (SPOT_HOST, FUTURES_HOST)
     )
     return BinanceProvider(spot, futures)
 
@@ -59,7 +83,8 @@ def test_a_spot_pair():
     spec = one(batch, "binance:spot:AAAUSDT")
     assert spec.price_rule == Tick(Decimal("0.01"))
     assert (spec.calendar, spec.asset_id, spec.quote, spec.settle) == ("24x7", "AAA", "USDT", "USDT")
-    assert (spec.qty_step, spec.min_qty, spec.multiplier) == (Decimal("0.001"), Decimal("0.001"), 1)
+    assert (spec.qty_step, spec.min_qty, spec.multiplier) == (Decimal("0.001"), Decimal("0.002"), 1)
+    assert spec.qty_unit == "base"
     assert (spec.valid_from, spec.valid_to, spec.expiry, spec.funding_schedule) == (START, None, None, None)
     assert spec.fee_schedule == standard_fees("binance", "spot")
     assert spec.maintenance_tiers == ()
@@ -72,6 +97,8 @@ def test_a_perpetual_starts_when_the_venue_listed_it_and_does_not_expire():
     batch = instruments()
     spec = one(batch, "binance:perp:BBBUSDT")
     assert (spec.kind, spec.valid_from, spec.valid_to, spec.expiry) == ("perp", LISTING, None, None)
+    assert (spec.quote, spec.settle, spec.qty_unit) == ("USDT", "BNFCR", "base")
+    assert (spec.qty_step, spec.min_qty) == (Decimal("0.1"), Decimal("0.3"))
     assert basis(batch, "binance:perp:BBBUSDT") == "venue"
     assert spec.fee_schedule == standard_fees("binance", "perp")
 
@@ -168,17 +195,176 @@ def test_the_funding_schedule_of_a_perpetual():
     assert spec.funding_schedule == FundingSchedule(4, Decimal("0.02"), Decimal("-0.02"), None, "mark")
 
 
-def test_a_trading_perpetual_without_a_funding_row(caplog):
-    batch = instruments(funding=[funding_row("CCCUSDT")])
-    assert one(batch, "binance:perp:BBBUSDT").funding_schedule is None
+@pytest.mark.parametrize("status", ["TRADING", "PRE_SETTLE", "SETTLING"])
+def test_a_perpetual_without_a_funding_row_that_has_not_ended_is_left_out(status, caplog):
+    batch = instruments(futures=[futures_symbol(status=status)], funding=[funding_row("CCCUSDT")])
+    assert list(batch.frame["instrument_id"]) == ["binance:spot:AAAUSDT"]
     assert batch.gaps == ()
     assert "BBBUSDT" in caplog.text
+
+
+@pytest.mark.parametrize("status", ["TRADING", "PRE_SETTLE"])
+def test_a_delivered_perpetual_without_a_funding_row_has_ended(status):
+    delivery = START - timedelta(days=1)
+    millis = (delivery - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)
+    batch = instruments(futures=[futures_symbol(status=status, delivery=millis)], funding=[funding_row("CCCUSDT")])
+    row = batch.frame.set_index("instrument_id").loc["binance:perp:BBBUSDT"]
+    assert (row["valid_to"], batch.gaps) == (delivery, ())
+
+
+def test_the_perpetuals_without_a_funding_row_give_one_warning(caplog):
+    many = [futures_symbol(f"C{n}USDT") for n in range(300)]
+    instruments(futures=many, funding=[funding_row("CCCUSDT")])
+    (record,) = caplog.records
+    assert "and 290 more" in record.getMessage()
+
+
+def test_a_row_that_is_missing_once_adds_no_version():
+    clock = Clock()
+    first = provider(answers(), clock).instruments()
+    clock.sleep(86400)
+    missing = provider(answers(funding=[funding_row("CCCUSDT")]), clock).instruments()
+    assert len(changes(first.frame, missing.frame)) == 0
+    clock.sleep(86400)
+    assert len(changes(first.frame, provider(answers(), clock).instruments().frame)) == 0
+
+
+def test_a_perpetual_that_settles_closes_with_its_schedule_once_delivered():
+    clock = Clock()
+    stored = provider(answers(), clock).instruments().frame
+    delivery = START + timedelta(days=2)
+    millis = (delivery - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)
+    settling = answers(futures=[futures_symbol(status="SETTLING", delivery=millis)], funding=[funding_row("CCCUSDT")])
+    clock.sleep(86400)
+    assert len(changes(stored, provider(settling, clock).instruments().frame)) == 0
+    clock.sleep(2 * 86400)
+    closing = changes(stored, provider(settling, clock).instruments().frame)
+    assert list(closing["instrument_id"]) == ["binance:perp:BBBUSDT"]
+    assert list(closing["valid_to"]) == [delivery]
+    assert list(closing["funding_schedule"]) == list(
+        stored.set_index("instrument_id").loc[["binance:perp:BBBUSDT"], "funding_schedule"]
+    )
+    clock.sleep(86400)
+    stored = pd.concat([stored, closing])
+    assert len(changes(stored, provider(settling, clock).instruments().frame)) == 0
+
+
+@pytest.mark.parametrize(
+    "payload", [[{}], [None], [1], [{"symbol": ""}]], ids=["empty row", "null", "number", "no name"]
+)
+def test_funding_information_without_a_usable_row_leaves_the_perpetuals_out(payload):
+    delivery = (START - timedelta(days=1) - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)
+    ended = futures_symbol("CCCUSDT", status="SETTLING", delivery=delivery)  # nothing says that it has no schedule
+    batch = instruments(futures=[futures_symbol(), ended], funding=payload)
+    assert list(batch.frame["instrument_id"]) == ["binance:spot:AAAUSDT"]
+    (gap,) = batch.gaps
+    assert "fundingInfo" in gap.detail
+
+
+def test_a_funding_row_of_no_symbol_is_a_gap_and_the_others_are_read(caplog):
+    batch = instruments(funding=[funding_row(), {"fundingIntervalHours": 8}])
+    assert one(batch, "binance:perp:BBBUSDT").funding_schedule == FundingSchedule(
+        4, Decimal("0.02"), Decimal("-0.02"), None, "mark"
+    )
+    (gap,) = batch.gaps
+    assert "fundingInfo" in gap.detail
+    assert "fundingInfo" in caplog.text
+
+
+def test_an_interval_of_no_hours_cannot_be_read():
+    batch = instruments(funding=[funding_row(hours=0)])
+    assert list(batch.frame["instrument_id"]) == ["binance:spot:AAAUSDT"]
+    assert len(batch.gaps) == 1
+
+
+SURROGATE = "\ud800"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [(200, {"status": 0, "msg": SURROGATE}), (451, {"msg": SURROGATE})],
+    ids=["status", "gap"],
+)
+def test_text_that_utf8_cannot_hold_is_replaced(answer):
+    batch = provider(answers() | {STATE_PATH: answer}).status()
+    said = [gap.detail for gap in batch.gaps] + list(batch.frame["detail"])
+    assert len(said) == 1
+    assert "?" in said[0]
+    said[0].encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "number", ["1E+999999999999999", "1E+99999999", "1E-99999999", "0E-99999999", "0.01" + "0" * 50]
+)
+def test_a_number_of_no_size_leaves_out_its_symbol_only(number):
+    batch = instruments(spot=[spot_symbol(), spot_symbol("CCCUSDT", "CCC", tick=number)])
+    assert sorted(batch.frame["instrument_id"]) == ["binance:perp:BBBUSDT", "binance:spot:AAAUSDT"]
+    (gap,) = batch.gaps
+    assert "CCCUSDT" in gap.detail
+
+
+SECRET_URL = "see https://name:word@example.invalid/page?key=hidden"
+
+
+def assert_cleaned(said):
+    assert "example.invalid/page" in said
+    assert "word" not in said
+    assert "hidden" not in said
+
+
+@pytest.mark.parametrize(
+    "answer", [(200, {"status": 0, "msg": SECRET_URL}), (451, {"msg": SECRET_URL})], ids=["status", "gap"]
+)
+def test_a_message_of_the_venue_is_cleaned(answer):
+    batch = provider(answers() | {STATE_PATH: answer}).status()
+    (said,) = [gap.detail for gap in batch.gaps] + list(batch.frame["detail"])
+    assert_cleaned(said)
+
+
+def test_an_unknown_type_is_cleaned(caplog):
+    instruments(futures=[futures_symbol(underlying=SECRET_URL)])
+    assert_cleaned(caplog.text)
+
+
+@pytest.mark.parametrize(
+    ("status", "ended"),
+    [
+        ("TRADING", False),
+        ("PRE_DELIVERING", False),
+        ("PRE_SETTLE", False),
+        ("DELIVERING", True),
+        ("DELIVERED", True),
+        ("SETTLING", True),
+        ("CLOSE", True),
+    ],
+)
+def test_the_states_of_a_contract(status, ended):
+    batch = instruments(
+        futures=[futures_symbol("BBBUSDT_300329", contract="NEXT_QUARTER", status=status, delivery=EXPIRY)]
+    )
+    spec = one(batch, "binance:future:BBBUSDT_300329")
+    assert (spec.valid_to == spec.expiry, spec.valid_to is None) == (ended, not ended)
+
+
+def test_a_delivered_future_has_ended():
+    delivery = (START - timedelta(days=1) - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)
+    batch = instruments(futures=[futures_symbol("BBBUSDT_260104", contract="CURRENT_QUARTER", delivery=delivery)])
+    assert batch.frame.set_index("instrument_id").loc["binance:future:BBBUSDT_260104", "valid_to"] == START - timedelta(
+        days=1
+    )
+
+
+def test_the_hosts_and_the_order_of_the_requests():
+    asked = []
+    made = provider(answers(), asked=asked)
+    assert (made.instruments().gaps, made.status().gaps) == ((), ())
+    assert asked == [SPOT_PATH, FUTURES_PATH, FUNDING_PATH, STATE_PATH]
 
 
 @pytest.mark.parametrize("funding", [(500, {}), (200, []), (200, {"not": "a list"})], ids=["500", "empty", "shape"])
 def test_without_the_funding_information_the_perpetuals_are_left_out(funding):
     future = futures_symbol("BBBUSDT_300329", contract="NEXT_QUARTER", delivery=EXPIRY)
-    scripted = answers(futures=[futures_symbol(), future]) | {"/fapi/v1/fundingInfo": funding}
+    scripted = answers(futures=[futures_symbol(), future]) | {FUNDING_PATH: funding}
     batch = provider(scripted).instruments()
     assert sorted(batch.frame["instrument_id"]) == ["binance:future:BBBUSDT_300329", "binance:spot:AAAUSDT"]
     (gap,) = batch.gaps
@@ -244,7 +430,7 @@ def test_a_symbol_that_was_used_again():
 )
 def test_a_list_that_fails_is_a_gap_and_the_other_is_kept(path, kept, answer, reason):
     scripted = answers()
-    scripted["/api/v3/exchangeInfo" if path == "spot" else "/fapi/v1/exchangeInfo"] = answer
+    scripted[SPOT_PATH if path == "spot" else FUTURES_PATH] = answer
     batch = provider(scripted).instruments()
     assert list(batch.frame["instrument_id"]) == [kept]
     (gap,) = batch.gaps
@@ -286,6 +472,7 @@ def test_the_status_of_the_venue(status, state):
     (row,) = batch.frame.to_dict("records")
     assert (row["venue"], row["source"], row["item"], row["state"]) == ("binance", "binance:rest", "system", state)
     assert (row["period_end"], row["available_at"], row["pit"]) == (START, START, "seen")
+    assert row["detail"] == ("normal" if status == 0 else "system maintenance")
     assert (batch.gaps, batch.downloads[0].rows) == ((), 1)
 
 
@@ -293,7 +480,7 @@ def test_the_status_of_the_venue(status, state):
     "answer", [(500, {}), (200, {"status": 7}), (200, {"status": True}), (200, [])], ids=["500", "7", "bool", "list"]
 )
 def test_a_status_that_cannot_be_read_is_a_gap(answer):
-    batch = provider(answers() | {"/sapi/v1/system/status": answer}).status()
+    batch = provider(answers() | {STATE_PATH: answer}).status()
     assert len(batch.frame) == 0
     (gap,) = batch.gaps
     assert (gap.reason, gap.start) == ("error", gap.end)
@@ -327,15 +514,17 @@ def test_the_contract_suite_passes():
 
 
 def test_the_registry_builds_it_with_the_pace_of_the_venue(project, monkeypatch):
-    seen = []
+    seen, clients = [], []
 
     def http(clock, limits, **options):
         seen.append(options)
-        return Http(clock, limits, **options)
+        clients.append(Http(clock, limits, **options))
+        return clients[-1]
 
     monkeypatch.setattr(registry, "Http", http)
     made = registry.build("binance", load_settings(project / "config.toml"))
     assert isinstance(made, BinanceProvider)
+    assert [made._spot, made._futures] == clients  # the paced one asks the spot host
     version = BinanceProvider.licences["rest"].read_on.isoformat()
     assert seen == [{"venue_per_second": 5, "terms_version": version}, {"terms_version": version}]
     entry = registry.providers()["binance"]

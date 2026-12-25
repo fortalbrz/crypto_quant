@@ -35,6 +35,7 @@ ALLOWED = {  # a file, or a file and a name in it
     "providers/binance.py: SPOT_PER_SECOND": "a limit of the venue; the file may only ask for less",
     "providers/binance.py: licences": "the day on which the terms were read",
     "providers/binance.py: _NAMED": "how many symbols a warning writes out",
+    "providers/binance.py: _WIDEST": "no number of a venue is wider; a wider one would take all the memory",
     "providers/synthetic.py": "the invented world: its seed, dates and prices",
     "special.py": "the numbers of formulas",
     "storage.py: _DELAYS": "0.38 s in all while another program holds a file",
