@@ -49,7 +49,7 @@ class Recorded:
         self.built: list[str] = []
 
     def entry(self, *, factory=None, needs_terms=False, network=True, keys=None, licences=None, tables=()):
-        def build(table, env):
+        def build(table, env, limits):
             self.built.append("built")
             sys.stdout.write("a plugin that talks\n")
             return Bare()
@@ -202,7 +202,7 @@ def test_a_provider_over_the_network_is_named_as_such(project, plugins, made):
     assert "good is asked over the network" in result.stderr
 
 
-def refuses(table, env):
+def refuses(table, env, limits):
     raise OSError("no key file")
 
 
@@ -241,7 +241,7 @@ def test_a_failed_check_gives_exit_code_1(project, plugins, made):
             {"rest": Licence(storage="allowed", terms_url="https://example.invalid/t", read_on=date(2999, 1, 1))}
         )
 
-    plugins(good=made.entry(factory=lambda table, env: Old(), network=False))
+    plugins(good=made.entry(factory=lambda table, env, limits: Old(), network=False))
     allow(project, "good")
     result = run("providers", "test", "good")
     assert result.exit_code == 1
@@ -284,7 +284,7 @@ def test_the_network_note_goes_out_before_the_first_request(flags, project, plug
 
         return written
 
-    def asks(table, env):
+    def asks(table, env, limits):
         events.append("the first request")
         return Bare()
 

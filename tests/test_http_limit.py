@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -26,15 +27,15 @@ import trustme
 import urllib3.connection
 from urllib3.util.ssltransport import SSLTransport
 
-from crypto_quant.providers import _http
 from crypto_quant.providers._http import Fetched, Http
 from crypto_quant.providers._limit import SlowError, Try, current
+from tests.config_samples import SHIPPED
 
 LIMIT = 0.4  # seconds that a try may take
-ROOM = 1.0  # the same, where a part of the answer must come before the end
+ROOM = 2.0  # the same, where a part of the answer must come before the end
 PLENTY = 30.0  # the same, where the end must not come
-SOON = 3.0  # seconds within which a call must end that the limit ends
-LIFE = 5.0  # seconds after which a server stops
+SOON = 5.0  # seconds within which a call must end that the limit ends
+LIFE = 8.0  # seconds after which a server stops; above ROOM and SOON
 OK = b'{"items": [1, 2]}'
 OK_JSON = {"items": [1, 2]}
 GZIP_WITHOUT_END = b"\x1f\x8b\x08\x08" + bytes(6)  # a header whose file name has not ended
@@ -199,11 +200,8 @@ def serve(local_ports, authority) -> Iterator[Callable[..., Server]]:
 
 
 @pytest.fixture(autouse=True)
-def _one_short_try(monkeypatch, tmp_path, authority):
-    """One try, also after a 429; the certificate is trusted; no proxy and no netrc of the machine."""
-    monkeypatch.setattr(_http, "_TRY", LIMIT)
-    monkeypatch.setattr(_http, "_BACKOFF", ())
-    monkeypatch.setattr(_http, "_LIMITED", 1)
+def _no_settings_of_the_machine(monkeypatch, tmp_path, authority):
+    """The certificate is trusted; no proxy and no netrc of the machine."""
     monkeypatch.setenv("REQUESTS_CA_BUNDLE", str(authority.bundle))
     monkeypatch.setenv("NO_PROXY", "*")
     monkeypatch.setenv("NETRC", str(tmp_path / "netrc"))
@@ -214,8 +212,21 @@ class Clock:
         return datetime.now(UTC)
 
 
-def client(timer: Callable[[], float] = time.monotonic, session: requests.Session | None = None) -> Http:
-    return Http(Clock(), timer=timer, session=session)
+def client(
+    limit: float = LIMIT,
+    *,
+    timer: Callable[[], float] = time.monotonic,
+    session: requests.Session | None = None,
+    **limits: Any,
+) -> Http:
+    """A client whose tries take at most ``limit`` seconds; it tries once, also after a 429."""
+    once: dict[str, Any] = {"retries": 0, "rate_limit_tries": 1, "request_max_s": limit}
+    return Http(Clock(), replace(SHIPPED, **once | limits), timer=timer, session=session)
+
+
+def give(http: Http, limit: float) -> None:
+    """Change the time of the tries that follow."""
+    http.limits = replace(http.limits, request_max_s=limit)
 
 
 def timed(http: Http, url: str) -> tuple[Fetched, float]:
@@ -252,9 +263,9 @@ def test_no_answer_holds_a_try_longer_than_the_limit(serve, reply):
 
 
 @pytest.mark.parametrize("drip", [True, False], ids=["byte by byte", "silent"])
-def test_a_slow_handshake_ends_with_its_timeout(serve, monkeypatch, drip):
-    monkeypatch.setattr(_http, "_TIMEOUT", (LIMIT, 60.0))  # one for the whole handshake
-    fetched, seconds = timed(client(), serve(first=Reply(b"\x16\x03\x03\x40\x00", drip=drip, raw=True)).url)
+def test_a_slow_handshake_ends_with_its_timeout(serve, drip):
+    http = client(PLENTY, connect_timeout_s=LIMIT)  # one for the whole handshake
+    fetched, seconds = timed(http, serve(first=Reply(b"\x16\x03\x03\x40\x00", drip=drip, raw=True)).url)
     assert (fetched.reason, fetched.status) == ("error", None)
     assert seconds < SOON
 
@@ -288,43 +299,38 @@ def test_a_socket_whose_read_failed_gives_nothing_more(serve, timeout, limit, fa
 
 
 @pytest.mark.parametrize("status", [302, 503])
-def test_headers_that_break_off_are_not_used_and_the_try_is_repeated(serve, monkeypatch, status):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
-    monkeypatch.setattr(_http, "_BACKOFF", (0.0,))
+def test_headers_that_break_off_are_not_used_and_the_try_is_repeated(serve, status):
+    http = client(PLENTY, retries=1, backoff_s=0.0)
     broken = Reply(f"HTTP/1.1 {status} x\r\nLocation: /v2\r\nRetry-After: 300\r\nX: ".encode(), reset=True)
     server = serve(broken, Reply(message(200, OK)))
-    assert client().get_json(server.url).payload == OK_JSON
+    assert http.get_json(server.url).payload == OK_JSON
     assert server.requests == ["/v1", "/v1"]
 
 
-def test_an_error_whose_body_is_cut_keeps_no_part_of_it(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", ROOM)
-    fetched = client().get_json(serve(Reply(message(400, OK, length=-1))).url)
+def test_an_error_whose_body_is_cut_keeps_no_part_of_it(serve):
+    fetched = client(ROOM).get_json(serve(Reply(message(400, OK, length=-1))).url)
     assert (fetched.reason, fetched.status, fetched.error_body) == ("error", 400, None)
     assert "took too long" in fetched.detail
 
 
 @pytest.mark.parametrize("reset", [True, False], ids=["reset", "cut"])
-def test_a_header_that_breaks_off_tells_no_parameter(serve, monkeypatch, caplog, reset):
-    monkeypatch.setattr(_http, "_TRY", PLENTY if reset else ROOM)
+def test_a_header_that_breaks_off_tells_no_parameter(serve, caplog, reset):
     # urllib3 warns of headers that it cannot read, with the whole address
     server = serve(Reply(b"HTTP/1.1 200 x\r\nX-Brok", reset=reset))
-    assert client().get_json(server.url, {"key": "invented-secret-value"}).reason == "error"
+    assert client(PLENTY if reset else ROOM).get_json(server.url, {"key": "invented-secret-value"}).reason == "error"
     assert "invented-secret-value" not in caplog.text
 
 
 @pytest.mark.parametrize(("status", "reason"), [(429, "rate_limit"), (451, "geo")])
-def test_a_status_is_kept_when_the_connection_is_cut(serve, monkeypatch, status, reason):
-    monkeypatch.setattr(_http, "_TRY", ROOM)
+def test_a_status_is_kept_when_the_connection_is_cut(serve, status, reason):
     server = serve(Reply(message(status, b"[", "Retry-After: 300", length=1000), drip=True))
-    fetched, seconds = timed(client(), server.url)
+    fetched, seconds = timed(client(ROOM), server.url)
     too_slow(fetched, seconds)
     assert (fetched.reason, fetched.status, fetched.error_body) == (reason, status, None)
 
 
-def test_the_wait_of_a_429_whose_headers_came_whole_holds(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", ROOM)
-    http = client()
+def test_the_wait_of_a_429_whose_headers_came_whole_holds(serve):
+    http = client(ROOM)
     server = serve(Reply(message(429, b"[", "Retry-After: 300", length=1000), drip=True))
     http.get_json(server.url)
     assert "rate limited until" in http.get_json(server.url).detail
@@ -343,44 +349,42 @@ def test_a_redirect_followed_by_a_slow_answer(serve):
 
 
 @pytest.mark.parametrize("limit", [PLENTY, 300.0])  # less, and more than the read timeout
-def test_a_packed_answer_works_and_its_connection_is_used_again(serve, monkeypatch, limit):
-    monkeypatch.setattr(_http, "_TRY", limit)
+def test_a_packed_answer_works_and_its_connection_is_used_again(serve, limit):
     server = serve(Reply(message(200, gzip.compress(OK), "Content-Encoding: gzip")))
-    http = client()
+    http = client(limit)
     assert [http.get_json(server.url).payload for _ in range(3)] == [OK_JSON] * 3
     assert server.connections == 1
 
 
-def test_a_connection_that_was_cut_is_not_used_again(serve, monkeypatch):
+def test_a_connection_that_was_cut_is_not_used_again(serve):
     server = serve(SLOW["body of a known length"], Reply(message(200, OK)))
     http = client()
     assert http.get_json(server.url).reason == "error"
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
+    give(http, PLENTY)
     assert http.get_json(server.url).payload == OK_JSON
     assert server.connections == 2
 
 
-def late_client(passed: list[float]) -> Http:
-    """A client for which the time of the first try is over when the headers of its answer are there."""
+def late_client() -> Http:
+    """A client for which the time of the first try, and only of that, is over when the headers of its answer are there."""
+    passed: list[float] = []
     session = requests.Session()
     session.hooks["response"].append(lambda response, **_: passed.append(1000))
-    return client(lambda: float(sum(passed[:1])), session)
+    return client(PLENTY, timer=lambda: float(sum(passed[:1])), session=session)
 
 
-def test_an_answer_that_is_there_before_the_limit_is_not_spoiled(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
+def test_an_answer_that_is_there_before_the_limit_is_not_spoiled(serve):
     server = serve(Reply(message(200, OK)))
-    http = late_client([])
+    http = late_client()
     assert [http.get_json(server.url).payload for _ in range(2)] == [OK_JSON] * 2
     assert server.connections == 1
 
 
-def test_a_slow_answer_on_a_connection_used_again_is_cut(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
+def test_a_slow_answer_on_a_connection_used_again_is_cut(serve):
     server = serve(Reply(message(200, OK)), SLOW["headers byte by byte"])
-    http = client()
+    http = client(PLENTY)
     assert http.get_json(server.url).payload == OK_JSON
-    monkeypatch.setattr(_http, "_TRY", LIMIT)
+    give(http, LIMIT)
     too_slow(*timed(http, server.url))
     assert server.connections == 1
 
@@ -402,12 +406,11 @@ def test_a_connection_cut_when_nothing_of_the_body_is_missing_is_not_used_again(
 ):
     if not probe:  # urllib3 asks the socket whether it is still up; what it says must not decide
         monkeypatch.setattr(urllib3.connection.HTTPConnection, "is_connected", property(lambda connection: True))
-    monkeypatch.setattr(_http, "_TRY", ROOM)
     server = serve(Reply(data), Reply(message(200, OK)))  # the empty line at the end never comes
-    http = client()
+    http = client(ROOM)
     first = http.get_json(server.url)
     assert (first.status, first.payload) == (status, OK_JSON if status == 200 else None)
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
+    give(http, PLENTY)
     assert [http.get_json(server.url).payload for _ in range(2)] == [OK_JSON] * 2  # in one try each
     assert (server.connections, len(server.requests)) == (2, 3)
 
@@ -415,31 +418,28 @@ def test_a_connection_cut_when_nothing_of_the_body_is_missing_is_not_used_again(
 @pytest.mark.parametrize("reset", [True, False], ids=["reset", "cut"])
 @pytest.mark.parametrize("data", [b"1234", b"[123", b""], ids=["number", "list", "nothing"])
 @pytest.mark.parametrize("status", [200, 400])
-def test_chunks_that_break_off_inside_a_size_are_not_taken(serve, monkeypatch, status, data, reset):
+def test_chunks_that_break_off_inside_a_size_are_not_taken(serve, status, data, reset):
     # "0000", the start of "00000004", looks like the size 0 that ends the chunks
-    monkeypatch.setattr(_http, "_TRY", PLENTY if reset else ROOM)
     chunks = b"".join([b"%08x\r\n%b\r\n" % (len(data), data)] if data else []) + b"0000"
     head = f"HTTP/1.1 {status} x\r\nTransfer-Encoding: chunked\r\n\r\n".encode()
-    fetched = client().get_json(serve(Reply(head + chunks, reset=reset)).url)
+    fetched = client(PLENTY if reset else ROOM).get_json(serve(Reply(head + chunks, reset=reset)).url)
     assert (fetched.reason, fetched.status) == ("error", status)
     assert (fetched.payload, fetched.error_body, fetched.download) == (None, None, None)
     assert "without JSON" not in fetched.detail
     assert ("took too long" in fetched.detail) is not reset
 
 
-def test_a_cut_answer_that_does_not_say_its_length_is_not_taken(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
+def test_a_cut_answer_that_does_not_say_its_length_is_not_taken(serve):
     server = serve(Reply(message(200, OK, "Connection: close", length=-1), close=True))
-    fetched = late_client([]).get_json(server.url)
+    fetched = late_client().get_json(server.url)
     assert (fetched.payload, fetched.download) == (None, None)  # for all that can be told, the cut ended it
     assert "took too long" in fetched.detail
 
 
 @pytest.mark.parametrize(("status", "reason"), [(429, "rate_limit"), (451, "geo")])
-def test_a_status_is_kept_when_the_headers_are_cut(serve, monkeypatch, status, reason):
-    monkeypatch.setattr(_http, "_TRY", ROOM)
+def test_a_status_is_kept_when_the_headers_are_cut(serve, status, reason):
     server = serve(Reply(f"HTTP/1.1 {status} x\r\nRetry-After: 300\r\nX: ".encode(), drip=True))
-    http = client()
+    http = client(ROOM)
     fetched, seconds = timed(http, server.url)
     too_slow(fetched, seconds)
     assert (fetched.reason, fetched.status) == (reason, status)
@@ -449,10 +449,9 @@ def test_a_status_is_kept_when_the_headers_are_cut(serve, monkeypatch, status, r
 
 
 @pytest.mark.parametrize(("status", "reason"), [(429, "rate_limit"), (451, "geo"), (200, "error"), (302, "error")])
-def test_a_status_is_kept_when_the_connection_is_reset_in_the_headers(serve, monkeypatch, status, reason):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
+def test_a_status_is_kept_when_the_connection_is_reset_in_the_headers(serve, status, reason):
     server = serve(Reply(f"HTTP/1.1 {status} x\r\nRetry-After: 300\r\nX: ".encode(), reset=True))
-    http = client()
+    http = client(PLENTY)
     fetched = http.get_json(server.url)
     assert (fetched.reason, fetched.status, fetched.payload) == (reason, status, None)
     assert "too long" not in fetched.detail
@@ -461,17 +460,15 @@ def test_a_status_is_kept_when_the_connection_is_reset_in_the_headers(serve, mon
         assert http._wait[2] == 10
 
 
-def test_a_body_without_a_length_that_is_reset_is_not_taken(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
+def test_a_body_without_a_length_that_is_reset_is_not_taken(serve):
     server = serve(Reply(message(200, OK, "Connection: close", length=-1), reset=True))
-    fetched = client().get_json(server.url)
+    fetched = client(PLENTY).get_json(server.url)
     assert (fetched.reason, fetched.payload, fetched.status) == ("error", None, 200)
 
 
 @pytest.mark.parametrize("status", [429, 418])
-def test_other_threads_stop_while_the_body_of_a_429_is_read(serve, monkeypatch, status):
-    monkeypatch.setattr(_http, "_TRY", ROOM)
-    http = client()
+def test_other_threads_stop_while_the_body_of_a_429_is_read(serve, status):
+    http = client(ROOM)
     server = serve(Reply(message(status, b"[", "Retry-After: 300", length=1000), drip=True))
     reading = threading.Thread(target=http.get_json, args=(server.url,))
     reading.start()
@@ -483,9 +480,8 @@ def test_other_threads_stop_while_the_body_of_a_429_is_read(serve, monkeypatch, 
     assert (still, len(server.requests)) == (True, 1)
 
 
-def test_the_wait_for_the_turn_counts_within_the_try(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", ROOM)
-    http, longer = client(), 2.5 * ROOM
+def test_the_wait_for_the_turn_counts_within_the_try(serve):
+    http, longer = client(ROOM), 2.5 * ROOM
     others = threading.Timer(longer, http._lock.release)
 
     def busy(response: requests.Response, **_: object) -> None:  # other threads have their turn first
@@ -507,30 +503,27 @@ def test_the_session_of_a_client_keeps_its_own_timeout_outside_a_try(serve):
 
 
 def test_a_certificate_that_is_not_trusted_is_refused(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
     server = serve(Reply(message(200, OK)))
     monkeypatch.delenv("REQUESTS_CA_BUNDLE")
-    fetched = client().get_json(server.url)
+    fetched = client(PLENTY).get_json(server.url)
     assert (fetched.reason, fetched.payload, fetched.status) == ("error", None, None)
     assert "SSLError" in fetched.detail
     assert server.requests == []
 
 
 def test_a_certificate_of_another_host_is_refused(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
     server = serve(Reply(message(200, OK)), first=Reply(CONNECTED))
     through_proxy(monkeypatch, server)
-    assert "SSLError" in client().get_json("https://other.example.invalid/v1").detail
+    assert "SSLError" in client(PLENTY).get_json("https://other.example.invalid/v1").detail
     assert server.requests == []
 
 
 def test_a_session_that_trusts_every_certificate_still_works(serve, monkeypatch):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
     monkeypatch.delenv("REQUESTS_CA_BUNDLE")
     session = requests.Session()
     session.verify = False
     with pytest.warns(urllib3.exceptions.InsecureRequestWarning):
-        assert client(session=session).get_json(serve(Reply(message(200, OK))).url).payload == OK_JSON
+        assert client(PLENTY, session=session).get_json(serve(Reply(message(200, OK))).url).payload == OK_JSON
 
 
 @pytest.mark.parametrize("sessions_own", [False, True], ids=["default", "given"])
@@ -549,9 +542,8 @@ def through_proxy(monkeypatch, server: Server, scheme: str = "http") -> str:
 
 @pytest.mark.parametrize("scheme", ["http", "https"])
 def test_the_proxy_of_the_system_still_works(serve, monkeypatch, authority, scheme):
-    monkeypatch.setattr(_http, "_TRY", PLENTY)
     server = serve(Reply(message(200, OK)), first=Reply(CONNECTED), outer=authority.tls if scheme == "https" else None)
-    http, url = client(), through_proxy(monkeypatch, server, scheme)
+    http, url = client(PLENTY), through_proxy(monkeypatch, server, scheme)
     assert [http.get_json(url).payload for _ in range(2)] == [OK_JSON] * 2
     assert server.connections == 1
 

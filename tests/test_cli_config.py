@@ -41,6 +41,15 @@ def test_show_prints_the_file_and_every_key(project):
         assert text in result.stdout
 
 
+def test_show_prints_the_bound_of_a_key(project):
+    rows = [[cell.strip() for cell in line.split("|")[1:-1]] for line in run("config", "show").stdout.splitlines()]
+    assert ["key", "value", "bound"] in rows
+    assert ["http.requests_per_second", "5", "at least 0.1, at most 20"] in rows
+    assert ["http.max_hold_s", "86400", "at most 604800"] in rows
+    assert ["compute.n_jobs", "1", "at least 1"] in rows
+    assert ["mode", '"paper"', ""] in rows
+
+
 def test_show_prints_values_of_the_file_as_plain_text(project):
     edit(project, '"data/store"', '"[red]data[/red]"')
     assert "[red]data[/red]" in run("config", "show").stdout

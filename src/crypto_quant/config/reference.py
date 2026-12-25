@@ -17,6 +17,7 @@ from crypto_quant.config.loader import profile_text
 from crypto_quant.config.schema import SCHEMA, Key, Schema, join_path
 
 __all__ = [
+    "bounds",
     "differences",
     "plain",
 ]
@@ -151,16 +152,27 @@ def _keys(schema: Schema) -> Iterator[tuple[tuple[str, ...], Key]]:
                 yield (group, "<name>" if entry == "*" else entry, name), key
 
 
+def bounds(key: Key) -> str:
+    """Say between which numbers a value must lie, both included, such as "at least 0.1, at most 20".
+
+    Args:
+        key: What the schema says of the key. A rule between two keys is not part of it.
+
+    Returns:
+        The words; empty for a key without bounds.
+    """
+    ends = (("at least", key.minimum), ("at most", key.maximum))
+    return ", ".join(f"{words} {end}" for words, end in ends if end is not None)
+
+
 def _describe(key: Key) -> str:
     """Say what a key may hold."""
     words = [_KINDS[key.kind]]
     if key.choices:
         choices = ", ".join(f"`{json.dumps(choice)}`" for choice in key.choices)
         words.append(f"{'any' if key.kind == 'list[str]' else 'one'} of {choices}")
-    if key.minimum is not None:
-        words.append(f"at least {key.minimum}")
-    if key.maximum is not None:
-        words.append(f"at most {key.maximum}")
+    if bound := bounds(key):
+        words.append(bound)
     if key.unset == "paper":
         words.append('or "unset" in paper')
     if key.protected:

@@ -9,6 +9,7 @@ import logging
 import socket
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.message import Message
 from email.utils import format_datetime
@@ -22,8 +23,8 @@ import urllib3.connection
 from requests.adapters import BaseAdapter, HTTPAdapter
 
 import crypto_quant
-from crypto_quant.providers import _http
 from crypto_quant.providers._http import Fetched, Http
+from tests.config_samples import SHIPPED
 
 URL = "https://api.example.invalid/v1/items"
 OK = b'{"items": [1, 2]}'
@@ -135,7 +136,8 @@ class Scripted(NamedTuple):
         return self.http.get_json(url, params)
 
 
-def scripted(*steps: Answer | BaseException, **options: Any) -> Scripted:
+def scripted(*steps: Answer | BaseException, limits: dict[str, Any] | None = None, **options: Any) -> Scripted:
+    """A client with the shipped limits but these."""
     clock, slept = Clock(), []
 
     def sleep(seconds: float) -> None:
@@ -145,7 +147,8 @@ def scripted(*steps: Answer | BaseException, **options: Any) -> Scripted:
     adapter = Script(steps or (Answer(),), clock)
     session = requests.Session()
     session.mount("https://", adapter)
-    http = Http(clock, session=session, sleep=sleep, timer=lambda: clock.passed, **options)
+    held = replace(SHIPPED, **limits or {})
+    http = Http(clock, held, session=session, sleep=sleep, timer=lambda: clock.passed, **options)
     return Scripted(http, slept, adapter.calls, clock, adapter.bodies)
 
 
@@ -356,10 +359,12 @@ def test_errors_of_the_caller_are_raised_at_once(url, params, error):
     assert client.calls == []
 
 
-@pytest.mark.parametrize("per_second", [0, -1.0, float("nan")])
-def test_a_pace_that_is_not_positive_is_refused(per_second):
+@pytest.mark.parametrize("pace", [0, -1.0, float("nan")])
+def test_a_pace_that_is_not_positive_is_refused(pace):
     with pytest.raises(ValueError, match="per_second"):
-        Http(Clock(), per_second=per_second)
+        Http(Clock(), SHIPPED, venue_per_second=pace)
+    with pytest.raises(ValueError, match="per_second"):
+        Http(Clock(), replace(SHIPPED, requests_per_second=pace))
 
 
 # --- what is told ---
@@ -506,7 +511,7 @@ def test_a_wait_of_the_venue_between_two_redirects_counts_within_the_try(left):
 
 
 def test_a_pace_that_is_longer_than_a_try_ends_it():
-    client = scripted(Answer(302, headers={"Location": "/v2"}), Answer(), per_second=1 / 400)
+    client = scripted(Answer(302, headers={"Location": "/v2"}), Answer(), venue_per_second=1 / 400)
     assert client.get().payload == OK_JSON
     assert client.slept == [1, pytest.approx(399)]
 
@@ -545,7 +550,7 @@ def test_no_wait_after_enough_time():
 
 
 def test_retries_keep_the_pace():
-    client = scripted(Answer(429, headers={"Retry-After": "0"}), Answer(), per_second=2)
+    client = scripted(Answer(429, headers={"Retry-After": "0"}), Answer(), venue_per_second=2)
     client.get()
     assert client.slept == [0.5]
 
@@ -605,12 +610,17 @@ def test_the_wait_after_the_last_try_is_remembered():
     assert client.get().payload == OK_JSON
 
 
-def test_a_wait_without_an_end_is_remembered():
-    client = scripted(Answer(429, headers={"Retry-After": "9" * 5000}))
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize("value", ["86401", "99999999", "9" * 5000, "Fri, 31 Dec 9999 23:59:59 GMT"])
+def test_an_absurd_wait_is_held_for_a_day(status, value):
+    client = scripted(Answer(status, headers={"Retry-After": value}), Answer())
     client.get()
-    client.clock.advance(10**6)
-    assert client.get().reason == "rate_limit"
-    assert len(client.calls) == 1
+    client.clock.advance(86399)
+    fetched = client.get()
+    assert (fetched.reason, len(client.calls)) == ("rate_limit", 1)
+    assert "rate limited until 2026-01-06T12:00:00+00:00" in fetched.detail
+    client.clock.advance(1)
+    assert client.get().payload == OK_JSON
 
 
 def test_others_wait_with_the_one_that_waits_for_its_try():
@@ -679,13 +689,16 @@ def test_a_later_answer_does_not_shorten_the_wait(later):
 # --- the limits of a try ---
 
 
+MEBIBYTE = b'"' + b"a" * (1024 * 1024 - 2) + b'"'
+
+
 def test_a_body_that_takes_too_long_is_a_fault():
     client = scripted(Answer(seconds=100, piece=4))
     fetched = client.get()
     assert (fetched.reason, fetched.status, fetched.download) == ("error", 200, None)
     assert "took too long" in fetched.detail
     assert (len(client.calls), client.slept) == (4, [1, 2, 4])
-    assert len(client.bodies[0].asked) == 3  # no read is started after five minutes
+    assert len(client.bodies[0].asked) == 3  # no read is started after request_max_s
 
 
 def test_headers_that_take_too_long_are_a_fault():
@@ -708,19 +721,18 @@ def test_a_clock_that_is_set_during_a_try_does_no_harm(jump):
     assert len(client.calls) == 1
 
 
-def test_a_body_at_the_size_limit_is_taken(monkeypatch):
-    monkeypatch.setattr(_http, "_LARGEST", len(OK))
-    assert scripted().get().payload == OK_JSON
+def test_a_body_at_the_size_limit_is_taken():
+    assert len(MEBIBYTE) == 1024 * 1024
+    assert scripted(Answer(body=MEBIBYTE), limits={"max_body_mb": 1}).get().reason is None
 
 
 @pytest.mark.parametrize(
     "answer",
-    [Answer(body=OK + b" "), Answer(body=gzip.compress(b"0" * 100_000), headers={"Content-Encoding": "gzip"})],
+    [Answer(body=MEBIBYTE + b" "), Answer(body=gzip.compress(MEBIBYTE + b" "), headers={"Content-Encoding": "gzip"})],
     ids=["plain", "unpacked"],
 )
-def test_a_body_above_the_size_limit_is_not_tried_again(answer, monkeypatch):
-    monkeypatch.setattr(_http, "_LARGEST", len(OK))
-    client = scripted(answer)
+def test_a_body_above_the_size_limit_is_not_tried_again(answer):
+    client = scripted(answer, limits={"max_body_mb": 1})
     fetched = client.get()
     assert (fetched.reason, fetched.status, fetched.download) == ("error", 200, None)
     assert "too large" in fetched.detail
@@ -735,9 +747,9 @@ def test_a_body_is_read_in_pieces():
 
 
 @pytest.mark.parametrize(("status", "reason"), [(429, "rate_limit"), (451, "geo"), (400, "error")])
-def test_a_4xx_body_above_the_limit_costs_only_the_error(status, reason, monkeypatch):
-    monkeypatch.setattr(_http, "_LARGEST", 1)
-    fetched = scripted(Answer(status, headers={"Retry-After": "300"})).get()
+def test_a_4xx_body_above_the_limit_costs_only_the_error(status, reason):
+    answer = Answer(status, MEBIBYTE + b" ", {"Retry-After": "300"})
+    fetched = scripted(answer, limits={"max_body_mb": 1}).get()
     assert (fetched.reason, fetched.status, fetched.error_body) == (reason, status, None)
 
 
@@ -765,6 +777,85 @@ def test_a_session_without_hooks_works(hooks):
     client = scripted()
     client.http.session.hooks = hooks
     assert client.get().payload == OK_JSON
+
+
+# --- each key of [http] ---
+
+
+def test_retries():
+    client = scripted(Answer(500), limits={"retries": 0})
+    client.get()
+    assert (len(client.calls), client.slept) == (1, [])
+    client = scripted(Answer(503, headers={"Retry-After": "7"}), limits={"retries": 1})
+    client.get()
+    assert (len(client.calls), client.slept) == (2, [7])
+
+
+def test_backoff_s():
+    client = scripted(Answer(500), limits={"backoff_s": 3})
+    client.get()
+    assert client.slept == [3, 6, 12]
+
+
+def test_the_backoff_grows_up_to_max_wait_s():
+    client = scripted(Answer(500), limits={"max_wait_s": 5, "rate_limit_wait_s": 5, "backoff_s": 3})
+    client.get()
+    assert client.slept == [3, 5, 5]
+
+
+def test_rate_limit_tries():
+    client = scripted(Answer(429), limits={"rate_limit_tries": 2})
+    client.get()
+    assert (len(client.calls), client.slept) == (2, [10])
+
+
+def test_rate_limit_wait_s():
+    client = scripted(Answer(429), Answer(), limits={"rate_limit_wait_s": 4})
+    assert client.get().payload == OK_JSON
+    assert client.slept == [4]
+
+
+def test_max_wait_s():
+    client = scripted(Answer(429, headers={"Retry-After": "7"}), limits={"max_wait_s": 5, "rate_limit_wait_s": 5})
+    assert client.get().reason == "rate_limit"
+    assert (len(client.calls), client.slept) == (1, [])
+
+
+def test_max_hold_s():
+    client = scripted(Answer(429, headers={"Retry-After": "300"}), Answer(), limits={"max_hold_s": 200})
+    client.get()
+    client.clock.advance(199)
+    assert client.get().reason == "rate_limit"
+    client.clock.advance(1)
+    assert client.get().payload == OK_JSON
+
+
+def test_a_wait_above_both_limits_is_a_gap_at_once_when_they_are_equal():
+    client = scripted(Answer(429, headers={"Retry-After": "9999"}), Answer(), limits={"max_hold_s": 120})
+    assert client.get().reason == "rate_limit"
+    assert (len(client.calls), client.slept) == (1, [])
+    assert client.get().reason == "rate_limit"  # nobody waits with a call that has given up
+
+
+def test_request_max_s():
+    client = scripted(Answer(seconds=10, piece=4), limits={"request_max_s": 20, "retries": 0})
+    fetched = client.get()
+    assert "took too long" in fetched.detail
+    assert len(client.bodies[0].asked) == 2
+
+
+def test_the_session_sees_both_timeouts():
+    client = scripted(limits={"connect_timeout_s": 7, "read_timeout_s": 8})
+    client.get()
+    assert client.calls[0].timeout == (7, 8)
+
+
+@pytest.mark.parametrize(("file", "venue", "gap"), [(5, None, 0.2), (2, None, 0.5), (5, 1, 1), (0.5, 1, 2)], ids=str)
+def test_the_slower_of_file_and_venue_is_the_pace(file, venue, gap):
+    client = scripted(limits={"requests_per_second": file}, venue_per_second=venue)
+    client.get()
+    client.get()
+    assert client.slept == [pytest.approx(gap)]
 
 
 # --- a 503 that says how long ---
@@ -832,7 +923,7 @@ def wired(monkeypatch, *answers: bytes) -> tuple[Http, list[float], Wire]:
     monkeypatch.setenv("NO_PROXY", "*")
     monkeypatch.setattr(urllib3.connection.HTTPSConnection, "connect", connect)
     monkeypatch.setattr(urllib3.connection.HTTPConnection, "is_connected", property(lambda connection: True))
-    return Http(clock, sleep=sleep, timer=lambda: clock.passed), slept, wire
+    return Http(clock, SHIPPED, sleep=sleep, timer=lambda: clock.passed), slept, wire
 
 
 def message(status: int, body: bytes, *headers: str, length: int | None = None, close: bool = True) -> bytes:
@@ -893,7 +984,7 @@ def real(monkeypatch, address: Any, connect: Any = None) -> Fetched:
     monkeypatch.setattr(socket, "getaddrinfo", address)
     if connect:
         monkeypatch.setattr(socket.socket, "connect", connect)
-    return Http(Clock(), sleep=lambda seconds: None).get_json(URL)
+    return Http(Clock(), SHIPPED, sleep=lambda seconds: None).get_json(URL)
 
 
 def test_a_name_that_cannot_be_resolved_is_told(monkeypatch):
@@ -920,7 +1011,7 @@ def test_a_refused_connection_is_not_an_unknown_host(monkeypatch):
 def test_a_test_cannot_reach_the_network(blocked_requests):
     with pytest.raises(AssertionError, match="without the mark live"):
         requests.get(URL, timeout=1)
-    assert Http(Clock(), sleep=lambda seconds: None).get_json(URL).reason == "error"
+    assert Http(Clock(), SHIPPED, sleep=lambda seconds: None).get_json(URL).reason == "error"
     assert blocked_requests == [URL] * 2  # not tried again: it is no fault of the network
     blocked_requests.clear()
 

@@ -36,8 +36,8 @@ from crypto_quant.config.loader import (
     read_document,
     target,
 )
-from crypto_quant.config.reference import differences, plain
-from crypto_quant.config.schema import SCHEMA, Issue, validate
+from crypto_quant.config.reference import _keys, bounds, differences, plain
+from crypto_quant.config.schema import SCHEMA, Issue, split_path, validate
 from crypto_quant.config.wizard import (
     Answers,
     build_config,
@@ -49,6 +49,7 @@ from crypto_quant.config.wizard import (
 )
 from crypto_quant.errors import ConfigError, ConfigMissingError
 from crypto_quant.models import SystemClock
+from crypto_quant.providers.registry import schema_for
 
 FIRST_QUESTION = "What do you want to do (study, paper or live)"
 SAME_FILE = 'study and paper write the same file in this version: mode = "paper".'
@@ -79,15 +80,17 @@ def init(
 
 @config_app.command()
 def show(config: ConfigOption = None, as_json: JsonOption = False) -> None:
-    """Show the values of your configuration file."""
+    """Show the values of your configuration file and the bounds of each."""
     with guard():
         settings = load_settings(_located(config, may_offer=not as_json))
     if as_json:
         print_json({"source": str(settings.source), "values": plain(settings.values)})
         return
-    rows = [(path, _literal(value)) for path, value, _ in differences(settings.values, {})]
+    bound = {parts: bounds(key) for parts, key in _keys(schema_for(settings.values))}
+    found = differences(settings.values, {})
+    rows = [(path, _literal(value), bound.get(split_path(path), "")) for path, value, _ in found]
     _ui.info(f"file: {settings.source}")
-    _ui.show(_ui.table(pd.DataFrame(rows, columns=["key", "value"])))
+    _ui.show(_ui.table(pd.DataFrame(rows, columns=["key", "value", "bound"])))
 
 
 @config_app.command()

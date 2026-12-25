@@ -490,12 +490,18 @@ same; `true` and `1` are not.
 
 **`plain(value: Any) -> Any`**
 
-Turns read-only tables and tuples into dicts and lists, so that `json` can write them. Neither function raises an error of the package.
+Turns read-only tables and tuples into dicts and lists, so that `json` can write them.
+
+**`bounds(key: Key) -> str`**
+
+Says between which numbers a value must lie, both included: `at least 0.1, at most 20`. The text is empty for a key without bounds. A
+rule between two keys is not part of it. None of these functions raises an error of the package.
 
 ```python
 import json
 
-from crypto_quant.config.reference import differences, plain
+from crypto_quant.config.reference import bounds, differences, plain
+from crypto_quant.config.schema import SCHEMA
 
 yours = {"compute": {"n_jobs": 4, "seed": 7}}
 shipped = {"compute": {"n_jobs": 1, "seed": 7}, "paths": {"store": "data/store"}}
@@ -504,6 +510,8 @@ assert differences(settings.values, data) == ()
 
 assert plain(settings.values)["paths"] == {"store": "data/store", "extra_stores": []}
 assert json.loads(json.dumps(plain(settings.values))) == data
+
+assert bounds(SCHEMA.tables["http"]["retries"]) == "at least 0, at most 10"
 ```
 
 ### crypto_quant.config.wizard
@@ -1372,15 +1380,33 @@ A protocol for live quotes and one for liquidations come with their first implem
 What the [contract suite](#crypto_quanttestingdata) asks a provider for: a window, the interval of the bars, and one
 instrument, asset and series. None means that the provider has none. It is frozen.
 
+**`HttpLimits(requests_per_second: float, connect_timeout_s: float, read_timeout_s: float, request_max_s: float, max_body_mb: int, retries: int, backoff_s: float, rate_limit_wait_s: float, rate_limit_tries: int, max_wait_s: float, max_hold_s: float)`**
+
+The table `[http]` of the file: how a provider asks. The [configuration reference](configuration.md) says what each key means. No field
+has a default, since the file holds them. The registry gives it to the factory of a provider; one that sends requests keeps to it, and
+goes slower where the venue allows less. The pace is that to one provider: one with two hosts asks them one after the other, or shares
+the pace between them. It is frozen.
+
+- `.of(table: Mapping[str, Any]) -> HttpLimits` takes the values of a checked table. It checks none of them: a missing or an unknown
+  key is a `TypeError`.
+
+```python
+from crypto_quant.providers.base import HttpLimits
+
+limits = HttpLimits.of(settings.table("http"))
+assert (limits.requests_per_second, limits.retries) == (5, 3)
+```
+
 ### crypto_quant.providers.registry
 
 Providers by name. The registry builds one only when you allow it, and it keeps nothing between calls.
 
-**`ProviderEntry(factory: Callable[[Mapping[str, Any], Env], Source], licences: Mapping[str, Licence], needs_terms: bool, tables: tuple[str, ...], keys: Mapping[str, Key], probe: Callable[[Source], Probe], network: bool = True)`**
+**`ProviderEntry(factory: Callable[[Mapping[str, Any], Env, HttpLimits], Source], licences: Mapping[str, Licence], needs_terms: bool, tables: tuple[str, ...], keys: Mapping[str, Key], probe: Callable[[Source], Probe], network: bool = True)`**
 
 What the registry knows of a provider without building it.
 
-- `factory` makes the provider from its TOML table and the [`Env`](#crypto_quantconfigsecrets).
+- `factory` makes the provider from its TOML table, the [`Env`](#crypto_quantconfigsecrets) and the
+  [`HttpLimits`](#crypto_quantprovidersbase) of the file. It sees no other table.
 - `licences` has one [`Licence`](#crypto_quantlicence) for each family of endpoints. An empty mapping is refused.
 - `needs_terms` says that you have to accept terms. `tables` names the tables that it fills.
 - `keys` are the [`Key`](#crypto_quantconfigschema) entries of its table `[providers.<name>]`, named by texts. Their fields must
@@ -1473,7 +1499,7 @@ def probe(source):
     return Probe(start, end, "1d", None, None, "AAA-INDEX", None)
 
 
-local = ProviderEntry(lambda table, env: Mine(), Mine.licences, False, ("series",), {}, probe, network=False)
+local = ProviderEntry(lambda table, env, limits: Mine(), Mine.licences, False, ("series",), {}, probe, network=False)
 source = build("mine", load_settings("config.toml"), {"mine": local})
 assert isinstance(source, SeriesSource)
 window = probe(source)
@@ -1481,7 +1507,7 @@ assert len(source.series("AAA-INDEX", window.start, window.end).frame) == 1
 
 # A provider that uses the network stays off until you allow it in the file.
 keys = {"enabled": Key("bool", "Use this source", protected=True)}
-online = ProviderEntry(lambda table, env: Mine(), Mine.licences, False, ("series",), keys, probe)
+online = ProviderEntry(lambda table, env, limits: Mine(), Mine.licences, False, ("series",), keys, probe)
 try:
     build("mine", load_settings("config.toml"), {"mine": online})
 except ProviderDisabledError as error:

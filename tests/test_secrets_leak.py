@@ -36,13 +36,14 @@ from crypto_quant.providers.registry import ProviderEntry, build
 from crypto_quant.providers.synthetic import SyntheticProvider
 from crypto_quant.testing import ContractFailure, data_checks, run_checks
 from crypto_quant.testing.data import _data_checks, _run_checks
+from tests.config_samples import SHIPPED
 from tests.conftest import run
 
 SECRET = "Inv3nted/Key+4815162342"
 NOW = datetime(2026, 12, 25, tzinfo=UTC)
 LICENCE = Licence(storage="allowed", terms_url="https://example.invalid/terms", read_on=date(2026, 12, 1))
 DAY = datetime(2024, 1, 10, tzinfo=UTC)
-SOURCE = registry._BUILT_IN["synthetic"].factory({}, None)  # pyrefly: ignore[bad-argument-type]
+SOURCE = registry._BUILT_IN["synthetic"].factory({}, None, SHIPPED)  # pyrefly: ignore[bad-argument-type]
 assert isinstance(SOURCE, SyntheticProvider)
 WORLD, CLOCK = SOURCE.world, SOURCE.clock
 FORMS = (SECRET, quote(SECRET, safe=""), quote(SECRET), quote_plus(SECRET), "Inv3nted", "4815162342")
@@ -204,7 +205,7 @@ def entry(factory):
     return ProviderEntry(factory, licences, False, (), {"enabled": ENABLED}, lambda source: probe)
 
 
-def raising_factory(table, env):
+def raising_factory(table, env, limits):
     env.get("MY_KEY")
     raise OSError(IN_PATH)
 
@@ -280,7 +281,7 @@ def test_a_check_of_a_plugin_shows_no_key(flags, project, monkeypatch):
     class Probed(Raising):
         pass
 
-    def factory(table, env):
+    def factory(table, env, limits):
         env.get("MY_KEY")
         return Probed(IN_PATH)
 
@@ -313,7 +314,7 @@ class Failing(SyntheticProvider):
 
 
 def test_bars():
-    built = registry._BUILT_IN["synthetic"].factory({}, None)
+    built = registry._BUILT_IN["synthetic"].factory({}, None, None)
     source = Failing(built.world, built.clock)
     probe = registry._BUILT_IN["synthetic"].probe(source)
     checks = data_checks(source, probe, now=datetime(2026, 12, 25, tzinfo=UTC))
@@ -347,7 +348,7 @@ def test_the_values_are_replaced_before_the_urls_are_cut(how, empty_folder, monk
     (empty_folder / ".env").write_text(f'MY_KEY="{SHORT_PARTS}"\n', encoding="utf-8")
     message = f"cannot reach https://api.example.invalid/{SHORT_PARTS}/klines"
 
-    def factory(table, env):
+    def factory(table, env, limits):
         raise OSError(message)
 
     install(monkeypatch, entry(factory) if how == "a factory" else ImportError(message))
@@ -408,7 +409,7 @@ def installed(folder, monkeypatch, dotenv, message=None, factory=None, **env):
     for name, value in env.items():
         monkeypatch.setenv(name, value)
 
-    def made(table, env):
+    def made(table, env, limits):
         key = env.get("MY_KEY")
         assert message is not None
         return Raising(message(key.reveal() if key else ""))
@@ -657,7 +658,7 @@ URLLIB = (
 @FLAGS
 @pytest.mark.parametrize("where", ["bars", "factory"])
 def test_the_key_in_the_path_of_a_url_of_the_env_is_found(where, flags, empty_folder, monkeypatch):
-    def raising(table, env):
+    def raising(table, env, limits):
         raise OSError(URLLIB)
 
     dotenv = f"RPC_URL=https://node.example/v2/{PATH_KEY}\n"
@@ -816,7 +817,7 @@ def test_a_cell_that_holds_json_in_json_shows_no_key(cell, flags, empty_folder, 
             return Batch(batch.frame.assign(**{cell: json.dumps({"body": inner})}), batch.gaps)
 
     dotenv = f"MY_KEY='{written_to_env(ESCAPED)}'\n"
-    installed(empty_folder, monkeypatch, dotenv, factory=lambda table, env: Telling(WORLD, CLOCK))
+    installed(empty_folder, monkeypatch, dotenv, factory=lambda table, env, limits: Telling(WORLD, CLOCK))
     result = run("providers", "test", "bad", *flags)
     said = result.output
     if flags:

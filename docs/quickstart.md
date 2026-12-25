@@ -189,6 +189,19 @@ extra_stores = []                       # read-only copies, for example from the
 device = "cpu"                          # cpu | cuda
 n_jobs = 1
 seed = 20260101
+
+[http]                                  # every request that we send ourselves; a venue that allows less gets less
+requests_per_second = 5                 # to one provider; 0.1 to 20
+connect_timeout_s = 5                   # seconds, also for the TLS handshake and for each sending; 1 to 60
+read_timeout_s = 60                     # seconds without a byte; 1 to 300
+request_max_s = 300                     # seconds for one try in all; longer than read_timeout_s, up to 3600
+max_body_mb = 256                       # MiB of one answer; 1 to 2048
+retries = 3                             # further tries after a server error or a broken connection; 0 to 10
+backoff_s = 1                           # seconds before the first of them, doubled for each next one, up to max_wait_s; 0.1 to 60
+rate_limit_wait_s = 10                  # seconds after a 429 or 418 that does not say how long; 1 to 600, not above max_wait_s
+rate_limit_tries = 5                    # calls that end in a 429 or 418; 1 to 10
+max_wait_s = 120                        # seconds; when a venue asks for a longer wait, it is a gap at once; 1 to 3600
+max_hold_s = 86400                      # seconds; the longest time that such a wait is held; not below max_wait_s, up to 604800
 ```
 
 You can change it with any text editor. The [configuration reference](configuration.md) explains each key.
@@ -237,16 +250,29 @@ uv run crypto-quant config show
 ```
 file: .../crypto_quant/config.toml
 
-| key                | value        |
-|--------------------|--------------|
-| config_version     | 1            |
-| mode               | "paper"      |
-| paths.store        | "data/store" |
-| paths.extra_stores | []           |
-| compute.device     | "cpu"        |
-| compute.n_jobs     | 1            |
-| compute.seed       | 20260101     |
+| key                      | value        | bound                    |
+|--------------------------|--------------|--------------------------|
+| config_version           | 1            |                          |
+| mode                     | "paper"      |                          |
+| paths.store              | "data/store" |                          |
+| paths.extra_stores       | []           |                          |
+| compute.device           | "cpu"        |                          |
+| compute.n_jobs           | 1            | at least 1               |
+| compute.seed             | 20260101     | at least 0               |
+| http.requests_per_second | 5            | at least 0.1, at most 20 |
+| http.connect_timeout_s   | 5            | at least 1, at most 60   |
+| http.read_timeout_s      | 60           | at least 1, at most 300  |
+| http.request_max_s       | 300          | at most 3600             |
+| http.max_body_mb         | 256          | at least 1, at most 2048 |
+| http.retries             | 3            | at least 0, at most 10   |
+| http.backoff_s           | 1            | at least 0.1, at most 60 |
+| http.rate_limit_wait_s   | 10           | at least 1, at most 600  |
+| http.rate_limit_tries    | 5            | at least 1, at most 10   |
+| http.max_wait_s          | 120          | at least 1, at most 3600 |
+| http.max_hold_s          | 86400        | at most 604800           |
 ```
+
+`bound` says between which numbers a value must lie. The table `[http]` limits how the package asks for data; nothing asks for any yet.
 
 #### See what you changed
 
@@ -291,13 +317,15 @@ It prints the same list, then the exact difference, and asks. Type `y`:
 ```
 --- .../crypto_quant/config.toml
 +++ repaired
-@@ -9,5 +9,5 @@
+@@ -9,7 +9,7 @@
  
  [compute]
  device = "cpu"                          # cpu | cuda
 -n_job = "4"
 +n_jobs = 4
  seed = 20260101
+ 
+ [http]                                  # every request that we send ourselves; a venue that allows less gets less
 Write these changes? [y/N]: y
 written; the old file is .../crypto_quant/config.toml.bak-20261224-215940
 the file and its backup take the access rights of the folder, not those of the old file

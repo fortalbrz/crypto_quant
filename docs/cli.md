@@ -350,7 +350,7 @@ error: there is no folder .../nofolder; init creates none. Create it first.
 
 ### config show
 
-Shows every value of your file. The file must be valid.
+Shows every value of your file, and between which numbers it must lie. The file must be valid.
 
 | Option | Meaning |
 |---|---|
@@ -365,15 +365,26 @@ uv run crypto-quant config show
 ```
 file: .../config.toml
 
-| key                | value        |
-|--------------------|--------------|
-| config_version     | 1            |
-| mode               | "paper"      |
-| paths.store        | "data/store" |
-| paths.extra_stores | []           |
-| compute.device     | "cpu"        |
-| compute.n_jobs     | 1            |
-| compute.seed       | 20260101     |
+| key                      | value        | bound                    |
+|--------------------------|--------------|--------------------------|
+| config_version           | 1            |                          |
+| mode                     | "paper"      |                          |
+| paths.store              | "data/store" |                          |
+| paths.extra_stores       | []           |                          |
+| compute.device           | "cpu"        |                          |
+| compute.n_jobs           | 1            | at least 1               |
+| compute.seed             | 20260101     | at least 0               |
+| http.requests_per_second | 5            | at least 0.1, at most 20 |
+| http.connect_timeout_s   | 5            | at least 1, at most 60   |
+| http.read_timeout_s      | 60           | at least 1, at most 300  |
+| http.request_max_s       | 300          | at most 3600             |
+| http.max_body_mb         | 256          | at least 1, at most 2048 |
+| http.retries             | 3            | at least 0, at most 10   |
+| http.backoff_s           | 1            | at least 0.1, at most 60 |
+| http.rate_limit_wait_s   | 10           | at least 1, at most 600  |
+| http.rate_limit_tries    | 5            | at least 1, at most 10   |
+| http.max_wait_s          | 120          | at least 1, at most 3600 |
+| http.max_hold_s          | 86400        | at most 604800           |
 ```
 
 ```bash
@@ -394,10 +405,27 @@ uv run crypto-quant config show --json
       "device": "cpu",
       "n_jobs": 1,
       "seed": 20260101
+    },
+    "http": {
+      "requests_per_second": 5,
+      "connect_timeout_s": 5,
+      "read_timeout_s": 60,
+      "request_max_s": 300,
+      "max_body_mb": 256,
+      "retries": 3,
+      "backoff_s": 1,
+      "rate_limit_wait_s": 10,
+      "rate_limit_tries": 5,
+      "max_wait_s": 120,
+      "max_hold_s": 86400
     }
   }
 }
 ```
+
+The column `bound` is empty for a key that takes no number or any number. A rule between two keys, such as `http.request_max_s` above
+`http.read_timeout_s`, is not in it: the comments of the file and the [configuration reference](configuration.md) say it. The keys of an
+installed plugin show their bounds too. `--json` has no bounds.
 
 The values are those of the TOML file. Variables of the environment and of `.env` are not shown.
 
@@ -514,12 +542,15 @@ doctor can repair:
   line 13: renamed sede to seed
 --- .../config.toml
 +++ repaired
-@@ -10,4 +10,4 @@
+@@ -10,7 +10,7 @@
  [compute]
  device = "cpu"                          # cpu | cuda
  n_jobs = 1
 -sede = 20260101
 +seed = 20260101
+ 
+ [http]                                  # every request that we send ourselves; a venue that allows less gets less
+ requests_per_second = 5                 # to one provider; 0.1 to 20
 Write these changes? [y/N]: y
 written; the old file is .../config.toml.bak-20261224-215128
 the file and its backup take the access rights of the folder, not those of the old file

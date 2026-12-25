@@ -43,7 +43,7 @@ class Point:
 
 
 def entry(built, keys):
-    def factory(table, env):
+    def factory(table, env, limits):
         built.append(table)
         return Good()
 

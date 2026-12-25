@@ -4,16 +4,19 @@ What it says about a request, in ``Fetched.detail`` and in the log, is the host,
 parameters, and never the message of an exception. Only for an exception that is no fault of the network, which is a
 mistake of a program, a DEBUG line holds the traceback, through ``clean``.
 
-A try takes five minutes, from the first request to the end of the body, with its redirects and all its waits, and a
-body has 256 MB at most. The time is that of ``timer``, which counts seconds that pass and which nobody can set, not
-that of the clock. The TLS socket keeps the limit in every phase of the answer (``_limit``). An answer that ends early,
-as its time is over or its connection fails, keeps its status once the first line was read.
+Every limit is a key of the table ``[http]`` of the configuration (``HttpLimits``); none has a default here.
 
-A try may pass the limit by one connect (5 s for each address of the host), TLS handshake (5 s in all) or sending (5 s
-for each write), and by the name look-up, which takes as long as the system does; it ends right after. Bounded only
-for each read are the answer of a proxy to CONNECT (5 s) and, through a proxy that itself speaks TLS, the handshake
-(5 s) and the answer (60 s) of the host; the time is then looked at between two reads of the body, as with a session
-that has its own adapter for https.
+A try takes ``request_max_s``, from the first request to the end of the body, with its redirects and all its waits, and
+a body has ``max_body_mb`` MiB at most. The time is that of ``timer``, which counts seconds that pass and which nobody
+can set, not that of the clock. The TLS socket keeps the limit in every phase of the answer (``_limit``). An answer that
+ends early, as its time is over or its connection fails, keeps its status once the first line was read.
+
+``connect_timeout_s`` is also the time-out of the TLS handshake and of each write. A try may pass its limit by one
+connect (that time for each address of the host), one handshake (that time in all) or one sending (that time for each
+write), and by the name look-up, which takes as long as the system does; it ends right after. Bounded only for each
+read are the answer of a proxy to CONNECT (``connect_timeout_s``) and, through a proxy that itself speaks TLS, the
+handshake (``connect_timeout_s``) and the answer (``read_timeout_s``) of the host; the time is then looked at between
+two reads of the body, as with a session that has its own adapter for https.
 
 A certificate that is taken out of the bundle on the disk stays trusted until the process ends.
 """
@@ -44,20 +47,14 @@ from crypto_quant import __version__
 from crypto_quant._redact import clean
 from crypto_quant.models import Clock, Download, GapReason
 from crypto_quant.providers._limit import Adapter, SlowError, Try, current
+from crypto_quant.providers.base import HttpLimits
 
 _log = logging.getLogger(__name__)
 
-_TIMEOUT = (5.0, 60.0)  # seconds to connect and to read
-_BACKOFF = (1.0, 2.0, 4.0)  # seconds before each further try after a server error or a fault
-_WAIT = 10.0  # seconds after a 429 or 418 that does not say how long
-_LONGEST = 120.0  # seconds; a longer wait is a gap
-_LIMITED = 5  # calls that end in a 429 or 418
 _REDIRECTS = 3
 _MOVED = (301, 302, 303, 307, 308)
 _GEO = (403, 451)
 _RATE = (418, 429)
-_TRY = 300.0  # seconds that a try may take in all
-_LARGEST = 256 * 1024 * 1024  # bytes of a body, unpacked
 _PIECE = 64 * 1024  # bytes read at once
 _NETWORK = (OSError, HTTPError)  # what requests and urllib3 raise; the errors of requests are OSErrors
 
@@ -90,42 +87,47 @@ class Http:
 
     A wait that a venue asks for with a 429 or 418, or in the ``Retry-After`` of a 503, holds for all calls of all
     threads as soon as the headers are there. Until it has passed, a call gives a "rate_limit" gap without a request,
-    unless a call is about to try again and the wait is at most two minutes: then the others wait with it.
+    unless a call is about to try again and the wait is at most ``max_wait_s``: then the others wait with it. A wait
+    longer than ``max_hold_s`` counts as that.
     """
 
     def __init__(
         self,
         clock: Clock,
+        limits: HttpLimits,
         *,
-        per_second: float = 5.0,
+        venue_per_second: float | None = None,
         session: requests.Session | None = None,
         sleep: Callable[[float], None] = time.sleep,
         terms_version: str = "",
         timer: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Hold the pace of ``per_second`` requests over all calls.
+        """Hold one pace over all calls: that of ``limits``, or of the venue when that is slower.
 
         Args:
             clock: Where the time comes from.
-            per_second: Requests in a second at most.
+            limits: The table ``[http]`` of the configuration.
+            venue_per_second: Requests in a second that the venue allows; None when that is not known to be less.
             session: Sends the requests; it stops keeping cookies, and the adapter of ``requests`` for https is replaced
-                by one whose connections can be cut. It must not have hooks that raise, nor retries in an adapter, which
-                would be neither paced nor counted.
+                by one whose connections can be cut. Its hooks must neither raise nor read the body. It must not have
+                retries in an adapter, which would be neither paced nor counted.
             sleep: Waits.
             terms_version: Of the terms under which the data is fetched.
             timer: Seconds that pass, from any start.
 
         Raises:
-            ValueError: ``per_second`` is not above zero.
+            ValueError: A pace is not above zero.
         """
-        if not per_second > 0:
-            raise ValueError(f"per_second must be above zero: {per_second}")
+        paces = [limits.requests_per_second, *([] if venue_per_second is None else [venue_per_second])]
+        if not all(pace > 0 for pace in paces):
+            raise ValueError(f"requests_per_second and venue_per_second must be above zero: {paces}")
         self.clock = clock
+        self.limits = limits
         self.session = requests.Session() if session is None else session
         self.session.cookies.set_policy(DefaultCookiePolicy(allowed_domains=()))
         if type(self.session.get_adapter("https://")) is HTTPAdapter:  # another one is the caller's choice
             self.session.mount("https://", Adapter())
-        self._interval = 1 / per_second
+        self._interval = 1 / min(paces)
         self._sleep = sleep
         self._terms_version = terms_version
         self._timer = timer
@@ -156,8 +158,8 @@ class Http:
                 return fetched
             wait = 0.0  # what the venue asked for is waited for before the next request, as every call does
             if waits is None:
-                waits = again and faults < len(_BACKOFF)
-                wait = _BACKOFF[faults] if waits else 0.0
+                waits = again and faults < self.limits.retries
+                wait = min(self.limits.backoff_s * 2**faults, self.limits.max_wait_s) if waits else 0.0
             if not waits:
                 _log.warning("request failed: %s", fetched.detail)
                 return fetched
@@ -177,14 +179,14 @@ class Http:
         Returns:
             What it gave, whether it may be tried again as a fault, and what ``_ask`` says of its answer.
         """
-        now, waits = Try(self._timer, _TRY), None
+        now, waits = Try(self._timer, self.limits.request_max_s), None
         outer = current.set(now)  # until the body is read
         try:
             with self._get(url, params, now) as response:  # closes it, whatever happens
                 waits = self._ask(response, now, faults, limited)
                 return (*self._read(response, now), waits)
         except _HeldError as held:
-            until = self.clock.now() + timedelta(seconds=min(held.seconds, 1e9))
+            until = self.clock.now() + timedelta(seconds=held.seconds)
             detail = f"rate limited until {until.isoformat(timespec='seconds')}"
             return self._gap("rate_limit", url, detail), False, None
         except Exception as exc:  # whatever requests and urllib3 raise
@@ -211,7 +213,7 @@ class Http:
                 params=params,
                 headers={"User-Agent": f"crypto-quant/{__version__}"},
                 auth=_no_auth,
-                timeout=_TIMEOUT,
+                timeout=(self.limits.connect_timeout_s, self.limits.read_timeout_s),
                 allow_redirects=False,  # so another host gets no request at all
                 stream=True,  # the status is known before the body is read
                 hooks={"response": [*([hooks] if callable(hooks) else hooks), set_aside]},
@@ -241,12 +243,13 @@ class Http:
         if not now.fault:  # else it may be cut short; it may be too when the server just closed, which is no fault
             asked = _retry_after(response.headers.get("Retry-After"), self.clock.now())
         if status in _RATE:
-            asked, more = _WAIT if asked is None else asked, limited + 1 < _LIMITED
+            asked = self.limits.rate_limit_wait_s if asked is None else asked
+            more = limited + 1 < self.limits.rate_limit_tries
         elif status == 503 and asked is not None:
-            more = faults < len(_BACKOFF)
+            more = faults < self.limits.retries
         else:
             return None
-        waits = more and asked <= _LONGEST
+        waits = more and asked <= self.limits.max_wait_s
         self._hold(asked, closed=not waits)
         return waits
 
@@ -260,7 +263,7 @@ class Http:
         while True:
             left, closed = self._left()
             if left:
-                if closed or left > _LONGEST:
+                if closed or left > self.limits.max_wait_s:
                     raise _HeldError(left)
                 self._pause(left, now)
                 continue
@@ -300,6 +303,7 @@ class Http:
         return left if left >= 0.001 else 0.0
 
     def _hold(self, seconds: float, *, closed: bool) -> None:
+        seconds = min(seconds, self.limits.max_hold_s)  # here only: whether to wait is decided on what was asked
         with self._state:
             left = self._remaining()
             self._closed = closed or (left > 0 and self._closed)
@@ -354,7 +358,7 @@ class Http:
             if not piece:
                 return
             body += piece
-            if len(body) > _LARGEST:
+            if len(body) > self.limits.max_body_mb * 1024 * 1024:
                 raise _LargeError
 
     def _fault(self, url: str, exc: Exception, *, status: int | None = None) -> tuple[Fetched, bool]:

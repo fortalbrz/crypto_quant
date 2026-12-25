@@ -21,7 +21,7 @@ from crypto_quant.config.secrets import Env
 from crypto_quant.errors import ConfigError, ProviderDisabledError
 from crypto_quant.instruments import Specs
 from crypto_quant.licence import Licence
-from crypto_quant.providers.base import InstrumentSource, Probe, Source
+from crypto_quant.providers.base import HttpLimits, InstrumentSource, Probe, Source
 from crypto_quant.providers.synthetic import SyntheticProvider, World
 
 __all__ = [
@@ -44,7 +44,7 @@ _UNSET = ("never", "paper")  # and Key.unset
 class ProviderEntry:
     """What the registry knows of a provider without building it."""
 
-    factory: Callable[[Mapping[str, Any], Env], Source]  # its TOML table and the environment
+    factory: Callable[[Mapping[str, Any], Env, HttpLimits], Source]  # its TOML table, the environment and [http]
     licences: Mapping[str, Licence]
     needs_terms: bool
     tables: tuple[str, ...]  # the tables of the store that it fills
@@ -63,7 +63,7 @@ class _At:
         return self.instant
 
 
-def _synthetic(table: Mapping[str, Any], env: Env) -> Source:  # ruff: ignore[unused-function-parameter] - it has no key and no secret
+def _synthetic(table: Mapping[str, Any], env: Env, limits: HttpLimits) -> Source:  # ruff: ignore[unused-function-parameter] - it has no key, no secret and no network
     """The synthetic market as of the end of its day 80, so that it says the same on every day."""
     world = World(20260101)
     return SyntheticProvider(world, _At(world.start + timedelta(days=81)))
@@ -303,7 +303,7 @@ def build(
         known = sorted({*(_installed_names() if entries is None else entries)} - {name})
         raise ConfigError(f"there is no provider {name!r}; known: {', '.join(known) or 'none'}.")
     table = _table_for_factory(name, entry, settings, today or date.today())
-    return entry.factory(table, settings.env)
+    return entry.factory(table, settings.env, HttpLimits.of(settings.table("http")))
 
 
 def _table_for_factory(name: str, entry: ProviderEntry, settings: Settings, today: date) -> Mapping[str, Any]:

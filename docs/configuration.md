@@ -15,3 +15,14 @@ The defaults below are those of the shipped profile `paper-free.toml`.
 | `compute.device` | text, one of `"cpu"`, `"cuda"` | `"cpu"` | Where arrays are computed: cpu or cuda (NVIDIA GPU) |
 | `compute.n_jobs` | whole number, at least 1 | `1` | Number of parallel workers; the results do not depend on it |
 | `compute.seed` | whole number, at least 0 | `20260101` | Seed of the random numbers |
+| `http.requests_per_second` | number, at least 0.1, at most 20 | `5` | Requests per second to one provider at most |
+| `http.connect_timeout_s` | number, at least 1, at most 60 | `5` | Seconds for a connect, for the TLS handshake and for each sending |
+| `http.read_timeout_s` | number, at least 1, at most 300 | `60` | Seconds without a byte of an answer |
+| `http.request_max_s` | number, at most 3600 | `300` | Seconds for one try in all; above read_timeout_s |
+| `http.max_body_mb` | whole number, at least 1, at most 2048 | `256` | Largest answer, unpacked, in MiB |
+| `http.retries` | whole number, at least 0, at most 10 | `3` | Further tries after a server error or a broken connection |
+| `http.backoff_s` | number, at least 0.1, at most 60 | `1` | Seconds before the first further try, doubled for each next one, up to max_wait_s |
+| `http.rate_limit_wait_s` | number, at least 1, at most 600 | `10` | Seconds after a 429 or 418 that does not say how long; not above max_wait_s |
+| `http.rate_limit_tries` | whole number, at least 1, at most 10 | `5` | Calls that end in a 429 or 418 before a gap |
+| `http.max_wait_s` | number, at least 1, at most 3600 | `120` | Seconds; a longer wait that a venue asks for is a gap at once |
+| `http.max_hold_s` | number, at most 604800 | `86400` | Seconds; a longer wait that a venue asks for is held for this time only; not below max_wait_s |

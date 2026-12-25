@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import tomllib
 from dataclasses import replace
 
+from crypto_quant.config.loader import profile_text
 from crypto_quant.config.schema import SCHEMA, Key, Schema
+from crypto_quant.providers.base import HttpLimits
+
+SHIPPED = HttpLimits.of(tomllib.loads(profile_text())["http"])
 
 SAMPLE: Schema = replace(
     SCHEMA,
@@ -27,7 +32,23 @@ SAMPLE: Schema = replace(
     rules=(),
 )
 
-SAMPLE_TEXT = """\
+HTTP_TEXT = """
+[http]
+requests_per_second = 5
+connect_timeout_s = 5
+read_timeout_s = 60
+request_max_s = 300
+max_body_mb = 256
+retries = 3
+backoff_s = 1
+rate_limit_wait_s = 10
+rate_limit_tries = 5
+max_wait_s = 120
+max_hold_s = 86400
+"""
+
+SAMPLE_TEXT = (
+    """\
 # A sample file for the tests.
 config_version = 1
 mode = "paper"                  # paper | demo | live
@@ -53,3 +74,5 @@ enabled = false
 accept_terms = ""
 api_key_env = ""
 """
+    + HTTP_TEXT
+)

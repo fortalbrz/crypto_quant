@@ -120,7 +120,9 @@ Schema(version, root, tables, named, rules=())     tables must be present and co
   rules: checks across tables, run only when all else is valid
 Issue(code, path, line, message, suggestion=None)     its message never quotes a text of the file
   code: syntax missing_key missing_table unknown_key unknown_table wrong_type bad_value unset old_version new_version
-SCHEMA (version 1): config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute] device n_jobs seed
+SCHEMA (version 1): config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute] device n_jobs seed,
+  [http] (the limits of every request; keys in <config>) with three rules: request_max_s above read_timeout_s, rate_limit_wait_s not
+  above max_wait_s, max_hold_s not below max_wait_s
 validate(data, text, schema=SCHEMA, *, today=None) -> tuple[Issue, ...]     data from tomllib; all issues at once, another version alone
   config/schema.py also has find_line(text, path) -> int | None, inside the module: 1-based; an absent key gives
   the header of its table; None when no line is certain
@@ -158,6 +160,8 @@ Secret.reveal() -> str; repr and str of Secret and Env hide every value.
 differences(values, profile_values) -> ((path, yours, shipped), ...)     every leaf; an absent side is None; lists are lists
   a bool never equals a number, 10 equals 10.0; an empty table of one side only is listed as {}
 plain(value) -> dicts and lists instead of read-only tables and tuples
+bounds(key) -> str     "at least 0.1, at most 20", or "" without bounds; the column `bound` of `config show`. A rule between two keys is
+  not part of it
 
 # --- configuration: repair (config/doctor.py) --- [implemented]
 repair(text, schema, profile) -> Repair(text, changes, left)     pure, never raises for a bad file; what `doctor` runs. profile is its TOML text.
@@ -376,7 +380,11 @@ Protocols, all runtime_checkable (isinstance looks at names only); each method r
   scope: a spec, or an asset_id for all its options. Windows are [start, end).
   [planned] QuoteSource.quote(base, quote) -> Quote (live only, not stored), LiquidationStream.liquidations(specs) -> Iterator[Batch]
 Probe(start, end, interval, spec, asset_id, series_id, open_interest_interval)    frozen; None: the provider has none
-ProviderEntry(factory(table, env), licences, needs_terms, tables, keys, probe, network=True)    frozen
+HttpLimits(requests_per_second, connect_timeout_s, read_timeout_s, request_max_s, max_body_mb, retries, backoff_s, rate_limit_wait_s,
+  rate_limit_tries, max_wait_s, max_hold_s)    frozen; no default: the values of [http]. HttpLimits.of(settings.table("http")). The pace
+  is that to one provider: two hosts of one share it or are asked one after the other. A longer wait of a venue than max_wait_s is a gap
+  at once, and is held for all calls for max_hold_s at most
+ProviderEntry(factory(table, env, limits), licences, needs_terms, tables, keys, probe, network=True)    frozen
 providers() -> Mapping[name, ProviderEntry]     built in (synthetic) and entry points of group "crypto_quant.providers"; a plugin
   that fails to load, is no ProviderEntry, takes a taken name or is named "*" is skipped with a warning
 build(name, settings, entries=None, *, today=None) -> Source    loads only the plugin of that name. A provider with network, terms
@@ -543,14 +551,16 @@ Keys of this release [implemented]:
   (root)      config_version mode
   [paths]     store extra_stores
   [compute]   device n_jobs seed
+  [http]      requests_per_second connect_timeout_s read_timeout_s request_max_s max_body_mb retries backoff_s rate_limit_wait_s rate_limit_tries max_wait_s max_hold_s
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
 Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
   table of a later release is an unknown key, so an error: start from `init`, never from this list.
-  Known order: M0a config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute]; M0c providers, recorder; M1 data;
+  Known order: M0a config_version, mode (only "paper" accepted), [paths] store extra_stores, [compute]; M0c http, providers, recorder; M1 data;
   M2 paths.journal; M4 paths.state, limits, guards, runner, alerts, heartbeat. Profiles: paper-free M0a, research-paid M3b, live-guarded M4.
 All tables as designed [planned: with each milestone]:
   config_version, mode = "paper" | "demo" | "live"
   [paths] store journal state extra_stores                 [compute] device n_jobs seed
+  [http] the keys listed above, clock_warn_s
   [data] bars funding options macro usdc_usd usdc_usd_sources
   [providers.<name>] enabled accept_terms api_key_env max_cost_usd
   [recorder] items option_assets option_settlements ("coin" and "usdc" as shipped; from M0c) min_free_gb heartbeat_url_env
