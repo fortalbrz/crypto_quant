@@ -325,8 +325,9 @@ class DeribitProvider:
 
     def _read(self, tape: _Tape, low: datetime, high: datetime, now: datetime) -> None:
         """Ask the host that holds the window, and the main one for what the history does not give."""
-        cut = now - _WWW_KEEPS
-        if low >= cut:
+        line = _millis(now - _WWW_KEEPS)  # stamps are whole milliseconds, so the two parts of a window meet at one
+        cut = _EPOCH + line * _MILLISECOND
+        if tape.first >= line:
             self._recent(tape, tape.first, low, high)
             return
         history = self._pages(self._history, _HISTORY, tape, tape.first)
@@ -345,7 +346,9 @@ class DeribitProvider:
         )
         cursor = tape.first if failed is None else failed.cursor
         # What the main host still has is read now, whatever the history did: a day later it is gone there too.
-        split = max(cursor, min(_millis(cut), tape.stop))
+        split = max(cursor, min(line, tape.stop))
+        if failed is None:
+            tape.bound(split)  # what could not be read there is asked again, or is before it
         later = self._pages(self._http, _WWW, tape, split) if split < tape.stop else None
         if failed is not None and failed.fetched.unknown_host:
             # A machine without a network sees an unknown host too: only the main host can tell the two apart.
@@ -436,7 +439,7 @@ class _Read(NamedTuple):
     """What the pages of one host gave."""
 
     failed: _Failed | None  # None when every trade from the first stamp on came
-    answered: bool  # the venue had a trade of the window, of whatever coin
+    answered: bool  # the venue gave a trade with a stamp of the window, of whatever coin
     reached: bool  # a request got an answer
 
 
@@ -450,23 +453,26 @@ class _Tape:
     call: _Call
     rows: dict[str, dict[str, Any]] = field(default_factory=dict)  # by the id of the trade
     broken: dict[str, tuple[int, int]] = field(default_factory=dict)  # where each unreadable row may lie
+    nameless: set[str] = field(default_factory=set)  # those of them without an id: labels that we gave
 
     def take(self, rows: list[Any], cursor: int, now: datetime) -> tuple[int, bool]:
-        """Keep the trades of one page; how many are new, and whether it held a trade of the window."""
+        """Keep the trades of one page; how many are new, and whether it held a stamp of the window."""
         before, answered = len(self.rows), False
         spans = _spans(rows, cursor, self.stop)
+        before_it = {label for label in self.nameless if self.broken[label][0] >= cursor}
+        again: set[str] = set()
         for number, row in enumerate(rows):
             entry = row if isinstance(row, dict) else {}
             trade_id, name = entry.get("trade_id"), entry.get("instrument_name")
             stamp = entry.get("timestamp")
             if type(stamp) is int and (stamp == self.stop or 0 <= stamp < self.first):
                 continue  # not of this window
-            answered = True
+            inside = type(stamp) is int and self.first <= stamp < self.stop
+            answered |= inside
             if isinstance(trade_id, str) and trade_id in self.rows:
                 continue
             if isinstance(name, str) and not self.half.holds(name, self.call.unknown):
                 continue
-            inside = type(stamp) is int and self.first <= stamp < self.stop
             try:
                 if is_text(trade_id) and isinstance(name, str) and inside:
                     self.rows[cast("str", trade_id)] = _trade(cast("str", trade_id), name, entry, self.half, now)
@@ -474,8 +480,20 @@ class _Tape:
                     continue
             except (TypeError, ValueError, ArithmeticError, SchemaError):
                 pass
-            label = trade_id if is_text(trade_id) else f"{cursor}/{number}"
-            self.broken[cast("str", label)] = (stamp, stamp + 1) if inside else spans[number]
+            span = (stamp, stamp + 1) if inside else spans[number]
+            if is_text(trade_id):
+                self.broken[cast("str", trade_id)] = span
+                continue
+            label = f"{cursor}/{number}"
+            self.broken[label] = span
+            self.nameless.add(label)
+            if span[0] <= cursor:
+                again.add(label)
+        # A page begins at the last stamp of the page before, so a row without an id that stood there comes again and
+        # is not a second one. One that does not come again keeps its gap: of several, the widest.
+        for label in sorted(before_it - again, key=lambda one: (self.broken[one][1], one))[: len(again)]:
+            del self.broken[label]
+            self.nameless.remove(label)
         return len(self.rows) - before, answered
 
     def bound(self, high: int) -> None:
@@ -502,6 +520,9 @@ class _Tape:
             self.empty(low, high)
 
     def empty(self, low: datetime, high: datetime) -> None:
+        """The gap of a stretch without a trade, unless a row that cannot be read may lie in it: that one has a gap."""
+        if any(first < _millis(high) and end > _millis(low) for first, end in self.broken.values()):
+            return
         detail = f"{self.half.name}: the venue has no trade in this window"
         logger.warning("gap: %s", detail)
         self.call.gaps.append(Gap(low, high, "empty", detail))
