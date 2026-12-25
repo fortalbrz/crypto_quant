@@ -37,7 +37,8 @@ All notable changes to this project are documented here. The format follows
 - **Synthetic market** (`crypto_quant.providers.synthetic`): an invented market (`World`, `SyntheticProvider`), the
   provider `synthetic`, to test everything with and without the network.
 - **Contract suite of data providers** (`crypto_quant.testing`): `data_checks` and `run_checks`, without pytest, and the
-  commands `providers list`, `providers test [NAME]` and `test providers [NAME]`.
+  commands `providers list`, `providers test [NAME]` and `test providers [NAME]`. Error text of a provider is shown without
+  the secrets of its URLs and without the values of `.env` (`Env.redact`).
 - **Documents**: README, architecture and roadmap, and tests that keep the documents in step with the code.
 - **Guides**: [quickstart](docs/quickstart.md), [Python SDK](docs/sdk.md) and [command line](docs/cli.md). Each keeps what works
   today apart from what is planned, and tests run their examples and compare output, options, exit codes and signatures.

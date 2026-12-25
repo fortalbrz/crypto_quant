@@ -784,6 +784,8 @@ synthetic: all 64 checks passed
 - A provider that cannot be built fails with the check `source.build`, and the run goes on.
 - A table that the entry of a provider declares and no check asked for, such as `bars` when its probe has no instrument, fails with
   the check `source.tables`.
+- The text of an error of a provider is shown without the user, password, query and fragment of its URLs, and with `***` for each
+  value of `.env` and of each variable that the provider asked for.
 - A provider that uses the network is asked over the network, and the output says so before the first request. With `--json` these notes, and the providers
   that were left out, go to standard error, so that standard output holds one JSON document and nothing else.
 

@@ -218,8 +218,6 @@ def load_settings(path: str | Path | None = None, *, schema: Schema = SCHEMA) ->
     source = locate(path, os.environ, Path.cwd())
     text, data = read_document(source)
     checked, unusable = _with_plugins(data, schema)
-    for name, why in unusable.items():
-        logger.warning("plugin %r cannot be used, so its table is not checked: %s", name, why)
     if issues := validate(data, text, checked):
         raise ConfigInvalidError(source, issues)
     canonical = None
@@ -232,7 +230,10 @@ def load_settings(path: str | Path | None = None, *, schema: Schema = SCHEMA) ->
         raise ConfigInvalidError(source, (issue,))
     digest = hashlib.sha256(canonical.encode()).hexdigest()
     env = read_env(source.parent, os.environ)
-    return Settings(source, _freeze(data), env, digest, tuple(unusable.items()))
+    unchecked = tuple((name, env.redact(why)) for name, why in unusable.items())
+    for name, why in unchecked:
+        logger.warning("plugin %r cannot be used, so its table is not checked: %s", name, why)
+    return Settings(source, _freeze(data), env, digest, unchecked)
 
 
 def _with_plugins(data: Mapping[str, Any], schema: Schema) -> tuple[Schema, Mapping[str, str]]:

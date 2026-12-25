@@ -364,6 +364,9 @@ The variables of both places. The real environment wins. An empty variable count
 - `.get(name: str) -> Secret | None` returns the value, wrapped.
 - `.origin(name: str)` returns `"environment"`, `"file"` or `None`.
 - `.names() -> tuple[str, ...]` returns the names in the file, never a value.
+- `.redact(text: str) -> str` returns the text with `***` for every value of the file and every value that `.get` has handed out,
+  also percent-encoded. A value shorter than 6 characters is left alone. The commands and the registry pass the error text of a
+  provider through it, so read a key with `settings.env.get`, not from `os.environ`.
 
 **`Secret(value: str)`**
 
@@ -1393,6 +1396,8 @@ a name that is taken is skipped with a warning.
 Makes a provider by name. Without `entries` it looks in the built-in providers first, then loads the code of the plugin of that
 name only: building one provider runs no other plugin. An unknown name lists the installed names without loading them.
 A plugin that `settings.unchecked` names is refused with a `ConfigError` that says why, before anything else.
+The reasons and warnings about a plugin hold no user, password or query of a URL, and no value of the `Env`. What a factory raises
+passes through `build` as it is.
 
 It checks, in this order:
 
@@ -1617,7 +1622,9 @@ Runs every check. It never raises for what a check or the source raises: that be
 **`Check(name: str, run: Callable[[], None])`**
 
 `run()` returns when the source passes, and raises `ContractFailure` when not. `ContractFailure` is a `CryptoQuantError` and an
-`AssertionError`; its message says what was asked, what was found and what is expected.
+`AssertionError`; its message says what was asked, what was found and what is expected. An error of the source can name a key in
+a URL, so the message of a check of `data_checks` holds no user, password, query or fragment of any URL, and the failure has no
+chain to the original error, which pytest would print.
 
 **`CheckResult(name: str, passed: bool, detail: str)`**
 

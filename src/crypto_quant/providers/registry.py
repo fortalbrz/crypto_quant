@@ -14,6 +14,7 @@ from importlib.metadata import entry_points
 from types import MappingProxyType
 from typing import Any, cast
 
+from crypto_quant._redact import redact_urls
 from crypto_quant.config.loader import Settings
 from crypto_quant.config.schema import SCHEMA, Key, Schema, _is_past_date, join_path
 from crypto_quant.config.secrets import Env
@@ -101,10 +102,13 @@ _BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType(
 )
 
 
-def _plugins(wanted: AbstractSet[str] | None = None, failed: dict[str, str] | None = None) -> dict[str, ProviderEntry]:
+def _plugins(
+    wanted: AbstractSet[str] | None = None, failed: dict[str, str] | None = None, env: Env | None = None
+) -> dict[str, ProviderEntry]:
     """The entries of the installed plugins; with ``wanted``, only the code of these names is loaded.
 
     Why a plugin gives no entry goes to ``failed``, by name, for a caller that says it itself; without it, to the log.
+    The reason holds no user, password or query of a URL, and with ``env`` none of its values.
     """
     found: dict[str, ProviderEntry] = {}
     for point in entry_points(group=_GROUP):
@@ -123,6 +127,8 @@ def _plugins(wanted: AbstractSet[str] | None = None, failed: dict[str, str] | No
                 found[name] = entry
                 continue
             why = "it gives no ProviderEntry"
+        why = redact_urls(why)  # the text of somebody else
+        why = env.redact(why) if env else why
         if failed is None:
             logger.warning("plugin %r is skipped: %s", name, why)
         else:
@@ -291,7 +297,7 @@ def build(
     if (why := dict(settings.unchecked).get(name)) is not None:
         raise ConfigError(f"the provider {name!r} cannot be used, and its table was not checked: {why}")
     if entries is None:
-        entry = _BUILT_IN.get(name) or _plugins({name}).get(name)
+        entry = _BUILT_IN.get(name) or _plugins({name}, env=settings.env).get(name)
     else:
         entry = entries.get(name)
     if entry is None:

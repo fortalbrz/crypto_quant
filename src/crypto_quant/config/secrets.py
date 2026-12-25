@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote, quote_plus
 
 from dotenv import dotenv_values
 
@@ -23,6 +25,7 @@ __all__ = [
 
 LIVE_ACCOUNT = "CRYPTO_QUANT_LIVE_ACCOUNT"  # one of the opt-ins for live: only the real environment may set it
 _LOGGER = logging.getLogger(__name__)
+_SHORTEST = 6  # a shorter value would take ordinary words out of a text, and is no key
 
 
 class Secret:
@@ -45,11 +48,12 @@ class Secret:
 class Env:
     """The variables of the real environment and of one ``.env`` file; the real environment wins."""
 
-    __slots__ = ("_environ", "_file")
+    __slots__ = ("_asked", "_environ", "_file")
 
     def __init__(self, environ: Mapping[str, str], file: Mapping[str, str]) -> None:
         self._environ = dict(environ)
         self._file = dict(file)
+        self._asked: set[str] = set()  # what `get` handed out
 
     def __repr__(self) -> str:
         """Show names, never a value; a name with an empty value is left out too, as it may be a pasted key."""
@@ -58,7 +62,24 @@ class Env:
     def get(self, name: str) -> Secret | None:
         """Return the value of a variable; None when it is not set or empty."""
         found = self._find(name)
+        if found:
+            self._asked.add(found[0])
         return Secret(found[0]) if found else None
+
+    def redact(self, text: str) -> str:
+        """Replace in a text every value of the ``.env`` file and every value that ``get`` has handed out.
+
+        The percent-encoded forms of a value are replaced too. Values shorter than 6 characters are left alone.
+        """
+        forms: set[str] = set()
+        for value in {*self._file.values(), *self._asked}:
+            key = value.lstrip("=")  # a padded key
+            if len(key) >= _SHORTEST:
+                for form in (key, quote(key), quote(key, safe=""), quote_plus(key)):
+                    forms |= {form, re.sub(r"%[0-9A-F]{2}", lambda code: code[0].lower(), form)}
+        for form in sorted(forms, key=len, reverse=True):  # a value may hold another
+            text = text.replace(form, "***")
+        return text
 
     def origin(self, name: str) -> Literal["environment", "file"] | None:
         """Say where the value of a variable comes from; None when it is not set or empty."""

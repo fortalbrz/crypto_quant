@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import pandas as pd
 
+from crypto_quant._redact import redact_urls
 from crypto_quant.errors import CryptoQuantError
 from crypto_quant.instruments import InstrumentSpec
 from crypto_quant.licence import Licence
@@ -103,7 +104,7 @@ class _Ask:
         if not isinstance(batch.frame, pd.DataFrame):
             _fail(asked, f"a {type(batch.frame).__name__} as frame", "a DataFrame")
         if not (isinstance(batch.gaps, tuple) and all(isinstance(gap, Gap) for gap in batch.gaps)):
-            _fail(asked, f"the gaps {batch.gaps!r:.200}", "a tuple of Gap")
+            _fail(asked, f"the gaps {redact_urls(repr(batch.gaps))[:200]}", "a tuple of Gap")
         return batch
 
     def rows(self, batch: Batch, *window: datetime) -> pd.DataFrame:
@@ -506,7 +507,27 @@ def data_checks(source: base.Source, probe: base.Probe, *, now: datetime) -> tup
             ("naive_time_refused", windowed, partial(_naive_time_refused, asks, probe)),
         ]
         checks += [Check(f"{table}.{name}", run) for name, applies, run in found if applies]
-    return (*checks, Check("source.licence_record", partial(_licence_record, source, today)))
+    checks.append(Check("source.licence_record", partial(_licence_record, source, today)))
+    return tuple(Check(check.name, _guarded(check.run)) for check in checks)
+
+
+def _guarded(check: Callable[[], None]) -> Callable[[], None]:
+    """Let only a ``ContractFailure`` without the secrets of a URL leave a check.
+
+    The text of a source is foreign. pytest prints the chain of an error and the arguments of each frame, so the failure
+    is raised anew, here, outside the ``except`` and in a function without arguments.
+    """
+
+    def run() -> None:
+        try:
+            check()
+        except Exception as error:
+            said = str(error) if isinstance(error, ContractFailure) else f"{type(error).__name__}: {error}"
+        else:
+            return
+        raise ContractFailure(redact_urls(said))
+
+    return run
 
 
 def run_checks(checks: Iterable[Check]) -> tuple[CheckResult, ...]:
@@ -523,7 +544,7 @@ def run_checks(checks: Iterable[Check]) -> tuple[CheckResult, ...]:
         try:
             check.run()
         except Exception as error:  # whatever the check or the source raises
-            results.append(CheckResult(check.name, False, f"{type(error).__name__}: {error}"))
+            results.append(CheckResult(check.name, False, redact_urls(f"{type(error).__name__}: {error}")))
         else:
             results.append(CheckResult(check.name, True, ""))
     return tuple(results)
