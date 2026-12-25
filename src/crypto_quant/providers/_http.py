@@ -4,14 +4,16 @@ What it says about a request, in ``Fetched.detail`` and in the log, is the host,
 parameters, and never the message of an exception. Only for an exception that is no fault of the network, which is a
 mistake of a program, a DEBUG line holds the traceback, through ``clean``.
 
-A try ends within five minutes, redirects included, and a body after 256 MB. The time is that of ``timer``, which
-counts seconds that pass and which nobody can set, not that of the clock. After four minutes the connections of the try
-are cut (``_limit``), whatever is being read; the last minute is the read timeout, which alone ends a read from a silent
-peer on Windows.
+A try takes five minutes at most, from the first request to the end of the body, with its redirects and all its waits,
+and a body has 256 MB at most. The time is that of ``timer``, which counts seconds that pass and which nobody can set,
+not that of the clock. The TLS socket keeps the limit (``_limit``), in the handshake (5 s at most in any case), the
+sending and every phase of the answer. An answer that ends early, as its time is over or its connection breaks, keeps
+its status once the first line was read.
 
-Not bounded by the five minutes: the name look-up, as long as the system takes, and the TCP connect, 5 s for each
-address of the host; a try that spends more than five minutes there ends right after. A session with its own adapter for
-https cannot be cut: its tries are only looked at between two reads.
+Not bounded by the five minutes, and a try that spends more than them there ends right after: the name look-up, as long
+as the system takes; the TCP connect, 5 s for each address of the host; the answer of a proxy to CONNECT, 5 s for each
+read, unless the proxy itself speaks TLS. A session with its own adapter for https is only looked at between two reads,
+each of 60 s at most.
 """
 
 from __future__ import annotations
@@ -39,7 +41,7 @@ from urllib3.util import parse_url
 from crypto_quant import __version__
 from crypto_quant._redact import clean
 from crypto_quant.models import Clock, Download, GapReason
-from crypto_quant.providers._limit import Adapter, Watch
+from crypto_quant.providers._limit import Adapter, SlowError, Try, current
 
 _log = logging.getLogger(__name__)
 
@@ -53,14 +55,9 @@ _MOVED = (301, 302, 303, 307, 308)
 _GEO = (403, 451)
 _RATE = (418, 429)
 _TRY = 300.0  # seconds that a try may take in all
-_CUT = _TRY - _TIMEOUT[1]  # seconds after which a try is cut, as a read that waits then may take the rest
 _LARGEST = 256 * 1024 * 1024  # bytes of a body, unpacked
 _PIECE = 64 * 1024  # bytes read at once
 _NETWORK = (OSError, HTTPError)  # what requests and urllib3 raise; the errors of requests are OSErrors
-
-
-class _SlowError(TimeoutError):
-    pass
 
 
 class _LargeError(Exception):
@@ -89,9 +86,9 @@ class Fetched:
 class Http:
     """GET requests for JSON, at a limited pace and with further tries. Threads may share one.
 
-    A wait that a venue asks for with a 429 or 418 holds for all calls of all threads. Until it has passed, a call gives
-    a "rate_limit" gap without a request, unless a call is about to try again and the wait is at most two minutes: then
-    the others wait with it.
+    A wait that a venue asks for with a 429 or 418, or in the ``Retry-After`` of a 503, holds for all calls of all
+    threads as soon as the headers are there. Until it has passed, a call gives a "rate_limit" gap without a request,
+    unless a call is about to try again and the wait is at most two minutes: then the others wait with it.
     """
 
     def __init__(
@@ -152,123 +149,137 @@ class Http:
         _check(url, params)
         faults = limited = 0
         while True:
-            fetched, again, retry_after = self._try(url, params)
+            fetched, again, waits = self._try(url, params, faults, limited)
             if fetched.reason is None:
                 return fetched
-            wait = None
-            if fetched.status in _RATE:
-                limited += 1
-                asked = _retry_after(retry_after, self.clock.now())
-                asked = _WAIT if asked is None else asked
-                waits = limited < _LIMITED and asked <= _LONGEST
-                self._hold(asked, closed=not waits)
-                if waits:
-                    wait = asked  # waited for before the next request, as every call does
-            elif again and faults < len(_BACKOFF):
-                asked = _retry_after(retry_after, self.clock.now()) if fetched.status == 503 else None
-                if asked is None:
-                    wait = _BACKOFF[faults]
-                elif asked <= _LONGEST:
-                    wait = asked
-                faults += 1
-            if wait is None:
+            wait = 0.0  # what the venue asked for is waited for before the next request, as every call does
+            if waits is None:
+                waits = again and faults < len(_BACKOFF)
+                wait = _BACKOFF[faults] if waits else 0.0
+            if not waits:
                 _log.warning("request failed: %s", fetched.detail)
                 return fetched
-            _log.info("trying again in %g s: %s", wait, fetched.detail)
-            if wait > 0 and fetched.status not in _RATE:
+            if fetched.status in _RATE:
+                limited += 1
+            else:
+                faults += 1
+            _log.info("trying again in %.3g s: %s", wait or self._left()[0], fetched.detail)
+            if wait > 0:
                 self._sleep(wait)
 
-    def _try(self, url: str, params: Mapping[str, str | int] | None) -> tuple[Fetched, bool, str | None]:
-        """One try: what it gave, whether it may be tried again as a fault, and the ``Retry-After`` of the answer."""
-        watch = Watch(self._timer, _CUT)
-        try:
-            try:
-                response, headers_cut = self._get(url, params, watch)
-                with response:  # closes it, whatever happens
-                    return self._read(response, watch, headers_cut=headers_cut)
-            finally:
-                watch.close()
-        except _HeldError as held:
-            until = self.clock.now() + timedelta(seconds=min(held.seconds, 1e9))
-            return (
-                self._gap("rate_limit", url, f"rate limited until {until.isoformat(timespec='seconds')}"),
-                False,
-                None,
-            )
-        except Exception as exc:  # whatever requests and urllib3 raise
-            status = watch.status if watch.cut else None  # a cut in the headers ends like this too
-            if status is None or status == 200:
-                return (*self._fault(url, exc, status=status, late=watch.cut), None)
-            gap = self._gap(_reason(status), url, f"status {status}, the answer took too long", status=status)
-            return gap, status >= 500 or status < 400, None
-
-    def _get(self, url: str, params: Mapping[str, str | int] | None, watch: Watch) -> tuple[requests.Response, bool]:
-        """Send, and follow the redirects that stay on the host; another one is the answer.
+    def _try(
+        self, url: str, params: Mapping[str, str | int] | None, faults: int, limited: int
+    ) -> tuple[Fetched, bool, bool | None]:
+        """One try after so many faults and answers of 429 or 418.
 
         Returns:
-            The answer, its body not yet read, and whether the connection was cut before its headers were there.
+            What it gave, whether it may be tried again as a fault, and what ``_ask`` says of its answer.
         """
+        now, waits = Try(self._timer, _TRY), None
+        outer = current.set(now)  # until the body is read
+        try:
+            with self._get(url, params, now) as response:  # closes it, whatever happens
+                waits = self._ask(response, now, faults, limited)
+                return (*self._read(response, now), waits)
+        except _HeldError as held:
+            until = self.clock.now() + timedelta(seconds=min(held.seconds, 1e9))
+            detail = f"rate limited until {until.isoformat(timespec='seconds')}"
+            return self._gap("rate_limit", url, detail), False, None
+        except Exception as exc:  # whatever requests and urllib3 raise
+            return (*self._fault(url, now.fault or exc), waits)
+        finally:
+            current.reset(outer)
+
+    def _get(self, url: str, params: Mapping[str, str | int] | None, now: Try) -> requests.Response:
+        """Send, and follow the redirects that stay on the host; another one is the answer, its body not yet read."""
+        hooks = self.session.hooks.get("response") or []  # as requests reads them: one function, or some
         redirects = 0
         while True:
-            self._turn()
-            if watch.started is None:
-                watch.started = self._timer()
-            elif watch.late():
-                raise _SlowError
+            self._turn(now)
+            now.start()
             moved: list[str] = []
-            watch.status = None
 
             def set_aside(response: requests.Response, moved: list[str] = moved, **_: object) -> None:
                 # With a Location, requests reads the whole body of a redirect before it gives the answer.
                 moved.append(response.headers.pop("Location", ""))
 
-            with watch:  # the connections of this thread are cut when the time is over
-                response = self.session.get(
-                    url,
-                    params=params,
-                    headers={"User-Agent": f"crypto-quant/{__version__}"},
-                    auth=_no_auth,
-                    timeout=_TIMEOUT,
-                    allow_redirects=False,  # so another host gets no request at all
-                    stream=True,  # the status is known before the body is read
-                    hooks={"response": [*self.session.hooks.get("response", []), set_aside]},
-                )
-            headers_cut = watch.cut  # then they may have ended early
+            response = self.session.get(
+                url,
+                params=params,
+                headers={"User-Agent": f"crypto-quant/{__version__}"},
+                auth=_no_auth,
+                timeout=_TIMEOUT,
+                allow_redirects=False,  # so another host gets no request at all
+                stream=True,  # the status is known before the body is read
+                hooks={"response": [*([hooks] if callable(hooks) else hooks), set_aside]},
+            )
             location = moved[-1] if moved else ""
-            moves = response.status_code in _MOVED and location and redirects < _REDIRECTS and not headers_cut
-            if not moves:
-                return response, headers_cut
+            # A fault here came with the headers, which may have ended early: they are not trusted.
+            if response.status_code not in _MOVED or not location or redirects == _REDIRECTS or now.fault:
+                return response
             try:
                 target = urljoin(response.url, location)
                 if not _same_host(response.url, target):
-                    return response, headers_cut
+                    return response
             except ValueError:  # an address that cannot be read is not followed
-                return response, headers_cut
+                return response
             response.close()
             url, params, redirects = target, None, redirects + 1
 
-    def _turn(self) -> None:
+    def _ask(self, response: requests.Response, now: Try, faults: int, limited: int) -> bool | None:
+        """Hold all calls for the wait that an answer asks for; whether this one tries again after it.
+
+        Returns:
+            None when the answer asks for no wait.
+        """
+        status, asked = response.status_code, None
+        if not now.fault:  # else the header may be cut short
+            asked = _retry_after(response.headers.get("Retry-After"), self.clock.now())
+        if status in _RATE:
+            asked, more = _WAIT if asked is None else asked, limited + 1 < _LIMITED
+        elif status == 503 and asked is not None:
+            more = faults < len(_BACKOFF)
+        else:
+            return None
+        waits = more and asked <= _LONGEST
+        self._hold(asked, closed=not waits)
+        return waits
+
+    def _turn(self, now: Try) -> None:
         """Wait until a request may be sent: for the pace, and for a wait that the venue asked for.
 
         Raises:
             _HeldError: The venue is not to be asked yet, and no call is about to.
+            SlowError: The time of the try is over, or would be before the wait is.
         """
         while True:
             left, closed = self._left()
             if left:
                 if closed or left > _LONGEST:
                     raise _HeldError(left)
-                self._sleep(left)
+                self._pause(left, now)
                 continue
-            with self._lock:
+            if not self._lock.acquire(timeout=max(0.0, min(now.left(), threading.TIMEOUT_MAX))):
+                raise SlowError
+            try:
                 if self._sent is not None:
                     since = (self.clock.now() - self._sent).total_seconds()
                     wait = min(self._interval - since, self._interval)  # the clock may have jumped back
                     if wait > 0:
-                        self._sleep(wait)
+                        self._pause(wait, now)
                 if not self._left()[0]:  # a 429 may have come while this one waited
+                    if now.left() <= 0:
+                        raise SlowError
                     self._sent = self.clock.now()
                     return
+            finally:
+                self._lock.release()
+
+    def _pause(self, seconds: float, now: Try) -> None:
+        """Sleep, unless the time of the try is over before."""
+        if seconds >= now.left():
+            raise SlowError
+        self._sleep(seconds)
 
     def _left(self) -> tuple[float, bool]:
         """The seconds that the venue's wait still runs, and whether no call is about to try again."""
@@ -290,38 +301,34 @@ class Http:
             if seconds >= left:  # a shorter wait does not end a longer one
                 self._wait = (self.clock.now(), self._timer(), seconds)
 
-    def _read(
-        self, response: requests.Response, watch: Watch, *, headers_cut: bool
-    ) -> tuple[Fetched, bool, str | None]:
+    def _read(self, response: requests.Response, now: Try) -> tuple[Fetched, bool]:
+        """What an answer gives, and whether it may be tried again as a fault."""
         status, url = response.status_code, response.url
-        retry_after = None if headers_cut else response.headers.get("Retry-After")  # it may be cut short
         body = bytearray()  # stays empty when it is not needed or cannot be read
-        slow = headers_cut
+        fault: Exception | None = now.fault
         if status == 200 or 400 <= status < 500:  # of the others nothing is used
             try:
-                body = self._body(response, watch)
+                body = self._body(response, now)
             except Exception as exc:
-                if status == 200:
-                    return (*self._fault(url, exc, status=status, late=watch.cut), retry_after)
-                slow = watch.cut or isinstance(exc, _SlowError)
-                if not slow:
-                    self._trace(exc)  # it costs only the error of the venue
+                fault = now.fault or exc
             else:
-                # A cut looks like the end of an answer that does not say its length; one that does, and is all there,
-                # was complete before.
+                # An answer that says its length, and is all there, was complete before the fault.
                 framed = response.raw.chunked or response.raw.length_remaining is not None
-                slow = watch.cut and not (framed and body)
-                body = bytearray() if slow else body
-        if slow and status == 200:
-            return (*self._fault(url, _SlowError(), status=status), retry_after)
+                fault = None if framed and body else now.fault
+        if fault and status == 200:
+            return self._fault(url, fault, status=status)
         received_at = self.clock.now()
         if status != 200:
-            error_body = _json(body) if 400 <= status < 500 else None
-            happened = f"status {status}, the answer took too long" if slow else f"status {status}"
+            happened = f"status {status}"
+            if isinstance(fault, SlowError):
+                happened += ", the answer took too long"
+            elif fault:
+                self._trace(fault)  # it costs only the error of the venue
+            error_body = _json(body) if 400 <= status < 500 and not fault else None
             gap = self._gap(
                 _reason(status), url, happened, status=status, error_body=error_body, received_at=received_at
             )
-            return gap, status >= 500 or (slow and status < 400), retry_after
+            return gap, status >= 500 or (fault is not None and status < 400)
         download = None
         if body:
             sha256 = hashlib.sha256(body).hexdigest()
@@ -330,15 +337,16 @@ class Http:
         if payload is None:
             happened = "status 200 without JSON"
             gap = self._gap("error", url, happened, status=status, download=download, received_at=received_at)
-            return gap, True, retry_after
-        return Fetched(payload, None, "", received_at, download, status, None, False), False, retry_after
+            return gap, True
+        return Fetched(payload, None, "", received_at, download, status, None, False), False
 
-    def _body(self, response: requests.Response, watch: Watch) -> bytearray:
+    def _body(self, response: requests.Response, now: Try) -> bytearray:
         """Read the body in pieces, its transport encoding undone, within the limits of time and size."""
         body = bytearray()
+        limited = isinstance(getattr(response, "connection", None), Adapter)
         while True:
-            if not watch.holds and watch.late():  # nothing to cut: the time is looked at here
-                raise _SlowError
+            if not limited and now.left() <= 0:  # the sockets of another adapter know no limit
+                raise SlowError
             piece = response.raw.read1(_PIECE, decode_content=True)  # gives what one read of the socket brings
             if not piece:
                 return body
@@ -346,15 +354,13 @@ class Http:
             if len(body) > _LARGEST:
                 raise _LargeError
 
-    def _fault(
-        self, url: str, exc: Exception, *, status: int | None = None, late: bool = False
-    ) -> tuple[Fetched, bool]:
-        """The gap of an exception, and whether to try again; ``late`` when the connection was cut."""
+    def _fault(self, url: str, exc: Exception, *, status: int | None = None) -> tuple[Fetched, bool]:
+        """The gap of an exception, and whether to try again."""
         happened, again = type(exc).__name__, isinstance(exc, _NETWORK)
         if isinstance(exc, _LargeError):
             happened = "the body is too large"
-        elif late or isinstance(exc, _SlowError):  # not what the cut happens to cause
-            happened, again = "the answer took too long", True
+        elif isinstance(exc, SlowError):
+            happened = "the answer took too long"
         else:
             self._trace(exc)
         return self._gap("error", url, happened, status=status, unknown_host=_unresolved(exc)), again

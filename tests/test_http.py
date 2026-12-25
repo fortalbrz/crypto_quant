@@ -487,10 +487,28 @@ def test_a_redirect_elsewhere_is_not_followed(target):
 
 
 def test_redirects_count_within_one_try_of_an_adapter_that_cannot_be_cut():
-    client = scripted(Answer(302, headers={"Location": "/v2"}, before=lambda: client.clock.advance(241)), Answer())
+    client = scripted(Answer(302, headers={"Location": "/v2"}, before=lambda: client.clock.advance(300)), Answer())
     assert client.get().payload == OK_JSON
     assert (len(client.calls), client.slept) == (2, [1])  # the second hop was not sent in the first try
     assert client.calls[1].url == URL
+
+
+@pytest.mark.parametrize("left", [50, 150], ids=["too long", "in time"])
+def test_a_wait_of_the_venue_between_two_redirects_counts_within_the_try(left):
+    def meanwhile() -> None:
+        client.clock.advance(300 - left)
+        client.http._hold(100, closed=False)  # as the answer to another thread
+
+    client = scripted(Answer(302, headers={"Location": "/v2"}, before=meanwhile), Answer())
+    assert client.get().payload == OK_JSON
+    assert client.slept == ([1, pytest.approx(99)] if left < 100 else [100])  # the wait of a fault, then what is left
+    assert client.calls[1].url == (URL if left < 100 else URL.replace("v1/items", "v2"))
+
+
+def test_a_pace_that_is_longer_than_a_try_ends_it():
+    client = scripted(Answer(302, headers={"Location": "/v2"}), Answer(), per_second=1 / 400)
+    assert client.get().payload == OK_JSON
+    assert client.slept == [1, pytest.approx(399)]
 
 
 def test_a_fourth_redirect_is_not_followed():
@@ -667,17 +685,20 @@ def test_a_body_that_takes_too_long_is_a_fault():
     assert (fetched.reason, fetched.status, fetched.download) == ("error", 200, None)
     assert "took too long" in fetched.detail
     assert (len(client.calls), client.slept) == (4, [1, 2, 4])
-    assert len(client.bodies[0].asked) == 3  # no read is started that could end after five minutes
+    assert len(client.bodies[0].asked) == 3  # no read is started after five minutes
 
 
 def test_headers_that_take_too_long_are_a_fault():
-    slow = scripted(Answer(before=lambda: slow.clock.advance(241)), Answer())
+    slow = scripted(Answer(before=lambda: slow.clock.advance(300)), Answer())
     assert slow.get().payload == OK_JSON
     assert len(slow.calls) == 2
 
 
-def test_a_body_within_the_time_is_taken():
-    assert scripted(Answer(seconds=40, piece=4)).get().payload == OK_JSON
+def test_an_answer_within_the_time_is_taken():
+    assert scripted(Answer(seconds=59, piece=4)).get().payload == OK_JSON
+    late = scripted(Answer(before=lambda: late.clock.advance(299)))
+    assert late.get().payload == OK_JSON
+    assert len(late.calls) == 1
 
 
 @pytest.mark.parametrize("jump", [-86400, 86400])
@@ -728,12 +749,22 @@ def test_every_response_is_closed(answer):
     assert [body.asked for body in client.bodies] == [[]] * len(client.calls)  # nothing of them is read
 
 
-def test_the_hooks_of_the_session_still_run():
+@pytest.mark.parametrize(
+    "wrap", [lambda hook: hook, lambda hook: [hook], lambda hook: (hook,)], ids=["function", "list", "tuple"]
+)
+def test_the_hooks_of_the_session_still_run(wrap):
     seen = []
     client = scripted()
-    client.http.session.hooks["response"].append(lambda response, **kwargs: seen.append(response.status_code))
-    client.get()
+    client.http.session.hooks = {"response": wrap(lambda response, **kwargs: seen.append(response.status_code))}
+    assert client.get().payload == OK_JSON
     assert seen == [200]
+
+
+@pytest.mark.parametrize("hooks", [{}, {"response": None}])
+def test_a_session_without_hooks_works(hooks):
+    client = scripted()
+    client.http.session.hooks = hooks
+    assert client.get().payload == OK_JSON
 
 
 # --- a 503 that says how long ---
@@ -749,6 +780,15 @@ def test_a_503_that_asks_for_too_long_is_a_gap_at_once():
     client = scripted(Answer(503, headers={"Retry-After": "121"}))
     fetched = client.get()
     assert (fetched.reason, fetched.status, len(client.calls), client.slept) == ("error", 503, 1, [])
+
+
+def test_the_wait_of_a_503_is_remembered():
+    client = scripted(Answer(503, headers={"Retry-After": "121"}), Answer())
+    client.get()
+    assert client.get().reason == "rate_limit"
+    assert len(client.calls) == 1
+    client.clock.advance(121)
+    assert client.get().payload == OK_JSON
 
 
 @pytest.mark.parametrize(("status", "value"), [(503, None), (503, "soon"), (500, "7"), (502, "121")])
