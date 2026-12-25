@@ -28,6 +28,8 @@ All notable changes to this project are documented here. The format follows
   (`paths.extra_stores`), each row once; damaged files are skipped and reported, and what cannot be read now is a
   `StorageError`. `Settings.paths` reads a list of paths; `Settings.path` refuses an empty one. `conform` refuses stamps
   outside the years 1 to 9999 and ids of another venue, and `venue` is part of the key of `series` and `asset_daily`.
+- **Coverage** (`crypto_quant.coverage`): what was asked for and what came back (`Coverage`, `subtract`), so that a
+  hole in the data is known and never looks like a zero.
 - **Documents**: README, architecture and roadmap, and tests that keep the documents in step with the code.
 - **Guides**: [quickstart](docs/quickstart.md), [Python SDK](docs/sdk.md) and [command line](docs/cli.md). Each keeps what works
   today apart from what is planned, and tests run their examples and compare output, options, exit codes and signatures.

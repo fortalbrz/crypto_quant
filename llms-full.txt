@@ -10,7 +10,7 @@ STATUS, 2026-12-24: MILESTONE M0a IS COMPLETE; M0b IS NEXT.
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
   `config show | diff | profile` and `doctor`; the time vocabulary and the table schemas (models.py); the dated specifications of instruments
   (instruments.py); licences and values that keep their sources (licence.py); the append-only store of the tables (storage.py);
-  the tooling and the tests.
+  the record of what was fetched and what is missing (coverage.py); the tooling and the tests.
   No data is fetched yet and no command stores any; no backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
@@ -332,8 +332,25 @@ open_store(settings) -> Store  paths.store, read with paths.extra_stores
   after about 0.4 s of retries, too many open files, gone or a link without target) is a StorageError; a memory error passes through.
   A folder that does not fit the layout but holds .parquet files is warned about once; an extra store without any table folder too.
 
-# --- coverage (coverage.py) --- [planned: M0b]
-Coverage(store).mark / mark_gaps / missing(item, venue, scope, interval) / gaps() / last_end()
+# --- coverage (coverage.py) --- [implemented: no command and no provider fills it yet]
+Interval = tuple[datetime, datetime]      half open, [start, end); results are in UTC
+subtract(whole, parts) -> tuple of (start, end)     of int or datetime; sorted, disjoint stretches of whole that no part
+  covers; parts in any order, overlapping, empty or outside. A whole without length is returned unless start <= t < end of a part.
+Coverage(store)                    the table coverage; reads no clock: now is the retrieved_at of the rows
+  .mark(item, venue, scope, interval, rows=, bytes=, now=)     done; rows 0 is an answer; a count below zero or an interval
+    without length: SchemaError
+  .mark_gaps(item, venue, scope, gaps, now=)    Gap objects; one row per interval: the first reason, detail "reason: detail; ...";
+    none: no write
+  .missing(item, venue, scope, interval) -> tuple of (start, end)    what is not done (a gap is missing); reads only the months
+    that the interval touches
+  .gaps(item=None) -> DataFrame      item, venue, scope, start, end, reason, detail, retrieved_at; what is not done since,
+    disjoint per (item, venue, scope), sorted. Done wins whatever the order in time; among gaps the latest now, then reason and
+    detail. An instant gap has its own row unless a done stretch holds it
+  .last_end(item, venue, scope, since=None) -> datetime | None      greatest end of what is done, from the month of since on;
+    holes before it are not seen there: missing finds them
+  A row is split at the edges of UTC months (rows and bytes stand on the first piece); gaps() joins the pieces. A call writes
+  with one append. The key is item, venue, scope, start, end, retrieved_at: do not mark one stretch done and as a gap, or as a
+  gap in two calls, with one now. A reversed interval or a stamp without a time zone: SchemaError.
 
 # --- providers (providers/) --- [planned: base, registry, synthetic M0b; binance, deribit M0c; others M1; databento, tardis M3b;
 #     bitstamp, chainlink M5b]

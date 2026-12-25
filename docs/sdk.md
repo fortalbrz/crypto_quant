@@ -89,8 +89,8 @@ Missing market data will not be an error. A provider will return the rows that i
 | [Instruments](#crypto_quantinstruments): dated specifications, assets, fees | `instruments` | works today |
 | [Licences](#crypto_quantlicence): what a source allows, values that keep their sources | `licence` | works today |
 | [Store](#crypto_quantstorage): append and read the dated tables | `storage` | works today |
+| [Coverage](#crypto_quantcoverage): what was fetched and what is missing | `coverage` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
-| [Coverage](#coverage) | `coverage` | planned, M0b |
 | [Providers](#providers): protocols, registry, synthetic market | `providers` | planned, M0b |
 | [Tests for a data provider](#tests-for-a-data-provider) | `testing` | planned, M0b |
 | [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
@@ -1244,6 +1244,57 @@ copy.append("bars", rows)
 assert len(Store(store.root, [copy.root]).read("bars")) == 1
 ```
 
+### crypto_quant.coverage
+
+What was asked for and what came back, kept in the table `coverage` of the [store](#crypto_quantstorage), so that a hole in the data
+is known and never looks like a zero. A stretch of time is half open, `[start, end)`; `Interval` is such a pair of stamps. No
+command and no provider fills it yet.
+
+**`subtract(whole: tuple[T, T], parts: Iterable[tuple[T, T]]) -> tuple[tuple[T, T], ...]`**
+
+The stretches of `whole` that no part covers, sorted; `T` is an integer or a stamp with a time zone. Parts may overlap, come in any
+order, be empty or lie outside. A `whole` without length is returned as it is, unless a part holds it (`start <= t < end`).
+Raises `SchemaError` for a reversed interval or a stamp without a time zone.
+
+**`Coverage(store: Store)`**
+
+The record in `store`; rows of its extra stores count too. It reads no clock: `now` is the `retrieved_at` of the rows.
+
+- `.mark(item: str, venue: str, scope: str, interval: Interval, *, rows: int, bytes: int, now: datetime) -> None` records a
+  stretch as done. Zero `rows` is an answer. Raises `SchemaError` for a count below zero, an interval without length or
+  reversed, or a stamp without a time zone.
+- `.mark_gaps(item: str, venue: str, scope: str, gaps: Iterable[Gap], *, now: datetime) -> None` records the
+  [`Gap`](#crypto_quantmodels) values of an answer. Gaps of one interval become one row, with the first reason and a `detail` that
+  lists each. No gap, no write.
+- `.missing(item: str, venue: str, scope: str, interval: Interval) -> tuple[Interval, ...]` gives what is not done; a gap is
+  missing too. It reads only the months that the interval touches.
+- `.gaps(item: str | None = None) -> pd.DataFrame` gives what did not come and is not done since, with the columns item, venue,
+  scope, start, end, reason, detail and retrieved_at. Done wins over a gap, whatever was written first. Where gaps lie over each
+  other, the latest `now` gives reason and detail. A gap that is an instant has its own row, unless a done stretch holds it.
+- `.last_end(item: str, venue: str, scope: str, *, since: datetime | None = None) -> datetime | None` gives the greatest end of
+  what is done, or None. With `since`, only rows from that month on are read. It does not see holes before that end: `missing`
+  finds them.
+
+One of two rows with the same interval and `now` is read, so do not mark one stretch done and as a gap, or as a gap in two calls,
+with one `now`.
+
+```python
+from crypto_quant.coverage import Coverage, subtract
+from crypto_quant.models import Gap
+
+assert subtract((0, 10), [(2, 4), (8, 12)]) == ((0, 2), (4, 8))
+
+record = Coverage(store)
+day = (start, start + 24 * hour)
+record.mark_gaps("bars", "demo", "AAA", [Gap(start, start + 4 * hour, "error", "no answer")], now=start + 25 * hour)
+record.mark("bars", "demo", "AAA", (start, start + 3 * hour), rows=3, bytes=256, now=start + 26 * hour)
+
+assert record.missing("bars", "demo", "AAA", day) == ((start + 3 * hour, start + 24 * hour),)
+(gap,) = record.gaps("bars").itertuples()
+assert (gap.start, gap.end, gap.detail) == (start + 3 * hour, start + 4 * hour, "error: no answer")
+assert record.last_end("bars", "demo", "AAA") == start + 3 * hour
+```
+
 ### crypto_quant.profiles
 
 The folder of the shipped TOML files. It exports nothing: its `__all__` is empty. Today it holds one profile, `paper-free`. Read it with
@@ -1272,19 +1323,6 @@ assert 'mode = "paper"' in profile_text("paper-free")
 
 M0b also adds the error `ProviderDisabledError`, a `ConfigError`: the provider has no table, is off, or you have not accepted its
 terms.
-
-#### Coverage
-
-`Coverage` will remember in the [store](#crypto_quantstorage) what was asked for, so that a gap is known and never looks like a zero.
-
-```python
-# planned: M0b - does not run yet
-from crypto_quant.coverage import Coverage
-
-coverage = Coverage(store)
-coverage.missing(item, venue, scope, interval)  # the intervals still to fetch
-coverage.gaps()
-```
 
 #### Providers
 
