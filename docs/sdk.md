@@ -227,12 +227,15 @@ Loads the file and the `.env` file beside it. Without a `path` it takes the file
 else `config.toml` in the current folder. A wrong name never falls back to another file. Raises `ConfigMissingError` when there
 is no file, `ConfigInvalidError` when it is not valid, and `ConfigError` when it cannot be read.
 
-**`Settings(source: Path, values: Mapping[str, Any], env: Env, digest: str)`**
+**`Settings(source: Path, values: Mapping[str, Any], env: Env, digest: str, unchecked: tuple[tuple[str, str], ...] = ())`**
 
 The checked configuration. You get it from `load_settings` and do not build it yourself.
 
 - `source` is the path of the file. `values` holds the tables, read-only, with lists as tuples.
 - `env` is an [`Env`](#crypto_quantconfigsecrets). `digest` is the SHA-256 of the values. A comment does not change it.
+- `unchecked` holds the name and the reason of each [provider plugin](#crypto_quantprovidersregistry) of the file that cannot be
+  used. Its table is in `values` as written, but nothing has checked it, and `build` refuses that provider. `load_settings` logs one
+  warning for each.
 - `.table(name: str) -> Mapping[str, Any]` returns one table. A table that is absent is a `ConfigError`.
 - `.path(name: str) -> Path` returns a path of the file as an absolute path. A relative path starts at the folder of the TOML file,
   not at the working folder. An absent key, a value that is not a text, or an empty text is a `ConfigError`.
@@ -398,7 +401,8 @@ What one key may hold. `kind` is `"str"`, `"int"`, `"float"`, `"bool"`, `"date"`
 **`Schema(version, root, tables, named, rules=())`**
 
 The keys at the top (`root`), the tables that must be there (`tables`), and the tables that may be there (`named`: group, then name,
-then keys; the name `"*"` allows any). `rules` are checks across tables. `SCHEMA` is the schema of this release.
+then keys; the name `"*"` allows any; None instead of the keys leaves that table unchecked). `rules` are checks across tables.
+`SCHEMA` is the schema of this release.
 
 **`Issue(code, path, line, message, suggestion=None)`**
 
@@ -657,7 +661,8 @@ What a check found. It never holds the value of a variable.
 Tries the device of `[compute]`.
 
 `Check` is the type of a check: a function that takes `Settings` and gives findings. `CHECKS` holds the checks that `doctor` runs:
-variables, compute device, store and free disk space, git, and on Linux the rights of `.env`. You can pass checks of your own.
+the provider plugins that cannot be used, variables, compute device, store and free disk space, git, and on Linux the rights of
+`.env`. You can pass checks of your own.
 
 ```python
 from crypto_quant.config.doctor import CHECKS, Check, Finding, check_compute, check_machine
@@ -1387,6 +1392,7 @@ a name that is taken is skipped with a warning.
 
 Makes a provider by name. Without `entries` it looks in the built-in providers first, then loads the code of the plugin of that
 name only: building one provider runs no other plugin. An unknown name lists the installed names without loading them.
+A plugin that `settings.unchecked` names is refused with a `ConfigError` that says why, before anything else.
 
 It checks, in this order:
 
@@ -1403,7 +1409,12 @@ that date for you. An unknown name, a missing licence and keys that break the ru
 
 The schema with the tables of the plugins that the data of a file names. `load_settings` and `doctor` call it, and only when the file
 has a table `[providers.<name>]` that the schema does not know, so plugin code is not imported at every start. A name that no plugin has
-is an unknown table. `doctor` has no value of its own for a key of a plugin: a missing one is left to you.
+is an unknown table.
+
+A plugin that is installed but cannot be used (it cannot be loaded, gives no `ProviderEntry`, or has keys that break the rule above)
+does not make the file invalid, so one broken plugin does not stop the others or any command. Its keys in the schema are None: the
+table is not checked, `load_settings` logs one warning with the reason, `doctor` reports it and leaves the table as it is, and only
+`build` of that provider refuses. `doctor` has no value of its own for a key of a plugin: a missing one is left to you.
 
 **`all_licences() -> Mapping[str, Licence]`**
 

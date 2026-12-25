@@ -10,7 +10,7 @@ from types import MappingProxyType
 
 import pytest
 
-from crypto_quant.cli import config_cmds
+from crypto_quant.cli import config_cmds, provider_cmds
 from crypto_quant.config.loader import profile_text
 from crypto_quant.config.schema import Key
 from crypto_quant.licence import Licence
@@ -270,3 +270,29 @@ def test_a_table_that_the_entry_declares_and_no_check_asked_fails(project, plugi
     failed = [r for r in json.loads(result.stdout)["good"] if not r["passed"]]
     assert [r["name"] for r in failed] == ["source.tables"]
     assert "bars" in failed[0]["detail"]
+
+
+@pytest.mark.parametrize("flags", [(), ("--json",)])
+def test_the_network_note_goes_out_before_the_first_request(flags, project, plugins, made, monkeypatch):
+    events = []
+    info, echo = provider_cmds._ui.info, provider_cmds.typer.echo
+
+    def noted(write):
+        def written(text, *args, **kwargs):
+            events.append(text)
+            write(text, *args, **kwargs)
+
+        return written
+
+    def asks(table, env):
+        events.append("the first request")
+        return Bare()
+
+    monkeypatch.setattr(provider_cmds._ui, "info", noted(info))
+    monkeypatch.setattr(provider_cmds.typer, "echo", noted(echo))
+    plugins(good=made.entry(factory=asks))
+    allow(project, "good")
+    result = run("providers", "test", "good", *flags)
+    note = "good is asked over the network"
+    assert events.index(note) < events.index("the first request")
+    assert (note in result.stderr, note in result.stdout) == (bool(flags), not flags)

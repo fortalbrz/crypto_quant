@@ -184,7 +184,14 @@ def check_env_rights(settings: Settings) -> Iterator[Finding]:
         yield Finding(".env", "warn", detail)
 
 
-CHECKS: tuple[Check, ...] = (check_variables, check_compute, check_store, check_git, check_env_rights)
+def check_plugins(settings: Settings) -> Iterator[Finding]:
+    """Name each provider plugin that cannot be used: its table was not checked."""
+    for name, why in settings.unchecked:
+        detail = f"{why}; its table is left as it is and is not checked"
+        yield Finding(join_path(("providers", name)), "warn", detail)
+
+
+CHECKS: tuple[Check, ...] = (check_plugins, check_variables, check_compute, check_store, check_git, check_env_rights)
 
 
 def check_machine(settings: Settings, checks: Iterable[Check] = CHECKS) -> tuple[Finding, ...]:

@@ -32,7 +32,8 @@ All notable changes to this project are documented here. The format follows
   hole in the data is known and never looks like a zero.
 - **Providers** (`crypto_quant.providers`): the protocols of every kind of data, and a registry that builds a provider
   only when the user allows it, with plugins of the entry-point group `crypto_quant.providers`; `load_settings` and
-  `doctor` accept the table of a plugin that the file names; and `ProviderDisabledError`.
+  `doctor` accept the table of a plugin that the file names (a plugin that cannot be used leaves the file valid: its table
+  is kept and not checked, and only its use is refused); and `ProviderDisabledError`.
 - **Synthetic market** (`crypto_quant.providers.synthetic`): an invented market (`World`, `SyntheticProvider`), the
   provider `synthetic`, to test everything with and without the network.
 - **Contract suite of data providers** (`crypto_quant.testing`): `data_checks` and `run_checks`, without pytest, and the

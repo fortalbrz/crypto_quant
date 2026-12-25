@@ -189,8 +189,8 @@ def test_keys_that_do_not_let_the_user_decide_are_refused(broken, monkeypatch):
     assert "wrong" in providers()  # listed; refused where it would be used
     with pytest.raises(ConfigError, match="wrong"):
         build("wrong", settings_with(ON, "wrong"))
-    with pytest.raises(ConfigError, match="wrong"):
-        schema_for({"providers": {"wrong": {}}})
+    # A file that names it stays valid: its table is left unchecked.
+    assert schema_for({"providers": {"wrong": {}}}).named["providers"]["wrong"] is None
 
 
 def test_a_broken_plugin_does_not_hide_the_others(monkeypatch, caplog):
@@ -412,16 +412,17 @@ def malformed(request, project, monkeypatch):
 
 
 def test_a_malformed_key_is_a_configuration_error_of_load_settings(malformed):
+    settings = load_settings(malformed / "config.toml")  # the file stays valid
     with pytest.raises(ConfigError, match="'wrong' is broken"):
-        load_settings(malformed / "config.toml")
+        build("wrong", settings)
 
 
 @pytest.mark.parametrize("args", [("doctor", "--check"), ("doctor", "--json"), ("config", "show")])
-def test_a_malformed_key_gives_no_traceback(args, malformed):
+def test_a_malformed_key_gives_no_traceback(args, malformed, caplog):
     result = run(*args)
-    assert isinstance(result.exception, SystemExit), result.exception
-    assert result.exit_code == 3
-    assert "'wrong' is broken" in " ".join(result.output.split())
+    assert result.exit_code == 0, (result.output, result.exception)
+    said = " ".join([result.output, *(record.getMessage() for record in caplog.records)])
+    assert "'wrong' is broken" in " ".join(said.split())
 
 
 TODAY = date(2026, 12, 25)
@@ -441,7 +442,6 @@ def test_the_day_of_today_accepts_terms(entries):
 def test_choices_cannot_take_the_date_check_off(monkeypatch):
     chosen = Key("date", "The day you accepted the terms", choices=("yes",), protected=True)
     plugins(monkeypatch, wrong=entry(keys={"enabled": ENABLED, "accept_terms": chosen}, needs_terms=True))
-    with pytest.raises(ConfigError, match="'wrong' is broken"):
-        schema_for({"providers": {"wrong": {}}})
+    assert schema_for({"providers": {"wrong": {}}}).named["providers"]["wrong"] is None
     with pytest.raises(ConfigError, match="'wrong' is broken"):
         build("wrong", settings_with(ON, "wrong"))

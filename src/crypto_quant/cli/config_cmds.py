@@ -254,7 +254,7 @@ def _repair_file(source: Path, *, check: bool) -> None:
     except ConfigInvalidError as error:
         _print_issues("doctor cannot repair a file that is not valid TOML; correct it yourself:", error.issues)
         raise typer.Exit(3) from None
-    schema = _with_plugins(data, SCHEMA)
+    schema = _with_plugins(data, SCHEMA)[0]
     result = repair(text, schema, profile_text())
     if not result.changes and not result.left:
         _ui.ok("nothing to repair")

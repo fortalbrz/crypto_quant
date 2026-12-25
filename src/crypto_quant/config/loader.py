@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import tomllib
@@ -32,6 +33,7 @@ __all__ = [
     "target",
 ]
 
+logger = logging.getLogger(__name__)
 CONFIG_ENV = "CRYPTO_QUANT_CONFIG"
 _AT_LINE = re.compile(r"\(at line (\d+), column \d+\)$")
 _BACKSLASH_IN_DOUBLE_QUOTES = re.compile(r'"[^"]*\\')
@@ -60,6 +62,8 @@ class Settings:
     values: Mapping[str, Any] = field(repr=False)  # not shown: a secret could have been pasted into the file
     env: Env
     digest: str  # sha256 of the values as canonical JSON; comments and variables are not part of it
+    # (name, why) of each provider plugin that cannot be used: its table was not checked. Not shown: foreign text.
+    unchecked: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def table(self, name: str) -> Mapping[str, Any]:
         """Return a table, such as ``paths`` or ``providers.deribit``.
@@ -213,7 +217,10 @@ def load_settings(path: str | Path | None = None, *, schema: Schema = SCHEMA) ->
     """
     source = locate(path, os.environ, Path.cwd())
     text, data = read_document(source)
-    if issues := validate(data, text, _with_plugins(data, schema)):
+    checked, unusable = _with_plugins(data, schema)
+    for name, why in unusable.items():
+        logger.warning("plugin %r cannot be used, so its table is not checked: %s", name, why)
+    if issues := validate(data, text, checked):
         raise ConfigInvalidError(source, issues)
     canonical = None
     try:
@@ -224,20 +231,24 @@ def load_settings(path: str | Path | None = None, *, schema: Schema = SCHEMA) ->
         issue = Issue("bad_value", "", None, "A number of the file has too many digits.")
         raise ConfigInvalidError(source, (issue,))
     digest = hashlib.sha256(canonical.encode()).hexdigest()
-    return Settings(source, _freeze(data), read_env(source.parent, os.environ), digest)
+    env = read_env(source.parent, os.environ)
+    return Settings(source, _freeze(data), env, digest, tuple(unusable.items()))
 
 
-def _with_plugins(data: Mapping[str, Any], schema: Schema) -> Schema:
-    """Add the tables of provider plugins, and import their code only for a table that the schema does not know."""
+def _with_plugins(data: Mapping[str, Any], schema: Schema) -> tuple[Schema, Mapping[str, str]]:
+    """Add the tables of provider plugins, and import their code only for a table that the schema does not know.
+
+    The second value says why each of these plugins that cannot be used cannot be.
+    """
     tables = data.get("providers")
     if not isinstance(tables, Mapping):
-        return schema
+        return schema, {}
     known = schema.named.get("providers", {})
     if "*" in known or all(name in known or not isinstance(table, Mapping) for name, table in tables.items()):
-        return schema
-    from crypto_quant.providers.registry import schema_for  # it imports this module
+        return schema, {}
+    from crypto_quant.providers.registry import _schema_and_unusable  # it imports this module
 
-    return schema_for(data, schema)
+    return _schema_and_unusable(data, schema)
 
 
 def profile_text(name: str = "paper-free") -> str:

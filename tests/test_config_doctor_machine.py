@@ -124,6 +124,7 @@ def test_a_check_that_fails_halfway_keeps_no_secret(settings):
 
 def test_the_checks_of_this_milestone(settings):
     assert [check.__name__ for check in CHECKS] == [
+        "check_plugins",
         "check_variables",
         "check_compute",
         "check_store",

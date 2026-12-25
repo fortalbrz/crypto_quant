@@ -479,6 +479,10 @@ A table `[providers.<name>]` of an installed [provider plugin](sdk.md#crypto_qua
 `doctor` loads the code of a plugin that the file names. It has no value of its own for a key of a plugin: a missing one is yours
 to add.
 
+A plugin that is installed but cannot be used (it cannot be loaded, or it is broken) leaves the file valid. `doctor` leaves its table
+exactly as it is, and the checks of the machine say in a line `warn  providers.<name>` why. Every other command works; only the use
+of that provider is refused.
+
 | Option | Meaning |
 |---|---|
 | `--config PATH` | the file to repair; without it `CRYPTO_QUANT_CONFIG`, then `./config.toml` |
@@ -664,7 +668,7 @@ uv run crypto-quant providers list
   `not accepted`. Only you write the date in `accept_terms`.
 - `network`: whether it uses the network.
 - `synthetic` is an invented market. It needs no network and no table in your file.
-- A broken plugin is listed with `enabled` `no`, and standard error says why. The others are not affected. When nothing is known of
+- A broken plugin is listed with `enabled` `no`, and standard error says why, also when your file names it. The others are not affected. When nothing is known of
   it, its terms count as `not accepted` and it counts as using the network.
 
 ```bash
@@ -780,7 +784,7 @@ synthetic: all 64 checks passed
 - A provider that cannot be built fails with the check `source.build`, and the run goes on.
 - A table that the entry of a provider declares and no check asked for, such as `bars` when its probe has no instrument, fails with
   the check `source.tables`.
-- A provider that uses the network is asked over the network, and the output says so. With `--json` these notes, and the providers
+- A provider that uses the network is asked over the network, and the output says so before the first request. With `--json` these notes, and the providers
   that were left out, go to standard error, so that standard output holds one JSON document and nothing else.
 
 A name that no provider has:

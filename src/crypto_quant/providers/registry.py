@@ -184,17 +184,30 @@ def schema_for(data: Mapping[str, Any], schema: Schema = SCHEMA) -> Schema:
         schema: What the file may contain without plugins. It is not changed.
 
     Returns:
-        The schema; the same one when the file has no table ``providers``. A plugin with keys that do not let the user
-        allow it is a ``ConfigError``.
+        The schema; the same one when the file has no table ``providers``. A plugin that cannot be used (it cannot be
+        loaded, gives no ``ProviderEntry`` or has keys that do not let the user allow it) has None for its keys: its
+        table is not checked, and ``build`` refuses it.
     """
+    return _schema_and_unusable(data, schema)[0]
+
+
+def _schema_and_unusable(data: Mapping[str, Any], schema: Schema) -> tuple[Schema, Mapping[str, str]]:
+    """``schema_for``, and why each plugin of the file that cannot be used cannot be."""
     tables = data.get("providers")
     if not isinstance(tables, Mapping):
-        return schema
+        return schema, {}
     known = schema.named.get("providers", {})
-    found = _plugins(set(tables) - set(known))
-    added = {name: entry.keys for name, entry in found.items() if _needs_table(name, entry)}
+    unusable: dict[str, str] = {}
+    added = {}
+    for name, entry in _plugins(set(tables) - set(known), unusable).items():
+        try:
+            if _needs_table(name, entry):
+                added[name] = entry.keys
+        except Exception as error:  # keys of somebody else may hold anything
+            unusable[name] = str(error)
+    added |= dict.fromkeys(unusable)
     # The group is there even without a plugin, so that a wrong name is reported as providers.<name>.
-    return replace(schema, named={**schema.named, "providers": {**known, **added}})
+    return replace(schema, named={**schema.named, "providers": {**known, **added}}), unusable
 
 
 def all_licences() -> Mapping[str, Licence]:
@@ -271,9 +284,12 @@ def build(
         What the factory of the entry makes.
 
     Raises:
-        ConfigError: An unknown name, keys that do not let the user allow the provider, or no licence; its subclass
+        ConfigError: An unknown name, a plugin whose table was not checked when the settings were loaded, keys that
+            do not let the user allow the provider, or no licence; its subclass
             ``ProviderDisabledError`` when the file does not allow the provider.
     """
+    if (why := dict(settings.unchecked).get(name)) is not None:
+        raise ConfigError(f"the provider {name!r} cannot be used, and its table was not checked: {why}")
     if entries is None:
         entry = _BUILT_IN.get(name) or _plugins({name}).get(name)
     else:

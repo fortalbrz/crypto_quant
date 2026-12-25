@@ -166,7 +166,7 @@ def schema_keys(schema: Schema) -> dict[str, set[str]]:
     tables = {"(root)": set(schema.root)} | {f"[{table}]": set(keys) for table, keys in schema.tables.items()}
     for group, named in schema.named.items():
         for name, keys in named.items():
-            tables[f"[{group}.{'<name>' if name == '*' else name}]"] = set(keys)
+            tables[f"[{group}.{'<name>' if name == '*' else name}]"] = set(keys or {})
     return tables
 
 

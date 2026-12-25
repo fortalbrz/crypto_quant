@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
-from typing import Annotated, Any
+from typing import IO, Annotated, Any
 
 import pandas as pd
 import typer
@@ -39,14 +39,20 @@ def list_providers(config: ConfigOption = None, as_json: JsonOption = False) -> 
         source = config_cmds._located(config, may_offer=not as_json)  # it may ask: standard output is still its own
         with redirect_stdout(sys.stderr):  # the code of a plugin may print
             settings, today = load_settings(source), SystemClock().now().astimezone().date()
-            failed: dict[str, str] = {}
+            unchecked = dict(settings.unchecked)  # loading the settings has said why
+            failed = dict(unchecked)
             entries = {**registry._BUILT_IN, **registry._plugins(failed=failed)}
-            rows = {name: _row(name, entry, settings, today, failed) for name, entry in entries.items()}
+            rows = {
+                name: _row(name, entry, settings, today, failed)
+                for name, entry in entries.items()
+                if name not in unchecked
+            }
     # Nothing is known of a plugin that gives no entry, and the unknown counts as closed.
     unknown = {"tables": [], "enabled": False, "terms": "not accepted", "network": True}
     rows |= {name: unknown for name in failed if name not in rows}
     for name, why in failed.items():
-        _ui.error(f"plugin {name!r}: {why}")
+        if name not in unchecked:
+            _ui.error(f"plugin {name!r}: {why}")
     if as_json:
         print_json(rows)
         return
@@ -60,12 +66,9 @@ def list_providers(config: ConfigOption = None, as_json: JsonOption = False) -> 
 def run_provider_tests(name: NameArgument = None, config: ConfigOption = None, as_json: JsonOption = False) -> None:
     """Run the contract suite of one provider; without a name, of every one that your file allows."""
     with guard():
-        results, left_out, network = _test(name, config, as_json)
-    note = (lambda text: typer.echo(text, err=True)) if as_json else _ui.info  # stdout then holds the document only
-    for provider in network:
-        note(f"{provider} is asked over the network")
+        results, left_out = _test(name, config, as_json)
     for reason in left_out:
-        note(f"left out: {reason}")
+        _note(f"left out: {reason}", as_json)
     if as_json:
         print_json({provider: [asdict(result) for result in found] for provider, found in results.items()})
     else:
@@ -77,6 +80,20 @@ def run_provider_tests(name: NameArgument = None, config: ConfigOption = None, a
 
 providers_app.command("test")(run_provider_tests)
 test_app.command("providers")(run_provider_tests)
+
+
+def _note(text: str, as_json: bool) -> None:
+    """A line beside the results; with ``--json`` standard output holds the document only."""
+    if as_json:
+        typer.echo(text, err=True)
+    else:
+        _ui.info(text)
+
+
+def _announce(provider: str, as_json: bool, stdout: IO[str]) -> None:
+    """Say who is asked over the network, on the stream of the command: the code of the providers has another."""
+    with redirect_stdout(sys.stderr if as_json else stdout):
+        _note(f"{provider} is asked over the network", as_json)
 
 
 def _yes(value: bool) -> str:
@@ -100,10 +117,9 @@ def _row(
         return {"tables": [], "enabled": False, "terms": "not accepted", "network": True}
 
 
-def _test(
-    name: str | None, config: Path | None, as_json: bool
-) -> tuple[dict[str, tuple[CheckResult, ...]], list[str], list[str]]:
-    """The results by provider, why the others were left out, and which were asked over the network."""
+def _test(name: str | None, config: Path | None, as_json: bool) -> tuple[dict[str, tuple[CheckResult, ...]], list[str]]:
+    """The results by provider, and why the others were left out; says who is asked over the network, before it is."""
+    stdout = sys.stdout  # the code of a provider is given another one
     now = SystemClock().now()
     today = now.astimezone().date()
     path = config_cmds._located(config, may_offer=not as_json)  # it may ask: standard output is still its own
@@ -120,16 +136,15 @@ def _test(
             broken: (CheckResult("source.build", False, why),) for broken, why in failed.items()
         }
         left_out: list[str] = []
-        network: list[str] = []
         for provider, entry in entries.items():
             if name not in {None, provider}:
                 continue
             try:
                 refusal = registry._standing(provider, entry, settings, today).refusal
                 if not refusal:
+                    if entry.network:  # before the factory: it may already ask
+                        _announce(provider, as_json, stdout)
                     source = registry.build(provider, settings, {provider: entry}, today=today)
-                    if entry.network:
-                        network.append(provider)
                     checks = data_checks(source, entry.probe(source), now=now)
                     results[provider] = (*run_checks(checks), *_unasked(entry, checks))
                     continue
@@ -139,7 +154,7 @@ def _test(
             if name is not None:
                 raise ConfigError(refusal)  # the message of `build`
             left_out.append(refusal)
-    return results, left_out, network
+    return results, left_out
 
 
 def _unasked(entry: registry.ProviderEntry, checks: tuple[Check, ...]) -> tuple[CheckResult, ...]:

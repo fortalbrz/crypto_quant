@@ -137,6 +137,7 @@ read_document(source) -> (text, data)     no schema check; UTF-8, byte order mar
 parse_text(text) -> data | Issue          the same check of a text
 profile_text(name="paper-free") -> str     a shipped profile; an unknown name: ConfigError
 Settings (frozen): source, values (read-only, lists are tuples), env, digest (sha256 of the values; no comment, no variable),
+  unchecked ((name, why) of plugins of the file that cannot be used; their tables were not checked),
   .table("providers.deribit") (absent: ConfigError), .path("paths.store") -> absolute Path (empty text: ConfigError),
   .paths("paths.extra_stores") -> tuple of absolute Paths (no list of texts, or an empty text: ConfigError)
   Relative paths start at the folder of the TOML file, never at the working folder.
@@ -182,7 +183,7 @@ extras_for(answers) -> ("gpu",) for cuda, else ()
 # --- configuration: checks of the machine (config/doctor.py) --- [implemented]
 Finding(name, status="ok" | "warn" | "problem", detail)     no detail holds the value of a variable
 Check = Callable[[Settings], Iterable[Finding]]     reads the machine; writes nothing but temporary files that are removed at once
-CHECKS: tuple[Check, ...]     today: check_variables, check_compute, check_store, check_git, check_env_rights; M0c adds source access, M4 the clock and the extra trade
+CHECKS: tuple[Check, ...]     today: check_plugins (a warn "providers.<name>" per unusable plugin), check_variables, check_compute, check_store, check_git, check_env_rights; M0c adds source access, M4 the clock and the extra trade
 check_machine(settings, checks=CHECKS) -> tuple[Finding, ...]     a check that raises is a problem with the class of the error only
   variables: every non-empty key ending in _env of a table without enabled = false names a set variable; the detail says from where.
     The name is shown only when the variable is set or looks like a name (capitals), else the path of the key.
@@ -376,8 +377,11 @@ build(name, settings, entries=None, *, today=None) -> Source    loads only the p
   or keys needs [providers.<name>], enabled = true, with needs_terms a date YYYY-MM-DD in accept_terms, not after today (typed by
   the user, never by a tool), then a Licence for every family. Not allowed: ProviderDisabledError. Unknown name, no licence, keys
   that are no Key named by a text, or without protected enabled (bool) / accept_terms (date) without choices: ConfigError.
+  A plugin in settings.unchecked is refused first, with ConfigError.
 schema_for(data, schema=SCHEMA) -> Schema       adds the tables of the plugins that the file names; load_settings and doctor call it
-  only for a table [providers.<name>] that the schema does not know. An unknown name stays an unknown table.
+  only for a table [providers.<name>] that the schema does not know. An unknown name stays an unknown table. An installed plugin
+  that fails to load, is no ProviderEntry or has broken keys has None for keys: the file stays valid, its table is not checked,
+  load_settings warns once, doctor reports it and keeps the table, only build of it refuses.
 all_licences() -> Mapping["provider:family", Licence]
 To add one: a class with name, licences and one or more protocols, wrapped in a ProviderEntry. Third party: an entry point of group
   "crypto_quant.providers" that gives it; a plugin is code that runs on the user's machine. It must pass `crypto-quant test providers

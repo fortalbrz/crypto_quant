@@ -482,7 +482,7 @@ def _keys(schema: Schema, table: tuple[str, ...]) -> Mapping[str, Key]:
     if len(table) == 1:
         return schema.tables.get(table[0], {})
     entries = schema.named.get(table[0], {}) if len(table) == 2 else {}
-    return entries.get(table[-1], entries.get("*", {}))
+    return entries.get(table[-1], entries.get("*")) or {}
 
 
 def _table(data: Any, parts: tuple[str, ...]) -> Any:

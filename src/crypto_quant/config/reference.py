@@ -147,7 +147,7 @@ def _keys(schema: Schema) -> Iterator[tuple[tuple[str, ...], Key]]:
             yield (table, name), key
     for group, entries in schema.named.items():
         for entry, keys in entries.items():
-            for name, key in keys.items():
+            for name, key in (keys or {}).items():  # None: a plugin that cannot be used
                 yield (group, "<name>" if entry == "*" else entry, name), key
 
 
