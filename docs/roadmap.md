@@ -20,7 +20,7 @@ order of the work. What exists today is listed in the
 | M3b | index, factors, portfolio, dated futures, paid connectors, API: release 0.1.1 | planned |
 | M5a | exchanges in their demo systems | planned |
 | M5b | swaps from your own wallet: release 0.2 | planned |
-| later | more venues, options and quoting, events and DeFi, statistical arbitrage | outline only |
+| M5c to M8 | more venues, options and quoting, events and DeFi, statistical arbitrage; the recorders of notices and of liquidations are built early, beside and after M1 | design approved |
 
 Live trading at exchanges stays locked until NautilusTrader 2.0.0 is final and the safety steps of the design are passed. No real
 order is possible before M4 is complete.
