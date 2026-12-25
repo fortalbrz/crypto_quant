@@ -421,7 +421,7 @@ download gives a notice with it before it starts. [author]
 `crypto-quant record` takes one snapshot of each configured item and exits; a scheduler calls it. This survives restarts and
 needs no daemon. It is append-only, writes to the store, and logs every missed slot as a gap. Items, in order of what is
 lost per day: Deribit option chain for BTC and ETH (hourly), of the options settled in the coin, in USDC or both, as
-`option_settlements` says; Deribit option trades (every 12 hours, each time from 8 hours
+`option_settlements` says; Deribit option trades of the same options (every 12 hours, each time from 8 hours
 before the last read, because the main host keeps only about 25 hours and the history host will be switched off); Binance
 `exchangeInfo` and `fundingInfo` (daily); venue status (hourly); margin tiers (daily, only with a read-only key, since that
 endpoint is signed). How often each item is read is a key of `[recorder]` (`option_chain_every_h` and so on), a number of
@@ -436,7 +436,7 @@ each starts with an act of the user:
 | Data | Built in | Starts when the user has |
 |---|---|---|
 | Deribit options settled in USDC, BTC and ETH | M0c | typed the date in `[providers.deribit]` |
-| two years of Deribit option trades, the back-fill below, once | M0c | typed the same date, and started the command |
+| two years of Deribit option trades, both settlements, the back-fill below, once | M0c | typed the same date, and started the command |
 | notices of Bybit and OKX | M7-0, right after M0c ([spec](2026-12-25-m7-events-and-defi-design.md)) | read the terms of both, and added `notices` to `items`; OKX also needs its date in `[providers.okx]` |
 | liquidations of Bybit and Binance | M8-0, right after M1 ([spec](2026-12-25-m8-advanced-models-design.md)) | read the terms of both, and set `[recorder] stream` |
 
@@ -624,7 +624,8 @@ class Targets:
   and alerts. Its threshold is `[guards] max_live_vs_sim`, in USD per UTC day. The check covers runs at
   exchanges, not wallet swaps, and starts with the first live fill of a run. From 24 hours after that fill, no new entry leaves
   when the check has not finished for 24 hours; both are `[guards] live_vs_sim_max_age_h`. [default] In paper and demo the same
-  comparison only alerts: it writes no `HALT` file and changes no state. [author]
+  comparison starts with the first fill of the run and only alerts: it writes no `HALT` file and changes no state. [author for
+  the paper run of M4; the same for demo: default]
 - Event-driven strategies (`on_event`) come with the quoting models in M6, for research only: paper, demo and live refuse
   both. [author]
 

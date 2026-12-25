@@ -553,7 +553,7 @@ All tables as designed [planned: with each milestone]:
   [paths] store journal state extra_stores                 [compute] device n_jobs seed
   [data] bars funding options macro usdc_usd usdc_usd_sources
   [providers.<name>] enabled accept_terms api_key_env max_cost_usd
-  [recorder] items option_assets min_free_gb heartbeat_url_env
+  [recorder] items option_assets option_settlements ("coin" and "usdc" as shipped; from M0c) min_free_gb heartbeat_url_env
       items (none by default): option_chain 1 h, option_trades 12 h (Deribit: need [providers.deribit] enabled = true and an accept_terms
       date typed by the user); instruments 24 h, status 1 h (Binance); margin_tiers from M5a. Run `record` from an hourly timer.
   [paper] capital currency                                 [decision] time latency_minutes max_late_hours

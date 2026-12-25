@@ -35,6 +35,7 @@ The research notes are of 2026-12-24; where the body of a note and its own Verif
 - [M0a](docs/superpowers/plans/2026-12-24-m0a-skeleton-and-configuration.md): skeleton, tooling, configuration, `init`, `doctor`
 - [M0b](docs/superpowers/plans/2026-12-24-m0b-time-storage-and-contracts.md): time and instrument model, store, licences, synthetic market, contract suites
 - [M0c](docs/superpowers/plans/2026-12-24-m0c-recorder-and-charts.md): Binance and Deribit providers, recorder, timers, charts
+- [Parameters](docs/superpowers/plans/2026-12-25-parameters.md): every new key of the TOML file, with default, bound and the plan that builds it
 
 ## Research
 
