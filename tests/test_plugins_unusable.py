@@ -19,6 +19,7 @@ from crypto_quant.licence import Licence
 from crypto_quant.providers import registry
 from crypto_quant.providers.base import Probe
 from crypto_quant.providers.registry import ProviderEntry, build, schema_for
+from tests.config_samples import offline_profile
 from tests.conftest import run
 
 ENABLED = Key("bool", "Use this source", protected=True)
@@ -70,8 +71,7 @@ def broken(request, monkeypatch, built):
 @pytest.fixture
 def source(project):
     path = project / "config.toml"
-    off = profile_text().replace("\nenabled = true\n", "\nenabled = false\n")  # binance: a test sends nothing
-    path.write_text(off + "\n[providers.good]\nenabled = true\n" + TABLE, encoding="utf-8")
+    path.write_text(offline_profile() + "\n[providers.good]\nenabled = true\n" + TABLE, encoding="utf-8")
     return path
 
 

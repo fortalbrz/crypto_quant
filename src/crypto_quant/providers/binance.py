@@ -13,7 +13,8 @@ of ``instruments.toml``. ``asset_id`` is the base asset as the venue writes it.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -170,7 +171,7 @@ class BinanceProvider:
             "pit": "seen",
             "item": "system",
             "state": _STATES[code],
-            "detail": clean(str(payload.get("msg", ""))),
+            "detail": clean("" if (said := payload.get("msg")) is None else str(said)),
         }
         return Batch(conform("venue_status", pd.DataFrame([row])), (), downloads)
 
@@ -198,6 +199,13 @@ def _listed(symbols: list[str]) -> str:
     return f"{shown} and {more} more" if more > 0 else shown
 
 
+def _warn_twice(symbols: Iterable[object]) -> None:
+    """One warning for the symbols that an answer has more than once."""
+    twice = [name for name, count in Counter(name for name in symbols if isinstance(name, str)).items() if count > 1]
+    if twice:
+        logger.warning("listed more than once; the last one wins: %s", _listed(twice))
+
+
 def _schedules(
     fetched: Fetched, now: datetime, gaps: list[Gap], downloads: list[Download]
 ) -> Mapping[str, FundingSchedule | None] | None:
@@ -213,6 +221,7 @@ def _schedules(
         return None
     found: dict[str, FundingSchedule | None] = {}
     nameless = 0
+    _warn_twice(row.get("symbol") for row in payload if isinstance(row, dict))
     for row in payload:
         symbol = row.get("symbol") if isinstance(row, dict) else None
         if isinstance(symbol, str) and symbol:
@@ -250,6 +259,7 @@ def _specs(
         gaps.append(replace(gap, reason="empty") if entries == [] else gap)
         downloads += _download(fetched, 0)
         return []
+    _warn_twice(entry.get("symbol") for entry in entries if isinstance(entry, dict))
     found: dict[str, InstrumentSpec] = {}
     unknown: dict[str, list[str]] = {}
     broken: list[str] = []
@@ -332,7 +342,9 @@ def _contract(
         raise _unknown("contractType", entry["contractType"])
     if entry["underlyingType"] not in _CLASSES:
         raise _unknown("underlyingType", entry["underlyingType"])
-    delivery = _instant(entry["deliveryDate"])
+    delivery, listed = _instant(entry["deliveryDate"]), _instant(entry["onboardDate"])
+    if delivery <= listed:  # such as 0, which would end a perpetual in 1970
+        raise ValueError("its delivery is not after its listing")
     ended = status in _ENDED or (kind == "future" and delivery <= now)
     schedule = None
     if kind == "perp":
@@ -352,7 +364,7 @@ def _contract(
     return _spec(
         entry,
         kind,
-        _instant(entry["onboardDate"]),
+        listed,
         asset_class=_CLASSES[entry["underlyingType"]] or load_asset_map().asset_class(base),
         base=base,
         quote=_text(entry["quoteAsset"]),

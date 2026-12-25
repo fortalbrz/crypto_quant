@@ -11,10 +11,11 @@ import pytest
 
 from crypto_quant.cli import config_cmds
 from crypto_quant.config.loader import load_settings, profile_text
+from tests.config_samples import offline_profile
 from tests.conftest import run
 
 GOOD = profile_text().encode()
-BARE = GOOD.split(b"\n[providers.binance]")[0]
+BARE = offline_profile(tables=False).encode()
 BROKEN = GOOD.replace(b"seed =", b"sede =").replace(b'device = "cpu"', b'# MARKER\ndevice = "cpu"')
 
 

@@ -535,3 +535,40 @@ def test_the_registry_builds_it_with_the_pace_of_the_venue(project, monkeypatch)
 
 def test_the_shipped_profile_switches_it_on():
     assert tomllib.loads(profile_text())["providers"]["binance"] == {"enabled": True}
+
+
+@pytest.mark.parametrize("delivery", [0, LISTED], ids=["zero", "the listing itself"])
+def test_a_delivery_that_is_not_after_the_listing_makes_the_contract_unreadable(delivery):
+    broken = futures_symbol("CCCUSDT", delivery=delivery)  # trading, and the funding information does not name it
+    batch = instruments(futures=[futures_symbol(), broken])
+    assert sorted(batch.frame["instrument_id"]) == ["binance:perp:BBBUSDT", "binance:spot:AAAUSDT"]
+    (gap,) = batch.gaps
+    assert "CCCUSDT" in gap.detail
+
+
+@pytest.mark.parametrize("part", ["spot", "futures", "funding"])
+def test_what_occurs_twice_is_named_in_one_warning_and_the_last_one_wins(part, caplog):
+    symbol = "AAAUSDT" if part == "spot" else "BBBUSDT"
+    rows = {
+        "spot": [spot_symbol(), spot_symbol(tick="0.5")],
+        "futures": [futures_symbol(), futures_symbol() | {"marginAsset": "USDT"}],
+        "funding": [funding_row(), funding_row(hours=2)],
+    }[part]
+    batch = instruments(**{part: rows})
+    (record,) = caplog.records
+    assert (record.levelno, record.getMessage().count(symbol)) == (logging.WARNING, 1)
+    found = specs(batch)
+    spot, perp = found["binance:spot:AAAUSDT"], found["binance:perp:BBBUSDT"]
+    assert perp.funding_schedule is not None
+    last = {
+        "spot": spot.price_rule == Tick(Decimal("0.5")),
+        "futures": perp.settle == "USDT",
+        "funding": perp.funding_schedule.interval_h == 2,
+    }
+    assert last[part]
+    assert batch.gaps == ()
+
+
+def test_a_status_without_a_message_has_no_detail():
+    batch = provider(answers() | {STATE_PATH: (200, {"status": 0, "msg": None})}).status()
+    assert list(batch.frame["detail"]) == [""]

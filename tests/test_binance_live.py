@@ -24,7 +24,6 @@ def test_binance_answers_as_expected(project, caplog):
     assert gaps == ()
     rows = conform("instruments", instruments.frame)
     assert set(rows["kind"]) == {"spot", "perp", "future"}
-    assert (rows["kind"].value_counts() > 0).all()
     assert list(conform("venue_status", status.frame)["state"]) in (["normal"], ["maintenance"])
     said = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
     assert [line for line in said if "nobody knows" in line] == []

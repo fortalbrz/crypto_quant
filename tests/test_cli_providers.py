@@ -11,13 +11,13 @@ from types import MappingProxyType
 import pytest
 
 from crypto_quant.cli import config_cmds, provider_cmds
-from crypto_quant.config.loader import profile_text
 from crypto_quant.config.schema import Key
 from crypto_quant.licence import Licence
 from crypto_quant.providers import registry
 from crypto_quant.providers.base import Probe
 from crypto_quant.providers.registry import ProviderEntry
 from crypto_quant.providers.synthetic import SyntheticProvider
+from tests.config_samples import offline_profile
 from tests.conftest import run
 
 SYNTHETIC_TABLES = [
@@ -73,8 +73,7 @@ class Point:
         return self._found
 
 
-# The shipped file with the source that uses the network off: a test sends nothing.
-OFF = profile_text().replace("\nenabled = true\n", "\nenabled = false\n")
+OFF = offline_profile()
 
 
 @pytest.fixture

@@ -11,6 +11,19 @@ from crypto_quant.providers.base import HttpLimits
 
 SHIPPED = HttpLimits.of(tomllib.loads(profile_text())["http"])
 
+
+def offline_profile(*, tables: bool = True) -> str:
+    """The shipped file with every network provider off, so that a test sends nothing.
+
+    With ``tables=False`` it has no table of a provider at all.
+    """
+    if not tables:
+        return profile_text().split("\n[providers.")[0]
+    off = profile_text().replace("\nenabled = true\n", "\nenabled = false\n")
+    assert off != profile_text()
+    return off
+
+
 SAMPLE: Schema = replace(
     SCHEMA,
     tables={

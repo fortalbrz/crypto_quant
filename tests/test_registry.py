@@ -22,7 +22,7 @@ from crypto_quant.licence import Licence
 from crypto_quant.providers import base, registry
 from crypto_quant.providers.base import HttpLimits
 from crypto_quant.providers.registry import ProviderEntry, all_licences, build, providers, schema_for
-from tests.config_samples import SHIPPED
+from tests.config_samples import SHIPPED, offline_profile
 from tests.conftest import edit, run
 
 LICENCE = Licence(storage="allowed", terms_url="https://example.invalid/terms", read_on=date(2026, 12, 25))
@@ -285,7 +285,7 @@ def test_show_prints_the_bound_of_a_key_of_a_plugin(name, project, monkeypatch):
 @pytest.mark.parametrize("table", ["providers = 5\n", "[providers]\ngood = 1\n", "[providers.good]\nnew = 1\n"])
 def test_a_wrong_table_is_reported_not_crashed_on(table, tmp_path, monkeypatch):
     plugins(monkeypatch, good=entry())
-    bare = profile_text().split("\n[providers.binance]")[0]  # "providers = 5" cannot stand beside that table
+    bare = offline_profile(tables=False)  # "providers = 5" cannot stand beside that table
     text = bare.replace("[paths]", table + "[paths]") if table.startswith("providers") else None
     source = write(tmp_path / "config.toml", text or bare + "\n" + table)
     with pytest.raises(ConfigInvalidError, match="providers"):

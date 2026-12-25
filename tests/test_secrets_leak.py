@@ -24,7 +24,6 @@ import pytest
 from crypto_quant import _redact
 from crypto_quant._redact import clean as clean_text
 from crypto_quant.cli.provider_cmds import _failed_build
-from crypto_quant.config import loader
 from crypto_quant.config.loader import load_settings
 from crypto_quant.config.schema import Key
 from crypto_quant.config.secrets import Env
@@ -37,7 +36,7 @@ from crypto_quant.providers.registry import ProviderEntry, build
 from crypto_quant.providers.synthetic import SyntheticProvider
 from crypto_quant.testing import ContractFailure, data_checks, run_checks
 from crypto_quant.testing.data import _data_checks, _run_checks
-from tests.config_samples import SHIPPED
+from tests.config_samples import SHIPPED, offline_profile
 from tests.conftest import run
 
 SECRET = "Inv3nted/Key+4815162342"
@@ -147,7 +146,7 @@ def test_a_reason_that_comes_from_foreign_keys_is_cleaned(empty_folder, monkeypa
 
     made = entry(raising_factory)
     install(monkeypatch, ProviderEntry(made.factory, made.licences, False, (), Keys(), made.probe))
-    text = profile_text() + "\n[providers.bad]\nenabled = true\n"
+    text = offline_profile(tables=False) + "\n[providers.bad]\nenabled = true\n"
     (empty_folder / "config.toml").write_text(text, encoding="utf-8")
     with caplog.at_level(logging.WARNING):
         settings = load_settings(empty_folder / "config.toml")
@@ -188,17 +187,12 @@ ENABLED = Key("bool", "Use this source", protected=True)
 @pytest.fixture(params=["file", "environment"])
 def project(request, empty_folder, monkeypatch):
     table = "\n[providers.bad]\nenabled = true\n"
-    (empty_folder / "config.toml").write_text(profile_text() + table, encoding="utf-8")
+    (empty_folder / "config.toml").write_text(offline_profile(tables=False) + table, encoding="utf-8")
     if request.param == "file":
         (empty_folder / ".env").write_text(f"MY_KEY={SECRET}\n", encoding="utf-8")
     else:
         monkeypatch.setenv("MY_KEY", SECRET)
     return empty_folder
-
-
-def profile_text():
-    """The shipped file without Binance, which `providers test` would ask over the network."""
-    return loader.profile_text().split("\n[providers.binance]")[0]
 
 
 def install(monkeypatch, found):
@@ -237,7 +231,7 @@ def test_a_factory_that_raises_shows_no_key(flags, project, monkeypatch):
     ],
 )
 def test_a_plugin_that_fails_to_import_shows_no_key(command, empty_folder, monkeypatch, caplog):
-    text = profile_text() + "\n[providers.bad]\nenabled = true\n"
+    text = offline_profile(tables=False) + "\n[providers.bad]\nenabled = true\n"
     (empty_folder / "config.toml").write_text(text, encoding="utf-8")
     (empty_folder / ".env").write_text(f"MY_KEY={SECRET}\n", encoding="utf-8")
     install(monkeypatch, ImportError(IN_PATH + f" https://me:{SECRET}@host.invalid"))
@@ -254,7 +248,7 @@ def test_a_plugin_that_fails_to_import_shows_no_key(command, empty_folder, monke
 
 
 def test_a_broken_plugin_without_a_table_shows_no_key(project, monkeypatch, caplog):
-    (project / "config.toml").write_text(profile_text(), encoding="utf-8")
+    (project / "config.toml").write_text(offline_profile(tables=False), encoding="utf-8")
     install(monkeypatch, ImportError(f"https://me:{SECRET}@host.invalid/x?k={SECRET}"))
     settings = load_settings(project / "config.toml")
     with caplog.at_level(logging.WARNING):
@@ -268,7 +262,7 @@ def test_a_broken_plugin_without_a_table_shows_no_key(project, monkeypatch, capl
 
 
 def test_a_plugin_without_a_table_shows_no_value_of_the_env(empty_folder, monkeypatch, caplog):
-    (empty_folder / "config.toml").write_text(profile_text(), encoding="utf-8")
+    (empty_folder / "config.toml").write_text(offline_profile(tables=False), encoding="utf-8")
     (empty_folder / ".env").write_text(f"MY_KEY={SECRET}\n", encoding="utf-8")
     install(monkeypatch, ImportError(IN_PATH))
     settings = load_settings(empty_folder / "config.toml")
@@ -350,7 +344,7 @@ SHORT_PARTS = "ab1/cd2?ef3gh4ij"  # no part of it has 6 characters, and a cut le
 @pytest.mark.parametrize("how", ["a factory", "a plugin that fails to import"])
 def test_the_values_are_replaced_before_the_urls_are_cut(how, empty_folder, monkeypatch, caplog):
     table = "\n[providers.bad]\nenabled = true\n"
-    (empty_folder / "config.toml").write_text(profile_text() + table, encoding="utf-8")
+    (empty_folder / "config.toml").write_text(offline_profile(tables=False) + table, encoding="utf-8")
     (empty_folder / ".env").write_text(f'MY_KEY="{SHORT_PARTS}"\n', encoding="utf-8")
     message = f"cannot reach https://api.example.invalid/{SHORT_PARTS}/klines"
 
@@ -410,7 +404,7 @@ def test_a_value_in_an_escaped_form_is_replaced(written):
 def installed(folder, monkeypatch, dotenv, message=None, factory=None, **env):
     """A project with the plugin "bad" of which the bars raise ``message``, and these variables."""
     table = "\n[providers.bad]\nenabled = true\n"
-    (folder / "config.toml").write_text(profile_text() + table, encoding="utf-8")
+    (folder / "config.toml").write_text(offline_profile(tables=False) + table, encoding="utf-8")
     (folder / ".env").write_text(dotenv, encoding="utf-8", newline="")
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -797,7 +791,7 @@ def test_a_path_in_a_variable_with_the_name_of_a_secret_is_hidden():
 
 @pytest.mark.parametrize("command", [("providers", "list"), ("providers", "test", "--json"), ("doctor", "--json")])
 def test_a_plugin_that_shows_an_unasked_secret_of_the_environment(command, empty_folder, monkeypatch, caplog):
-    text = profile_text() + "\n[providers.bad]\nenabled = true\n"
+    text = offline_profile(tables=False) + "\n[providers.bad]\nenabled = true\n"
     (empty_folder / "config.toml").write_text(text, encoding="utf-8")
     monkeypatch.setenv("BAD_API_KEY", "env-value-481516")
     install(monkeypatch, ImportError(f"the key {os.environ['BAD_API_KEY']} was refused"))
