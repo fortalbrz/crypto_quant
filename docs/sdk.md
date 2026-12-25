@@ -1580,7 +1580,9 @@ USDC.
   than 24 hours ago is read from the history host. What that host does not give does not cost the last day: the older part is a gap
   (`retired` when the venue has switched the host off, `empty` when it has no trade, else the reason of the failure) and the last day
   is read from the main host. After a refusal (`geo`, `rate_limit`) nothing else is asked. Pages that stop short leave one gap from
-  the last stamp read to the end. Rows that cannot be read leave a gap for each stretch in which they may lie.
+  the last stamp read to the end. Rows that cannot be read leave a gap for each stretch in which they may lie. The part of a
+  window after the clock is a gap `empty` and is not asked for. A window that was read less than 8 hours after its end can gain
+  block trades later; read it again before you call it final.
 
 Whether the history host answers for USDC, and from which day, is not known yet: an empty answer is a gap `empty` and a failure a
 gap with its reason, for that half only; the last day comes from the main host either way.

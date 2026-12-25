@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import tomllib
 from collections.abc import Mapping
@@ -182,6 +183,7 @@ def test_without_the_index_the_chain_is_kept(answer):
     assert batch.frame.index_price.isna().all()
     (gap,) = [gap for gap in batch.gaps if INDEX in gap.detail]
     assert (gap.reason, gap.start, gap.end) == ("error", T, T)
+    assert gap.detail.startswith("index btc_usd: ")  # "BTC: " names the half of the coin
 
 
 @pytest.mark.parametrize("status", [200, 400])
@@ -648,6 +650,47 @@ def test_a_trade_that_is_read_when_it_comes_again_leaves_no_gap(caplog):
     batch = provider(made).trades("BTC", BEGIN, END)
     assert sorted(batch.frame.venue_trade_id) == ["T1", "T2", "T3", "T4"]
     assert (batch.gaps, caplog.records) == ((), [])
+
+
+def test_what_lies_after_the_clock_is_a_gap_and_is_not_asked_for():
+    made = venue(trades=[option_trade(1, at(2)), option_trade(2, millis(START) + 1000)])
+    batch = provider(made).trades("BTC", BEGIN, START + HOUR)
+    assert list(batch.frame.venue_trade_id) == ["T1"]
+    assert batch.gaps == (Gap(START, START + HOUR, "empty", "BTC: after the clock"),)
+    assert [query["end_timestamp"] for _, _, query in made.asked] == [str(millis(START))]
+
+
+def test_a_window_wholly_after_the_clock_asks_nothing():
+    made = venue()
+    batch = provider(made).trades("BTC", START + HOUR, START + 2 * HOUR)
+    assert batch.gaps == (Gap(START + HOUR, START + 2 * HOUR, "empty", "BTC: after the clock"),)
+    assert made.asked == []
+
+
+def with_a_huge_number(body) -> bytes:
+    """A body in which the text "HUGE" is an integer of more digits than Python reads."""
+    return json.dumps(body).replace('"HUGE"', "9" * 5000).encode()
+
+
+@pytest.mark.parametrize("name", ["price", "amount", "timestamp"])
+def test_a_huge_integer_loses_its_row_only(name):
+    made = venue()
+    rows = [option_trade(1, at(3)), option_trade(2, at(2)) | {name: "HUGE"}]
+    made.fail[WWW_HOST, TRADE_METHOD] = (200, with_a_huge_number({"result": {"trades": rows, "has_more": False}}))
+    batch = provider(made).trades("BTC", BEGIN, END)
+    assert list(batch.frame.venue_trade_id) == ["T1"]
+    (gap,) = batch.gaps
+    assert "1 rows cannot be read" in gap.detail
+
+
+def test_a_huge_integer_in_the_chain_loses_its_row_only():
+    made = venue()
+    rows = [option_summary(), option_summary("BTC-5JAN27-90000-C", open_interest="HUGE")]
+    made.fail[WWW_HOST, CHAIN] = (200, with_a_huge_number({"result": rows, "usOut": "HUGE"}))
+    batch = provider(made).settling_in(("coin",)).option_chain("BTC")
+    assert len(batch.frame) == 1
+    (gap,) = batch.gaps
+    assert "1 rows cannot be read" in gap.detail
 
 
 def test_trade_columns():

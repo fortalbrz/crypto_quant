@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import logging
+import math
 import socket
 import threading
 import time
@@ -203,6 +204,12 @@ def test_a_200_without_json_is_tried_again(body):
     assert (fetched.payload, fetched.reason, fetched.status, len(client.calls)) == (None, "error", 200, 4)
     assert (fetched.download is None) == (body == b"")
     assert client.slept == [1, 2, 4]
+
+
+@pytest.mark.parametrize(("sign", "value"), [(b"", math.inf), (b"-", -math.inf)])
+def test_an_integer_too_long_to_read_spoils_its_own_place_only(sign, value):
+    body = b'{"a": 1, "b": ' + sign + b"9" * 5000 + b"}"
+    assert scripted(Answer(200, body)).get().payload == {"a": 1, "b": value}
 
 
 @pytest.mark.parametrize("body", [b"[]", b"{}", b"0", b"false", b'""'])

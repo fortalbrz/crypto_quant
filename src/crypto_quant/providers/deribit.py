@@ -56,7 +56,7 @@ _TRADES = "get_last_trades_by_currency_and_time"
 _COINS = ("BTC", "ETH")  # the coins with options and an index
 _SETTLEMENTS = ("coin", "usdc")
 _ROWS = 1000  # the most that one answer holds
-_WWW_KEEPS = timedelta(hours=24)  # the main host keeps the trades of about 25 hours (2.6)
+_WWW_KEEPS = timedelta(hours=24)  # www keeps about 25 hours, history has the newest too (addendum of the note)
 _BLOCK_DELAY = timedelta(hours=8)  # a block trade may be published this late, with its own stamp (2.6)
 _OI_AGE = timedelta(hours=8)  # public open interest is that of this long ago (2.3)
 _EXPIRY_HOUR = 8  # options expire at 08:00 UTC (2.5)
@@ -281,7 +281,8 @@ class DeribitProvider:
             price = _positive(result["index_price"])
         except (KeyError, TypeError, ValueError, ArithmeticError):
             now = fetched.received_at
-            call.gaps.append(_failed(coin, fetched, now, now, fetched.reason or "error"))
+            # Not the name of the coin alone: that names the half of the coin.
+            call.gaps.append(_failed(f"index {coin.lower()}_usd", fetched, now, now, fetched.reason or "error"))
             call.downloads += download(fetched, 0)
             return math.nan
         call.downloads += download(fetched, 1)
@@ -289,6 +290,9 @@ class DeribitProvider:
 
     def trades(self, scope: InstrumentSpec | str, start: datetime, end: datetime) -> Batch:
         """The trades of all options of one coin and settlement; a block trade is known 8 hours later.
+
+        A window that was read less than 8 hours after its end can gain block trades later; read it again before you
+        call it final.
 
         Args:
             scope: "BTC" or "ETH" for the options settled in the coin, "BTC_USDC" or "ETH_USDC" for those in USDC.
@@ -298,7 +302,7 @@ class DeribitProvider:
         Returns:
             The rows of the table ``trades``, and the gaps: one from the last stamp that was read to the end when the
             pages stop, "empty" for a stretch for which the venue has no trade at all, "error" for each stretch with
-            rows that cannot be read. Another scope is a ``DataNotFoundError``.
+            rows that cannot be read, "empty" for what lies after the clock. Another scope is a ``DataNotFoundError``.
         """
         halves = {half.name: half for coin in _COINS for half in (_Half(coin, one) for one in _SETTLEMENTS)}
         if not (isinstance(scope, str) and scope in halves):
@@ -306,14 +310,20 @@ class DeribitProvider:
         low, high = utc(start), utc(end)
         if high < low:
             raise SchemaError(f"a window ends ({high.isoformat()}) before it starts ({low.isoformat()})")
-        tape = _Tape(halves[scope], _millis(low), _millis(high), _Call(self._http.limits.clock_warn_s))
+        now = self._http.clock.now()
+        until = max(low, min(high, now))  # nothing has traded after the clock
+        tape = _Tape(halves[scope], _millis(low), _millis(until), _Call(self._http.limits.clock_warn_s))
         if tape.first < tape.stop:
-            self._read(tape, low, high)
+            self._read(tape, low, until, now)
+        if until < high:
+            detail = f"{scope}: after the clock"
+            logger.warning("gap: %s", detail)
+            tape.call.gaps.append(Gap(until, high, "empty", detail))
         return tape.batch()
 
-    def _read(self, tape: _Tape, low: datetime, high: datetime) -> None:
+    def _read(self, tape: _Tape, low: datetime, high: datetime, now: datetime) -> None:
         """Ask the host that holds the window, and the main one for what the history does not give."""
-        cut = self._http.clock.now() - _WWW_KEEPS
+        cut = now - _WWW_KEEPS
         if low >= cut:
             self._recent(tape, tape.first, low, high)
             return

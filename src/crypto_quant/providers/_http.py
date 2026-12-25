@@ -441,9 +441,17 @@ def _same_host(url: str, target: str) -> bool:
 def _json(body: bytes | bytearray) -> Any | None:
     """The value of a body; None when it is no JSON."""
     try:
-        return json.loads(body, parse_constant=_not_json)
+        return json.loads(body, parse_constant=_not_json, parse_int=_integer)
     except (ValueError, RecursionError):
         return None
+
+
+def _integer(digits: str) -> int | float:
+    """An integer of JSON; infinity for one that is too long for Python, so that it spoils its own place only."""
+    try:
+        return int(digits)
+    except ValueError:  # more than 4300 digits
+        return -math.inf if digits.startswith("-") else math.inf
 
 
 def _not_json(constant: str) -> None:

@@ -446,7 +446,8 @@ DeribitProvider(http: Http, history: Http)     name "deribit"; OptionChainSource
     one "error" gap for each stretch in which they may lie. No trade at all: gap "empty". What the history host does not give (no
     trade, or a failure other than geo and rate_limit) never costs the last day: gap up to now-24h ("empty", "retired" or the reason)
     and [now-24h, end) from www. "retired": 404, 410, method switched off, or unknown host while www answers. After geo or
-    rate_limit: one gap, nobody else asked. Unknown name: left out and warned; other coins: silent.
+    rate_limit: one gap, nobody else asked. After the clock: gap "empty", not asked for. Read less than 8 h after end: block trades
+    can still come; read again before calling it final. Unknown name: left out and warned; other coins: silent.
     Warns once when the clock of the venue differs from ours by more than [http] clock_warn_s.
   Open: whether the history host answers for currency=USDC, and from which day.
 parse_option(name) -> OptionName     "BTC-5JAN27-100000-C" or "BTC_USDC-..."; else SchemaError

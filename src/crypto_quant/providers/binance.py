@@ -330,8 +330,8 @@ def _contract(
         raise _unknown("contractType", entry["contractType"])
     if entry["underlyingType"] not in _CLASSES:
         raise _unknown("underlyingType", entry["underlyingType"])
-    delivery, listed = _instant(entry["deliveryDate"]), _instant(entry["onboardDate"])
-    if delivery <= listed:  # such as 0, which would end a perpetual in 1970
+    delivery, onboard = _instant(entry["deliveryDate"]), _instant(entry["onboardDate"])
+    if delivery <= onboard:  # such as 0, which would end a perpetual in 1970
         raise ValueError("its delivery is not after its listing")
     ended = status in _ENDED or (kind == "future" and delivery <= now)
     schedule = None
@@ -352,7 +352,7 @@ def _contract(
     return _spec(
         entry,
         kind,
-        listed,
+        onboard,
         asset_class=_CLASSES[entry["underlyingType"]] or load_asset_map().asset_class(base),
         base=base,
         quote=_text(entry["quoteAsset"]),
