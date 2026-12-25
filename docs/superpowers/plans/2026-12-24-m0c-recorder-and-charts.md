@@ -1,6 +1,8 @@
 # M0c: First Providers, Recorder and Charts Implementation Plan
 
 > The design was approved on 2026-12-24. A change of the design changes this plan first.
+>
+> **Changed on 2026-12-25** by the author's answers (design 7.3, 13.1): the limits of the HTTP client and the times of the recorder are keys of the TOML file, and the recorder also takes the options that settle in USDC (`[recorder] option_settlements`), so `parse_option` accepts `BTC_USDC-5JAN27-100000-C`. Parts (b) and (c) of `2026-12-25-parameters.md` say what changes in each task; where they differ from the text below, they win.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -176,7 +178,7 @@ The snapshot of the next day with other text for the same numbers gives `changes
 ```python
 def test_option_name():
     assert parse_option("BTC-5JAN27-100000-C") == ("BTC", datetime(2027, 1, 5, 8, tzinfo=UTC), Decimal(100000), "C")
-    for bad in ("BTC-PERPETUAL", "BTC-5JAN27-1-X", "BTC_USDC-5JAN27-1-C"):
+    for bad in ("BTC-PERPETUAL", "BTC-5JAN27-1-X"):
         with pytest.raises(SchemaError): parse_option(bad)
 
 def test_chain_units_and_times():

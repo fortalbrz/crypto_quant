@@ -1,6 +1,7 @@
 # M7: events, pools and lending (release 0.3.1): design
 
-Status: Draft for approval, 2026-12-25. No code before the author approves it.
+Status: Approved by the author on 2026-12-25, with all its recommendations and the changes of section 11. Its code comes after M6; only M7-0, the recorder of
+notices, is built right after M0c.
 
 It continues the [approved design](2026-12-24-crypto-quant-design.md), called "the design" here; "design 11.3" is its section 11.3. Same words, types, tables
 and safety rules. What needs a change of it stands in section 11, nowhere else.
@@ -71,7 +72,7 @@ src/crypto_quant/
   notices.py                  notice titles -> typed events; nothing is guessed                     new
   events/ clock peers returns inference study                                                       new
   events.toml                 our hand-written, dated list, with sources                            new
-  providers/okx.py            gets notices (the file comes with M4b)                                changed
+  providers/okx.py            notices, with M7-0; M4b adds the rest                                 new
   providers/bybit.py          gets notices                                                          changed
   providers/evm.py            reads contract state at a past block                                  new
   evm_contracts.toml          which contracts and calls may be read; data only                      new
@@ -173,9 +174,9 @@ Each event carries `proof` and `width_s`, the width of the interval in which it 
 ### 5.3 Sources, one per type
 | Event | Source | Time | Licence class of the rows (design 15.1) |
 |---|---|---|---|
-| listing, delisting at **OKX** | `GET /api/v5/support/announcements`, no key. `pTime` is "the actual time the announcement was first published" [page] | `seen`; history `stated` | local: no publishing [note] |
+| listing, delisting at **OKX** | `GET /api/v5/support/announcements`, no key. `pTime` is "the actual time the announcement was first published" [page]. Off until your date stands in `[providers.okx]`; off for good if its terms forbid automated access [author] | `seen`; history `stated` | local: no publishing [note] |
 | listing, delisting at **Bybit** | `GET /v5/announcements/index`. `publishTime` is in the table of the page but not in its example; `dateTimestamp` is the time "that author fills" [page] | `seen`; history only with `publishTime`, else out of minute results | local |
-| delisting at **Binance** | typed by hand from the public notice pages into `events.toml`: coin, product, time, address, our words. Later its documented stream, which needs a key and a signature; its page names no history [page] | `stated`, to the minute; the page shows no time zone [page] | our own list; see open point 2 |
+| delisting at **Binance** | typed by hand from the public notice pages into `events.toml`: coin, product, time, address, our words. Later its documented stream, which needs a key and a signature; its page names no history [page] | `stated`, to the minute; the page shows no time zone [page] | our own list, typed by the author at M7 [author] |
 | **faster funding** at Binance | our `funding` table, from the archive | `data` | chart-only |
 | **depeg** | 5-minute bars of the Binance archive | `data` | chart-only |
 | **hack** | `events.toml`: attack transaction (`chain`), first public statement (`post` or `stated`) | as named | our own list |
@@ -322,7 +323,7 @@ For E3 a random date has no extreme rate, so there the placebo treats one peer o
   never run, or when it fails its checks. Holm's p-values are printed beside it, and decide nothing.
 - **Trials**, declared at the start: E1 to E4 10 each (2 delays, 5 horizons); P1 4 (2 pools, 2 step sizes). Without a verdict, but listed: E5 13 (3 more
   benchmarks: none, ETH, two factors), P2 12 (2 models, 2 horizons, 3 falls). Looks of the pilots are added by name. One more look raises the number.
-- **Holdout**: events from the day of approval on. They are looked at once, a year later or after 20 new notices, whichever is later.
+- **Holdout**: events from the day of approval, 2026-12-25, on. They are looked at once, a year later or after 20 new notices, whichever is later.
 - What we could see, with an assumed spread of 10 % between notices and 80 % power [calc]:
 
 | Notices | Half width of the 99 % interval | Smallest effect visible against 0 | True fall needed to support "below -1 %" |
@@ -395,8 +396,8 @@ P(hit) = N((B-uT)/s) + exp(2uB/v^2) N((B+uT)/s),   B = ln(1-d), T = H/365, drift
 
 ### 7.4 Reading a chain
 - `[providers.evm]` needs the user's own endpoint, in an environment variable, because the address often contains a key. Off as shipped, with `accept_terms`,
-  which only the user fills [author]. There is no default address. dRPC answered for old blocks without a key in the research [note], but its terms of
-  2025-01-14 ask for an **account** (1.3), limit use to personal use (1.3), and forbid automated collection from, and publishing of, its *website* (1.8, 6)
+  which only the user fills [author]. There is no default address. The author chose dRPC, with an account that they open at M7, all caps 0 [author]. dRPC answered for
+  old blocks without a key in the research [note], but its terms of 2025-01-14 ask for an **account** (1.3), limit use to personal use (1.3), and forbid automated collection from, and publishing of, its *website* (1.8, 6)
   [page]; whether that covers answers of the endpoint is not said. So rows are **local**, and `redistribute` is `False`.
 - `evm_contracts.toml` holds chain, address, call, its selector and what it returns. The provider can read nothing else. It holds contracts of protocols only.
   First entries: the two pools, `wstETH.stEthPerToken`, and the WETH debt index of Aave.
@@ -460,9 +461,9 @@ delays, horizons, bands and level (6.5, section 9). A registered study keeps the
 one is a new trial. The file serves `events list` and a study of your own, which also needs `--horizon`. `usd_per_million_requests` follows the rule of other
 unset keys: in live, write 0 or leave the table out.
 
-`[providers.bybit]` comes with M1, `[providers.okx]` with M4b. If M7-0 is built before M4b, it brings the file `providers/okx.py` and that table, with notices
-only. With `notices` in `items`, the timer runs every `notices_every_min`; the slower items stay on their slots, from `start_minute` on. `config_version` rises
-by one from what the part built before left, and `doctor` gets the step.
+M7-0 is built before M4b, so it brings the file `providers/okx.py` and the table `[providers.okx]`, with notices only; M4b adds the rest. File and table of
+`bybit` come with M1 or with M7-0, whichever is merged first. With `notices` in `items`, the timer runs every `notices_every_min`; the slower items stay on
+their slots, from `start_minute` on. `config_version` rises by one from what the part merged before left, and `doctor` gets the step.
 
 | Command | Does |
 |---|---|
@@ -535,8 +536,8 @@ Rules fixed now, before any result, on returns before costs. Each study is regis
 
 | # | Question | Sample and main number | Supported if the 99 % interval | Refuted if it |
 |---|---|---|---|---|
-| E1 | After the notice of a **full delisting**, does the coin go on falling? | Binance notices from 2022-02 to the day of approval, our own list; 5 minutes to 24 hours, against peers. OKX and Bybit: second look, local | lies below -1 % | lies above -1 % |
-| E2 | Does a **listing at OKX or Bybit** move a coin that Binance already has? | all spot listings that the OKX feed gives from 2022-01-01 to the day of approval, Bybit's with `publishTime`; 5 minutes to 7 days | lies outside ±1 % | lies inside ±1 % |
+| E1 | After the notice of a **full delisting**, does the coin go on falling? | Binance notices from 2022-02 to 2026-12-25, the day of approval, our own list; 5 minutes to 24 hours, against peers. OKX and Bybit: second look, local | lies below -1 % | lies above -1 % |
+| E2 | Does a **listing at OKX or Bybit** move a coin that Binance already has? | all spot listings that the OKX feed gives from 2022-01-01 to 2026-12-25, the day of approval, Bybit's with `publishTime`; 5 minutes to 7 days | lies outside ±1 % | lies inside ±1 % |
 | E3 | After **funding turned hourly**, does the side that receives it earn? | 2025-05-02 to 2026-11-30; price and funding over 24 hours from 15 minutes after the stamp, against contracts with a like rate | lies above +0.5 % | lies below +0.5 % |
 | E4 | After a **hack is public**, does the coin go on falling? | rule of 5.3, 2020 to 2022, later ones apart; 5 minutes to 7 days | lies below -1 % | lies above -1 % |
 | E5 | Do **unlocks** hurt more than being a young coin does? | user file; 7 days before to 7 after | no verdict: not point in time | no verdict |
@@ -554,7 +555,7 @@ Rules fixed now, before any result, on returns before costs. Each study is regis
 | Nb | Question | Committed | Local part |
 |---|---|---|---|
 | 22 | How many "significant" events does clustering make? | invented data, interactive: the table of 6.3, by hand and by chart | the placebo of 6.4 on real coins |
-| 23 | What is left after a delisting notice? | invented notices with a planted effect; E1 on our own list if open point 2 says yes, static | OKX and Bybit notices; E2 |
+| 23 | What is left after a delisting notice? | invented notices with a planted effect; E1 on our own list, once the author has typed it, static | OKX and Bybit notices; E2 |
 | 24 | What happens when funding hits its limit, and when a dollar coin breaks? | Binance archive, static: E3 and the table of depegs | the check of the caps |
 | 25 | Is anything left once a hack is public? | our own list and Binance archive, static: E4, with every source | none |
 | 26 | Are LPs paid for the variance they sell? | invented pool, interactive: IL, LVR and fees on one path | P1 on real pools |
@@ -571,14 +572,14 @@ LP. The halving has four cases.
 
 | Part | Content | Needs | Gate |
 |---|---|---|---|
-| **M7-0** Recorder; may be approved alone | tables `notices` and `events`, `NoticeSource`, OKX and Bybit, item `notices`, parser | M1; your word (open point 1) | contract suite; 7 days on the server without an unexplained gap; first lags, files and bytes per day printed |
+| **M7-0** Recorder, right after M0c and beside M1 [author] | tables `notices` and `events`, `NoticeSource`, OKX and Bybit, item `notices`, parser | M0c | contract suite; 7 days on the server without an unexplained gap; first lags, files and bytes per day printed |
 | **M7a** Engine | clock, peers, returns, test, placebo; nb 22 | M2 | the table of 6.3; placebo of the synthetic world at most 6.4 %; planted effect found, planted imbalance refused |
 | **M7b** Event data and studies | funding events, depegs, `events.toml` with its sources and the check against the archive; E1 to E4; `unlocks` profile and E5; nb 23 to 25 | M7-0, M7a | every ended Binance symbol explained or listed; studies registered before results; all sources of `events.toml` opened by a second reader |
 | **M7c** Pools | `amm`, `evm`, `defi pool`; P1; nb 26 | M7a, M6b (`defi/lvr`) | known answers; no other RPC method in the package; one real day read from two endpoints, or the label `experimental` |
 | **M7d** Loans | `lending`, `defi loan`; P2; nb 27 | M3a (`ewma_variance`) | known answers; the constants compared with the source of the **deployed** contract |
 
-M7-0 may start long before the rest, because **a notice that nobody recorded has no proven time, ever**. It, M6-0 (options) and M8-0 (liquidations) all change
-`[recorder]` and `schedule`, so they are built one after the other: M6-0, M7-0, M8-0. M7a to M7d do not touch orders and can run beside M5c. M7c can go before
+M7-0 starts long before the rest, because **a notice that nobody recorded has no proven time, ever**. M0c (options in USDC), M7-0 and M8-0 (liquidations) all
+change `[recorder]` and `schedule`, so they are built one after the other, in this order. M7a to M7d follow M6 [author] and do not touch orders. M7c can go before
 M7b. No part waits for a key. The release is 0.3.1; it needs M7a and at least two of the other three. [default]
 
 ## 11. What changes in the approved design
@@ -590,7 +591,7 @@ M7b. No part waits for a key. The release is 0.3.1; it needs M7a and at least tw
 | 6.1 | no new time name. `ts_raw` also means "the stamp of publication as the source gives it"; an event's `period_end` may lie before or after `available_at` |
 | 6.2, 6.3 | `instruments.toml` gets the list of tickers that two coins use; tables `notices`, `events`, `chain_state`, without `instrument_id`; `events` is stored by `available_at` |
 | 7.1 | protocols `NoticeSource`, `ChainStateSource`. JSON-RPC uses `Http.post_json`, which the plan of M1 brings |
-| 7.2 | rows for notices (OKX, Bybit), chain state (own endpoint, terms, the two caps), unlocks (`csv`); the provider OKX is that of M4b |
+| 7.2 | rows for notices (OKX, Bybit), chain state (own endpoint, terms, the two caps), unlocks (`csv`); M7-0 brings the provider OKX for the notices, M4b adds the rest |
 | 7.3 | recorder item `notices`, every `notices_every_min` (5); `schedule` then prints a timer of that length, where it prints an hourly one today. Slower items stay on their slots |
 | 9 | a study states the level of its interval (99 % here; the plan of M2 assumes 95 %); two more reasons for "inconclusive": no comparable coins, test not valid here |
 | 12.1 | none. Ethereum is **not** added to `chains.toml`: that file lists chains on which a swap is possible |
@@ -598,19 +599,27 @@ M7b. No part waits for a key. The release is 0.3.1; it needs M7a and at least tw
 | 15.1 | a new source name `own:events` for our hand-written list: class open, because it holds facts, addresses and our own words; it is registered as provider `own` without network. A test refuses copied text over 100 characters. `NOTICE` names the hacks data set |
 | 15.3, 17 | notebooks 22 to 27 (M6 has 18 to 21, M8 has 28 to 34); M7 in five parts; release 0.3.1 |
 
-Approving this document approves these changes (design section 18). None loosens a guard.
+The author accepted these changes with this document on 2026-12-25 (design section 18). None loosens a guard.
 
-## 12. Open points for the author
+## 12. Answered on 2026-12-25
 
-Point 1 comes first: **while it waits, data are lost for good.** It can be answered without the rest of this document.
+1. **Notices of OKX and Bybit**: recorded as early as possible, in M7-0, right after M0c. Rows and results stay local, because both venues forbid passing their
+   data on.
+2. **Binance delistings**: about 38 notices, and earlier ones on the same coins, typed by hand by the author at M7, after reading the terms of the site. The
+   result is published as a static chart. The undocumented address of the website is not used.
+3. **Endpoint for the chain**: dRPC, with an account of the author. All caps stay 0. The real part of notebook 26 stays local.
+4. **Hacks**: our list stands in the public repository: project names, amounts, transactions and links, in our own words; projects only, no persons.
+5. **Unlock data**: nothing is bought. The profile `unlocks` is there if a file comes.
 
-| # | Question | Recommendation | Until you answer |
-|---|---|---|---|
-| 1 | **Data are lost while this waits.** Shall the recorder take the notices of OKX and Bybit now, before the rest of M7? It needs an update of the recorder on your server and a timer of 5 minutes. Both venues forbid passing their data on; nobody read a clause about notices. OKX also needs your date in `[providers.okx]`, the same one that paper trading at OKX (M4b) needs | **yes, now**. Read both terms first. Bybit starts then, OKX on the day its date is typed; rows and results stay local | nothing is recorded; no notice of that time will ever have a proven minute |
-| 2 | **Binance delistings.** Without them E1 loses its best sample. Choices: (a) about 38 notices, and earlier notices on the same coins, typed by hand from the public pages; (b) the address of the website that the research used once, by program: no page describes it; (c) no Binance notices | **(a)**, typed after you have read the site's terms, and the result published as a static chart. Not (b) | (c): E1 has no main sample and does not run |
-| 3 | **Which endpoint for the chain?** dRPC with an account of yours (its terms ask for one), another provider, or a node of your own | **dRPC with an account** (its terms speak of a fee; I did not check a free plan), if you accept them after reading; the real part of notebook 26 stays local. All caps stay 0 | P1 runs on the invented pool only |
-| 4 | **Hacks: may the repository hold our list** with project names, amounts, transactions and links? | **yes**: public facts, own words, projects only, no persons | the list is not committed; E4 does not run |
-| 5 | **Unlock data.** Buy nothing, build a list by hand, or pay about 22.50 USD once for the calendar of today | **buy nothing**; the profile is there if a file comes. No result of it could prove or refute anything | E5 does not run |
+**What waits for an act of the author, and what works meanwhile**
+
+| Act | Opens | Meanwhile |
+|---|---|---|
+| read the terms of Bybit and OKX (nobody has read a clause about notices yet); update the recorder on the server, with its timer of 5 minutes; add `notices` to `items` | notices of Bybit | nothing is recorded, and no notice of that time will ever have a proven minute |
+| type the date in `[providers.okx]`, the same one that paper at OKX (M4b) needs | notices of OKX, unless its terms forbid automated access | Bybit is recorded alone |
+| type the Binance notices into `events.toml` | study E1 | E1 does not run; the other studies do not need it |
+| open the account at dRPC, accept its terms, type `accept_terms` and the price of the plan (I did not check whether a free plan exists) | study P1 on the two real pools | P1 runs on the invented pool |
+| a file of unlocks | study E5 | E5 does not run |
 
 ## 13. Not verified
 

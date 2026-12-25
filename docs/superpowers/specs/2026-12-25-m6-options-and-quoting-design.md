@@ -1,6 +1,7 @@
 # M6: options and quoting models (release 0.3): design
 
-Status: Draft for approval, 2026-12-25. No code before the author approves it.
+Status: Approved by the author on 2026-12-25, with all its recommendations and the changes of section 11. Its code comes after M5c; the recording of USDC-settled
+options is built earlier, in M0c.
 
 It continues the [approved design](2026-12-24-crypto-quant-design.md), called "the design" here; "design 11.3" is its section 11.3. Same words, types, tables
 and safety rules. What needs a change of it stands in section 11, nowhere else.
@@ -54,7 +55,7 @@ simulates quoting (resting orders on both sides of a book) and pools, with hones
 8. The loss of a pool to arbitrage (LVR) from prices, fee and block time alone.
 
 **Non-goals**
-- Live, demo or paper quoting. The design (section 2) excludes live market making, and section 1 above says why.
+- Live, demo or paper quoting [author]. The design (section 2) excludes live market making, and section 1 above says why.
 - Orders in options, at any venue. Options stay research-only, as approved in design 11.4 [author].
 - A shipped "sell volatility" strategy, or a "gamma wall" signal. The side of open interest is not public [note].
 - Heston, SVCJ, rough volatility; American options; the exact DVOL index; margin of short options (5.6); real pool data (M7); order books of OKX (section 11).
@@ -165,7 +166,7 @@ No function has a number as its default: a service passes the value of the file 
 `IntensityFit`, `SimulatedQuotes`, `ReplayResult`, `ReplayRange` (fields: what sections 5 to 7 say they report), `TapeDay` (source, instrument, day) and the
 four events (time, and what changed).
 
-**Where `on_event` runs.** In `mm simulate` and `mm replay` only. `load` accepts an `EventStrategy`, but every other command that takes a strategy
+**Where `on_event` runs.** In `mm simulate` and `mm replay` only [author]. `load` accepts an `EventStrategy`, but every other command that takes a strategy
 (`backtest`, `simulate`, `sweep`, `validate`, `paper`, `trade plan`, `trade run` in each mode) refuses it with exit code 5 and the reason
 `event_strategy_research_only`. No class of the broker layer accepts `Quotes`. A strategy that only uses `take` is an event-driven strategy without quotes.
 
@@ -176,9 +177,9 @@ four events (time, and what changed).
 | Data | Source | Class (design 15.1) | Reach |
 |---|---|---|---|
 | chain, hourly, coin-settled BTC and ETH | own recorder, Deribit, at the author's own risk under its terms [author] | local | from its first day |
-| chain, hourly, USDC-settled BTC and ETH | own recorder, **if you agree** (open point 1) | local | from that day; cannot be fetched later |
-| chain, end of day, BTC, coin-settled | optionsDX files by hand | local, no ML | 2021-06 to 2024-09 |
-| chain, first day of each month, coin-settled | Tardis, free files, no key, your date under its terms; the connector of M3b | local | from 2019-04 [note] |
+| chain, hourly, USDC-settled BTC and ETH | own recorder, from M0c on [author]; `usdc` is in `option_settlements` as shipped | local | from that day; cannot be fetched later |
+| chain, end of day, BTC, coin-settled | optionsDX files by hand, when the author has fetched them [author] | local, no ML | 2021-06 to 2024-09 |
+| chain, first day of each month, coin-settled | Tardis, free files, no key, your date under its terms; the connector of M3b. Comes first [author] | local | from 2019-04 [note] |
 | option trades with `iv` and `mark`: distance of real trades from the mark | Deribit back-fill (design 7.3) | local | about two years; **the host will be switched off, no date given** [note] |
 | delivery price per expiry | Deribit `get_delivery_prices`, 2,709 days [note], so from 2019-07 | local | table `series`, id `deribit.delivery.<asset>`; `available_at` = expiry + `delivery_lag_min` (5), assumed |
 | volatility index | Binance BVOL archive / Deribit DVOL | **chart-only** / local | 2023-06 / 2021-03 |
@@ -403,7 +404,7 @@ the fee rises. Real pools and the question "were LPs paid?" are M7, which calls 
 archive = "data/archive"                # raw book and trade files, as downloaded; nothing is deleted there
 
 [recorder]
-option_settlements = ["coin"]           # coin, usdc; one or both: which options of [recorder] option_assets are recorded
+option_settlements = ["coin", "usdc"]   # comes with M0c. coin, usdc; one or both: which options of [recorder] option_assets are recorded
 
 [providers.tardis]                      # one more key in the table of M3b
 snapshot_minutes = [1, 2]               # minutes after 00:00 UTC whose option chain is kept from a free file; rising, 1 to 60
@@ -561,12 +562,12 @@ explains the present, barely the future; "always sell volatility" is not support
 
 ## 10. Order of work
 
-M6 needs M1 (data), M2 (ledger, studies), M3a (realised variance) and, for the month starts, the Tardis connector of M3b. M6c follows M6b. M6-0 needs only M0c.
-It, M7-0 (notices) and M8-0 (liquidations) all change `[recorder]` and `schedule`, so they are built one after the other, in this order.
+M6 needs M1 (data), M2 (ledger, studies), M3a (realised variance) and, for the month starts, the Tardis connector of M3b. M6c follows M6b. What could not wait is
+part of M0c [author]. M0c, M7-0 (notices) and M8-0 (liquidations) all change `[recorder]` and `schedule`, so they are built one after the other, in this order.
 
 | Part | Content | Gate |
 |---|---|---|
-| **M6-0**, one day, as early as possible; may be approved alone | the recorder takes linear chains (open point 1); the back-fill of option trades of design 7.3 is run once while its host answers (open point 2) | contract suite; the size of a day measured; the old items unchanged |
+| **In M0c**, before all of M6 [author] | the recorder takes linear chains; the author runs the back-fill of option trades of design 7.3 once, after typing the date and while its host answers | contract suite; the size of a day measured; the old items unchanged |
 | **M6a** Options | 5.1 to 5.6, options in the ledger, the reader of month starts, commands, nb 18 and 19 | known answers of section 8; on recorded chains, `mark_iv` and `forward` give back 95 % of the marks within 1e-4 coin, or the miss is explained |
 | **M6b** Models and pools | 6.2, 6.4, `simulate`, nb 21 | planted worlds; published tables of the models |
 | **M6c** Books and replay | speed and size of one real day first; `TapeSource` for Binance, then Bybit, with the reader of Binance trade files that M8d uses too; `on_event`; nb 20 | tape T, order of the four fill rules, agreement with Nautilus, outside check done and printed |
@@ -582,25 +583,30 @@ If the agreement with Nautilus fails, M6c stops until ours is fixed, or the diff
 | 6.2 | `FeeSchedule` gains `premium_cap` and `delivery`, both `Decimal` or `None`, default `None`. A `None` is not written to the stored text, or every instrument would get a new version on the next snapshot |
 | 7.1 | protocol `TapeSource` and type `Tape`, for raw books in order; `BookHistorySource` stays, for the sampled levels; no new table |
 | 7.2 | order books: Binance `bookTicker` archive first, then Bybit; **no OKX books**, which the design names: no study needs them, nobody has seen the format, and `TapeSource` lets anybody add them; month starts of Tardis for the option chain; delivery prices as a series of Deribit |
-| 7.3, 13.1 | the recorder can take USDC-settled options: key `option_settlements` |
+| 7.3, 13.1 | the recorder can take USDC-settled options: key `option_settlements`. It comes with M0c, so the design has it already |
 | 8.1 | one sentence: a coin option is linear in its coin price; the coins held are the wallet less the open option value; expiry uses the existing settlement event |
 | 10 | `EventStrategy`, `EventContext`, `Quotes`; research only |
 | 11.3 | two refusals more: an `EventStrategy` (`event_strategy_research_only`), and an option in every mode, whatever `products_allowed` says (`product_not_allowed`, today checked only before live) |
 | 13.1, 13.4, 13.5 | the tables and keys of section 7; SciPy named in the extra `stats`; commands `options`, `mm`, `lvr`, option `data fetch --tape`; two API routes |
-| 15.3, 17 | notebooks 18 to 21; M6 in three parts and M6-0; machine learning on the book, a row of the brief (A5), taken out: no source shows a gain after retail fees |
+| 15.3, 17 | notebooks 18 to 21; M6 in three parts, and what M0c takes from it; machine learning on the book, a row of the brief (A5), taken out: no source shows a gain after retail fees |
 
-Approving this document approves these changes (design section 18). Nothing changes in sections 2 and 12; nothing is loosened in 11.
+The author accepted these changes with this document on 2026-12-25 (design section 18). Nothing changes in sections 2 and 12; nothing is loosened in 11.
 
-## 12. Open points for the author
+## 12. Answered on 2026-12-25
 
-Points 1 and 2 come first: **while they wait, data are lost for good.** Each can be answered without the rest of this document.
+1. **USDC-settled options** of BTC and ETH: recorded as early as possible, in M0c. Two calls an hour more at Deribit, at the author's own risk under its
+   terms, once they have read them and typed the date (design 16.1); the size of a day is measured there.
+2. **Back-fill** of two years of Deribit option trades: run once, as soon as the recorder of M0c is installed and the date is typed.
+3. **Option prices for study B**: the month starts of Tardis first, the files of optionsDX when the author has fetched them. All of it stays on the user's disk.
+4. **Quoting and `on_event`**: research only. Paper, demo and live refuse them.
 
-| # | Question | Recommendation | Until you answer |
-|---|---|---|---|
-| 1 | **Data are lost while this waits.** Shall the recorder also take the options settled in USDC? They cannot be fetched later. It adds two calls an hour at Deribit, under the terms that you accepted at your own risk (design 16.1), and an unmeasured size, probably below the 3.5 MB a day of today | **yes, now**, before the rest of M6 | only the options settled in the coin are recorded; every hour of the others is lost |
-| 2 | **Data are lost while this waits.** When does the back-fill of two years of Deribit option trades run? You approved it (design 7.3, 16.1). Missing are your date in `[providers.deribit] accept_terms` and one run. Deribit says that the server behind it will be switched off and gives no date | **as soon as the recorder of M0c is installed**; later it may be gone | nothing is fetched; the window moves on every day, and its oldest day is lost |
-| 3 | Study B needs past option prices from outside. (a) Tardis gives the first day of each month free and without an account; it needs your date under its terms (personal use; no passing on). (b) optionsDX gives daily chains for 0 USD, but only you can open the account and order the 40 months; it states no licence. Everything stays on your disk. Which? | **(a) now, (b) when you have half an hour**; (a) covers 2025 and 2026, (b) does not | study B runs on invented data only |
-| 4 | Shall quoting and `on_event` stay research only, with paper refused too? Paper would look like a promise, and its fills are as invented as those of the replay | **yes** | research only |
+**What waits for an act of the author, and what works meanwhile**
+
+| Act | Opens | Meanwhile |
+|---|---|---|
+| read the terms of Deribit and type the date in `[providers.deribit]`; start the back-fill | the chains, and the option trades | all code runs on invented payloads. No chain is recorded and every hour of it is lost; the window of the trades loses its oldest day every day, and their host will be switched off, nobody says when |
+| read the terms of Tardis and type its date | primary part of study B | study B runs on invented data |
+| open the account at optionsDX and fetch the 40 months | second part of study B | the primary part does not need it |
 
 Not asked, because a default is enough: the local part of notebook 20 loads 20 days of Bybit books, about 6 GB, on the PC and not on the server;
 `data fetch --tape` shows the size first and obeys `min_free_gb`.

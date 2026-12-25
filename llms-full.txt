@@ -65,7 +65,7 @@ nautilus_trader; engine_nt/executor.py is the only class that sends orders to it
 <milestones>
 M0   foundations: M0a skeleton, configuration, init, doctor; M0b time, instruments, store, licences, synthetic market, contract suites;
      M0c Binance and Deribit providers, recorder, timers, charts. M0a and M0b are done; M0c is next.
-M1   free providers except Bitstamp and Chainlink (M5b) and the order-book and trade archives (M6); as_of,
+M1   free providers except OKX (M4b), Bitstamp and Chainlink (M5b) and the order-book and trade archives (M6); as_of,
      calendars, quality, universe, licence enforcement
 M2   ledger, funding, margin, panel engine, event backtests on NautilusTrader, planner, runner, validation, study protocol
 M3a  trend, carry, volatility, tail risk, pipelines, README -> release 0.1      M3b  index, factors, portfolio, API -> 0.1.1
@@ -553,7 +553,7 @@ All tables as designed [planned: with each milestone]:
   [paths] store journal state extra_stores                 [compute] device n_jobs seed
   [data] bars funding options macro usdc_usd usdc_usd_sources
   [providers.<name>] enabled accept_terms api_key_env max_cost_usd
-  [recorder] items option_assets min_free_gb heartbeat_url_env
+  [recorder] items option_assets option_settlements ("coin" and "usdc" as shipped; from M0c) min_free_gb heartbeat_url_env
       items (none by default): option_chain 1 h, option_trades 12 h (Deribit: need [providers.deribit] enabled = true and an accept_terms
       date typed by the user); instruments 24 h, status 1 h (Binance); margin_tiers from M5a. Run `record` from an hourly timer.
   [paper] capital currency                                 [decision] time latency_minutes max_late_hours
