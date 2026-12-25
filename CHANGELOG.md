@@ -36,6 +36,9 @@ All notable changes to this project are documented here. The format follows
   is kept and not checked, and only its use is refused); and `ProviderDisabledError`.
 - **Synthetic market** (`crypto_quant.providers.synthetic`): an invented market (`World`, `SyntheticProvider`), the
   provider `synthetic`, to test everything with and without the network.
+- **HTTP client of the providers** (private): a failed request is a reason and never an exception; a limited pace,
+  further tries, `Retry-After`, redirects to the same host only, and no `.netrc` password or cookie sent. `requests`
+  and `urllib3` are now dependencies.
 - **Contract suite of data providers** (`crypto_quant.testing`): `data_checks` and `run_checks`, without pytest, and the
   commands `providers list`, `providers test [NAME]` and `test providers [NAME]`. Error text of a provider is shown without
   the secrets of its URLs and without the values of `.env` (`Env.redact`), however they are escaped, and only its first

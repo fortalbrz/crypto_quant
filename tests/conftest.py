@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import requests.adapters
 import typer.rich_utils
 from typer.testing import CliRunner, Result
 
@@ -30,6 +31,29 @@ def _no_forced_colour(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     # Typer reads these variables only once, at import.
     monkeypatch.setattr(typer.rich_utils, "FORCE_TERMINAL", None)
+
+
+@pytest.fixture(autouse=True)
+def blocked_requests(request, monkeypatch):
+    """A test without the mark ``live`` cannot send a request; the list holds the addresses that were tried.
+
+    The sending raises, and the test fails at its end too, because the client of the providers swallows errors.
+
+    Yields:
+        The addresses that a test tried to reach.
+    """
+    blocked: list[str] = []
+    if request.node.get_closest_marker("live"):
+        yield blocked
+        return
+
+    def send(adapter, prepared, *args, **kwargs):
+        blocked.append(prepared.url)
+        raise AssertionError(f"a test without the mark live sent a request to {prepared.url}")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    yield blocked
+    assert not blocked, f"a test without the mark live sent requests: {blocked}"
 
 
 @pytest.fixture
