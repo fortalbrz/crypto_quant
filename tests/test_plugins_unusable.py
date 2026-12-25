@@ -70,7 +70,8 @@ def broken(request, monkeypatch, built):
 @pytest.fixture
 def source(project):
     path = project / "config.toml"
-    path.write_text(profile_text() + "\n[providers.good]\nenabled = true\n" + TABLE, encoding="utf-8")
+    off = profile_text().replace("\nenabled = true\n", "\nenabled = false\n")  # binance: a test sends nothing
+    path.write_text(off + "\n[providers.good]\nenabled = true\n" + TABLE, encoding="utf-8")
     return path
 
 
@@ -146,7 +147,7 @@ def test_a_name_that_no_plugin_has_stays_an_error(broken, source):
     source.write_text(source.read_text(encoding="utf-8") + "\n[providers.gone]\nenabled = true\n", encoding="utf-8")
     with pytest.raises(ConfigInvalidError, match=r"providers\.gone"):
         load_settings(source)
-    assert SCHEMA.named == {}
+    assert list(SCHEMA.named["providers"]) == ["binance"]  # the shipped schema is not changed
 
 
 def test_the_reference_page_of_such_a_schema_can_be_written(broken):

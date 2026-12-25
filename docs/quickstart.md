@@ -51,7 +51,7 @@ You need **no account, no key and no money**.
 
 | You can today | You cannot yet |
 |---|---|
-| write, show, compare and repair the configuration file | download market data |
+| write, show, compare and repair the configuration file | download and store market data with a command |
 | check your machine with `doctor` | run a backtest or a study |
 | use the instrument, fee, table, store and configuration functions from Python | trade on paper, in a demo system or for real |
 
@@ -150,7 +150,8 @@ uv run crypto-quant init
 | `Where arrays are computed: cpu or cuda (NVIDIA GPU) [cpu]` | `cpu` works everywhere. `cuda` needs an NVIDIA card and one more installation step, which `init` prints. |
 | `Number of parallel workers; the results do not depend on it [1]` | How many tasks may run at the same time. `1` is fine. |
 
-Then `init` shows the whole file and asks `Write this file? [y/N]`. Type `y`. With `n` or an empty line nothing is written. After a `y`:
+Then `init` shows the addresses of the terms of Binance, whose public data the file switches on: read them, because to use that
+data is to accept them. Next it shows the whole file and asks `Write this file? [y/N]`. Type `y`. With `n` or an empty line nothing is written. After a `y`:
 
 ```
 written: .../crypto_quant/config.toml
@@ -165,6 +166,9 @@ uv run crypto-quant init --defaults
 
 ```
 file: .../crypto_quant/config.toml
+Binance is on in this file. Using its data means accepting its terms; read them:
+  https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf
+  https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md
 written: .../crypto_quant/config.toml
 next: crypto-quant doctor
 ```
@@ -202,6 +206,9 @@ rate_limit_wait_s = 10                  # seconds after a 429 or 418 that does n
 rate_limit_tries = 5                    # calls that end in a 429 or 418; 1 to 10
 max_wait_s = 120                        # seconds; when a venue asks for a longer wait, it is a gap at once; 1 to 3600
 max_hold_s = 86400                      # seconds; the longest time that such a wait is held; not below max_wait_s, up to 604800
+
+[providers.binance]                     # public data, no key; using it means accepting the terms of Binance
+enabled = true
 ```
 
 You can change it with any text editor. The [configuration reference](configuration.md) explains each key.
@@ -250,29 +257,30 @@ uv run crypto-quant config show
 ```
 file: .../crypto_quant/config.toml
 
-| key                      | value        | bound                    |
-|--------------------------|--------------|--------------------------|
-| config_version           | 1            |                          |
-| mode                     | "paper"      |                          |
-| paths.store              | "data/store" |                          |
-| paths.extra_stores       | []           |                          |
-| compute.device           | "cpu"        |                          |
-| compute.n_jobs           | 1            | at least 1               |
-| compute.seed             | 20260101     | at least 0               |
-| http.requests_per_second | 5            | at least 0.1, at most 20 |
-| http.connect_timeout_s   | 5            | at least 1, at most 60   |
-| http.read_timeout_s      | 60           | at least 1, at most 300  |
-| http.request_max_s       | 300          | at most 3600             |
-| http.max_body_mb         | 256          | at least 1, at most 2048 |
-| http.retries             | 3            | at least 0, at most 10   |
-| http.backoff_s           | 1            | at least 0.1, at most 60 |
-| http.rate_limit_wait_s   | 10           | at least 1, at most 600  |
-| http.rate_limit_tries    | 5            | at least 1, at most 10   |
-| http.max_wait_s          | 120          | at least 1, at most 3600 |
-| http.max_hold_s          | 86400        | at most 604800           |
+| key                       | value        | bound                    |
+|---------------------------|--------------|--------------------------|
+| config_version            | 1            |                          |
+| mode                      | "paper"      |                          |
+| paths.store               | "data/store" |                          |
+| paths.extra_stores        | []           |                          |
+| compute.device            | "cpu"        |                          |
+| compute.n_jobs            | 1            | at least 1               |
+| compute.seed              | 20260101     | at least 0               |
+| http.requests_per_second  | 5            | at least 0.1, at most 20 |
+| http.connect_timeout_s    | 5            | at least 1, at most 60   |
+| http.read_timeout_s       | 60           | at least 1, at most 300  |
+| http.request_max_s        | 300          | at most 3600             |
+| http.max_body_mb          | 256          | at least 1, at most 2048 |
+| http.retries              | 3            | at least 0, at most 10   |
+| http.backoff_s            | 1            | at least 0.1, at most 60 |
+| http.rate_limit_wait_s    | 10           | at least 1, at most 600  |
+| http.rate_limit_tries     | 5            | at least 1, at most 10   |
+| http.max_wait_s           | 120          | at least 1, at most 3600 |
+| http.max_hold_s           | 86400        | at most 604800           |
+| providers.binance.enabled | true         |                          |
 ```
 
-`bound` says between which numbers a value must lie. The table `[http]` limits how the package asks for data; nothing asks for any yet.
+`bound` says between which numbers a value must lie. The table `[http]` limits how the package asks for data.
 
 #### See what you changed
 
@@ -352,7 +360,8 @@ Git ignores `config.toml`, but not a file with another name. Keep such a file ou
 
 ### Test the data providers
 
-One provider ships: `synthetic`, an invented market that needs no network and no account.
+Two providers ship: `synthetic`, an invented market that needs no network and no account, and `binance`, the public instruments
+and status of Binance, without a key. No command stores their data yet.
 
 ```bash
 uv run crypto-quant providers list
@@ -362,6 +371,7 @@ uv run crypto-quant providers list
 | name      | tables                                                                                 | enabled | terms      | network |
 |-----------|----------------------------------------------------------------------------------------|---------|------------|---------|
 | synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed | no      |
+| binance   | instruments, venue_status                                                              | yes     | not needed | yes     |
 ```
 
 This runs the checks that every provider has to pass, and ends with exit code 0 when all pass:
@@ -369,6 +379,8 @@ This runs the checks that every provider has to pass, and ends with exit code 0 
 ```bash
 uv run crypto-quant providers test synthetic
 ```
+
+`providers test` without a name also asks Binance over the network.
 
 More: [`providers test`](cli.md#providers-test), [check a provider of your own](sdk.md#test-your-own-provider).
 
@@ -493,7 +505,7 @@ You do nothing to use these, except to read the terms. Read on 2026-12-24.
 
 | Service | From | What to know | Pages |
 |---|---|---|---|
-| Binance public data | M0c | Needs no key. The terms of the data archive allow non-commercial use and personal trading on your own account. They count access as agreement, so read them before M0c, because the plan ships this source switched on. | [data](https://github.com/binance/binance-public-data), [terms](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md) |
+| Binance public data | M0c (instruments and status work today) | Needs no key. The terms of the data archive allow non-commercial use and personal trading on your own account. They count access as agreement, so read them before you use it: the shipped file switches this source on. | [data](https://github.com/binance/binance-public-data), [terms](https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md) |
 | Bybit public data | M1 | Answered without a key. Requests from the United States and Mainland China are refused. | [API guide](https://bybit-exchange.github.io/docs/v5/guide), [excluded countries](https://www.bybit.com/en/help-center/article/Service-Restricted-Countries) |
 | Hyperliquid public data | M1 | The guide of the interface names no key. The plan ships this source switched on, for funding. The [terms](https://app.hyperliquid.xyz/terms) could not be read for this guide: open them in your browser first. | [API](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/info-endpoint/perpetuals) |
 | Open Crypto Pricing | M1 | Files with factor returns, for download without a key. Licence CC BY 4.0: name the source. The plan ships this source switched on. | [data and licence](https://opencryptopricing.com/download.html) |

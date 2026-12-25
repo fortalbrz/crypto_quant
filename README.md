@@ -52,8 +52,9 @@ uv run crypto-quant providers test    # the contract checks of every provider th
 
 From Python, you can also [store dated tables](docs/sdk.md#crypto_quantstorage) on your disk and
 [record what was fetched and what is missing](docs/sdk.md#crypto_quantcoverage). You can
-[write a data provider of your own](docs/sdk.md#write-a-provider-of-your-own); one provider ships, an
-[invented market](docs/sdk.md#crypto_quantproviderssynthetic) to test with, and no command fills the tables. The
+[write a data provider of your own](docs/sdk.md#write-a-provider-of-your-own); two providers ship, the public
+[instruments and status of Binance](docs/sdk.md#crypto_quantprovidersbinance), without a key, and an
+[invented market](docs/sdk.md#crypto_quantproviderssynthetic) to test with; no command fills the tables. The
 [contract checks](docs/sdk.md#crypto_quanttesting) say whether a provider of yours keeps the rules.
 
 **What does not work yet:** market data, backtests, studies, charts, the API, paper trading and every kind of order.

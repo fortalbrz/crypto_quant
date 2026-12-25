@@ -21,7 +21,10 @@ from crypto_quant.config.secrets import Env
 from crypto_quant.errors import ConfigError, ProviderDisabledError
 from crypto_quant.instruments import Specs
 from crypto_quant.licence import Licence
+from crypto_quant.models import SystemClock
+from crypto_quant.providers._http import Http
 from crypto_quant.providers.base import HttpLimits, InstrumentSource, Probe, Source
+from crypto_quant.providers.binance import SPOT_PER_SECOND, BinanceProvider
 from crypto_quant.providers.synthetic import SyntheticProvider, World
 
 __all__ = [
@@ -78,6 +81,20 @@ def _synthetic_probe(source: Source) -> Probe:
     return Probe(start, start + timedelta(days=4), "1h", spec, "AAA", "USDX-USD", hour)
 
 
+def _binance(table: Mapping[str, Any], env: Env, limits: HttpLimits) -> Source:  # ruff: ignore[unused-function-parameter] - public data: no key and no secret
+    """A client for each of the two hosts; the date on which the terms were read stands for their version."""
+    version = BinanceProvider.licences["rest"].read_on.isoformat()
+    clock = SystemClock()
+    spot = Http(clock, limits, venue_per_second=SPOT_PER_SECOND, terms_version=version)
+    return BinanceProvider(spot, Http(clock, limits, terms_version=version))
+
+
+def _binance_probe(source: Source) -> Probe:  # ruff: ignore[unused-function-parameter] - it has snapshots only
+    """The day before now; the provider has snapshots only, which have no window."""
+    now = SystemClock().now()
+    return Probe(now - timedelta(days=1), now, "1h", None, None, None, None)
+
+
 _BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType(
     {
         "synthetic": ProviderEntry(
@@ -97,7 +114,15 @@ _BUILT_IN: Mapping[str, ProviderEntry] = MappingProxyType(
             keys=MappingProxyType({}),
             probe=_synthetic_probe,
             network=False,
-        )
+        ),
+        "binance": ProviderEntry(
+            _binance,
+            BinanceProvider.licences,
+            needs_terms=False,
+            tables=("instruments", "venue_status"),
+            keys=cast("Mapping[str, Key]", SCHEMA.named["providers"]["binance"]),
+            probe=_binance_probe,
+        ),
     }
 )
 

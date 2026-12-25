@@ -24,3 +24,6 @@ rate_limit_wait_s = 10                  # seconds after a 429 or 418 that does n
 rate_limit_tries = 5                    # calls that end in a 429 or 418; 1 to 10
 max_wait_s = 120                        # seconds; when a venue asks for a longer wait, it is a gap at once; 1 to 3600
 max_hold_s = 86400                      # seconds; the longest time that such a wait is held; not below max_wait_s, up to 604800
+
+[providers.binance]                     # public data, no key; using it means accepting the terms of Binance
+enabled = true

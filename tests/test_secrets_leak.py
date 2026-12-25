@@ -24,7 +24,8 @@ import pytest
 from crypto_quant import _redact
 from crypto_quant._redact import clean as clean_text
 from crypto_quant.cli.provider_cmds import _failed_build
-from crypto_quant.config.loader import load_settings, profile_text
+from crypto_quant.config import loader
+from crypto_quant.config.loader import load_settings
 from crypto_quant.config.schema import Key
 from crypto_quant.config.secrets import Env
 from crypto_quant.errors import ConfigError
@@ -193,6 +194,11 @@ def project(request, empty_folder, monkeypatch):
     else:
         monkeypatch.setenv("MY_KEY", SECRET)
     return empty_folder
+
+
+def profile_text():
+    """The shipped file without Binance, which `providers test` would ask over the network."""
+    return loader.profile_text().split("\n[providers.binance]")[0]
 
 
 def install(monkeypatch, found):

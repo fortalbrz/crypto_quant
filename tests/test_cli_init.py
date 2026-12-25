@@ -18,6 +18,7 @@ from crypto_quant.config import wizard
 from crypto_quant.config.loader import profile_text
 from crypto_quant.config.schema import SCHEMA, Key
 from crypto_quant.config.wizard import default_answers
+from crypto_quant.providers.binance import BinanceProvider
 from tests.config_samples import SAMPLE, SAMPLE_TEXT
 from tests.conftest import run
 
@@ -383,3 +384,16 @@ def test_a_key_of_a_named_table_is_asked(monkeypatch):
     answers = default_answers()
     assert config_cmds._ask_key("providers.binance.enabled", "true", lambda typed: answers) == answers
     assert asked == [("Use the data of this venue", "true")]
+
+
+def test_init_shows_the_terms_of_binance(empty_folder):
+    result = run("init", "--defaults")
+    assert result.exit_code == 0, result.output
+    for licence in BinanceProvider.licences.values():
+        assert licence.terms_url in result.stdout
+
+
+def test_the_wizard_shows_the_terms_before_it_asks_to_write(terminal, empty_folder):
+    result = run("init", input=YES)
+    assert result.exit_code == 0, result.output
+    assert result.stdout.index(BinanceProvider.licences["archive"].terms_url) < result.stdout.index(LAST_QUESTION)

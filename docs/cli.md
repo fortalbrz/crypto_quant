@@ -282,6 +282,9 @@ What do you want to do (study, paper or live) [paper]:
 Folder of the stored data; a relative path starts at the folder of this file [data/store]:
 Where arrays are computed: cpu or cuda (NVIDIA GPU) [cpu]:
 Number of parallel workers; the results do not depend on it [1]:
+Binance is on in this file. Using its data means accepting its terms; read them:
+  https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf
+  https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md
 the file:
 # crypto-quant, profile paper-free: paper trading with free data, no key and no account.
 ...
@@ -296,6 +299,8 @@ next: crypto-quant doctor
 - `live` is explained and not accepted: this version cannot send any order.
 - With the answer `cuda`, the last lines name the extra to install:
   ``this setup needs the extra gpu: in the source checkout, run `uv sync --inexact --extra gpu` ``.
+- Before it writes, `init` shows the addresses of the terms of Binance, whose public data the file switches on. To use it is to
+  accept them.
 - It never overwrites a file and creates no folder. The folder of the data is not created either.
 - With `n`, with Ctrl+C or when the input ends, it says `nothing was written`.
 
@@ -329,6 +334,9 @@ uv run crypto-quant init --defaults
 
 ```
 file: .../config.toml
+Binance is on in this file. Using its data means accepting its terms; read them:
+  https://bin.bnbstatic.com/static/cms/cg08ou2ak0tn7mcplvfg/file/357e770240217327e18cb0709bffb5012253c00efaa7b52eb96add4d2fdb99c9.pdf
+  https://github.com/binance/binance-public-data/blob/master/TERMS_AND_CONDITIONS.md
 written: .../config.toml
 next: crypto-quant doctor
 ```
@@ -366,26 +374,27 @@ uv run crypto-quant config show
 ```
 file: .../config.toml
 
-| key                      | value        | bound                    |
-|--------------------------|--------------|--------------------------|
-| config_version           | 1            |                          |
-| mode                     | "paper"      |                          |
-| paths.store              | "data/store" |                          |
-| paths.extra_stores       | []           |                          |
-| compute.device           | "cpu"        |                          |
-| compute.n_jobs           | 1            | at least 1               |
-| compute.seed             | 20260101     | at least 0               |
-| http.requests_per_second | 5            | at least 0.1, at most 20 |
-| http.connect_timeout_s   | 5            | at least 1, at most 60   |
-| http.read_timeout_s      | 60           | at least 1, at most 300  |
-| http.request_max_s       | 300          | at most 3600             |
-| http.max_body_mb         | 256          | at least 1, at most 2048 |
-| http.retries             | 3            | at least 0, at most 10   |
-| http.backoff_s           | 1            | at least 0.1, at most 60 |
-| http.rate_limit_wait_s   | 10           | at least 1, at most 600  |
-| http.rate_limit_tries    | 5            | at least 1, at most 10   |
-| http.max_wait_s          | 120          | at least 1, at most 3600 |
-| http.max_hold_s          | 86400        | at most 604800           |
+| key                       | value        | bound                    |
+|---------------------------|--------------|--------------------------|
+| config_version            | 1            |                          |
+| mode                      | "paper"      |                          |
+| paths.store               | "data/store" |                          |
+| paths.extra_stores        | []           |                          |
+| compute.device            | "cpu"        |                          |
+| compute.n_jobs            | 1            | at least 1               |
+| compute.seed              | 20260101     | at least 0               |
+| http.requests_per_second  | 5            | at least 0.1, at most 20 |
+| http.connect_timeout_s    | 5            | at least 1, at most 60   |
+| http.read_timeout_s       | 60           | at least 1, at most 300  |
+| http.request_max_s        | 300          | at most 3600             |
+| http.max_body_mb          | 256          | at least 1, at most 2048 |
+| http.retries              | 3            | at least 0, at most 10   |
+| http.backoff_s            | 1            | at least 0.1, at most 60 |
+| http.rate_limit_wait_s    | 10           | at least 1, at most 600  |
+| http.rate_limit_tries     | 5            | at least 1, at most 10   |
+| http.max_wait_s           | 120          | at least 1, at most 3600 |
+| http.max_hold_s           | 86400        | at most 604800           |
+| providers.binance.enabled | true         |                          |
 ```
 
 ```bash
@@ -419,6 +428,11 @@ uv run crypto-quant config show --json
       "rate_limit_tries": 5,
       "max_wait_s": 120,
       "max_hold_s": 86400
+    },
+    "providers": {
+      "binance": {
+        "enabled": true
+      }
     }
   }
 }
@@ -696,6 +710,7 @@ uv run crypto-quant providers list
 | name      | tables                                                                                 | enabled | terms      | network |
 |-----------|----------------------------------------------------------------------------------------|---------|------------|---------|
 | synthetic | instruments, bars, funding, open_interest, option_quotes, trades, series, venue_status | yes     | not needed | no      |
+| binance   | instruments, venue_status                                                              | yes     | not needed | yes     |
 ```
 
 - `enabled`: `yes` for a provider that needs no table, or whose table says `enabled = true`.
@@ -703,6 +718,7 @@ uv run crypto-quant providers list
   `not accepted`. Only you write the date in `accept_terms`.
 - `network`: whether it uses the network.
 - `synthetic` is an invented market. It needs no network and no table in your file.
+- `binance` gives the public instruments and status of Binance, without a key. The shipped file switches it on.
 - A broken plugin is listed with `enabled` `no`, and standard error says why, also when your file names it. The others are not affected. When nothing is known of
   it, its terms count as `not accepted` and it counts as using the network.
 
@@ -726,6 +742,15 @@ uv run crypto-quant providers list --json
     "enabled": true,
     "terms": "not needed",
     "network": false
+  },
+  "binance": {
+    "tables": [
+      "instruments",
+      "venue_status"
+    ],
+    "enabled": true,
+    "terms": "not needed",
+    "network": true
   }
 }
 ```
@@ -735,7 +760,8 @@ uv run crypto-quant providers list --json
 ### providers test
 
 Runs the [contract checks](sdk.md#crypto_quanttestingdata) that every data provider has to pass. Without a name it tests each
-provider that your file allows, and names the others with the reason.
+provider that your file allows, and names the others with the reason. With the shipped file that includes `binance`, which is
+asked over the network.
 
 | Option | Meaning |
 |---|---|
@@ -832,7 +858,7 @@ uv run crypto-quant providers test binanse
 ```
 
 ```
-error: there is no provider 'binanse'; known: synthetic.
+error: there is no provider 'binanse'; known: binance, synthetic.
 ```
 
 **Exit codes:** 0 every check passed; 1 a check failed or a provider could not be built; 2 no provider of that name; 3 the

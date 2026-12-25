@@ -73,6 +73,16 @@ class Point:
         return self._found
 
 
+# The shipped file with the source that uses the network off: a test sends nothing.
+OFF = profile_text().replace("\nenabled = true\n", "\nenabled = false\n")
+
+
+@pytest.fixture
+def project(project):
+    (project / "config.toml").write_text(OFF, encoding="utf-8")
+    return project
+
+
 @pytest.fixture
 def plugins(monkeypatch):
     def install(**found):
@@ -89,7 +99,7 @@ def made():
 
 def allow(folder, name, extra=""):
     path = folder / "config.toml"
-    path.write_text(profile_text() + f"\n[providers.{name}]\nenabled = true\n{extra}", encoding="utf-8")
+    path.write_text(OFF + f"\n[providers.{name}]\nenabled = true\n{extra}", encoding="utf-8")
 
 
 @pytest.mark.parametrize("command", [("providers", "test"), ("test", "providers")])

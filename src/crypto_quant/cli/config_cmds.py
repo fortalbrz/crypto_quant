@@ -49,6 +49,7 @@ from crypto_quant.config.wizard import (
 )
 from crypto_quant.errors import ConfigError, ConfigMissingError
 from crypto_quant.models import SystemClock
+from crypto_quant.providers.binance import BinanceProvider
 from crypto_quant.providers.registry import schema_for
 
 FIRST_QUESTION = "What do you want to do (study, paper or live)"
@@ -166,6 +167,7 @@ def _write_config(source: Path, *, ask: bool) -> None:
     try:
         answers = _ask_answers() if ask else default_answers()
         text = build_config(answers)
+        _name_terms(text)
         for path in unusable_names(text):
             _ui.warn(f"{path} cannot be the name of a variable; write the name there, never the key itself.")
         template = env_template(text)
@@ -192,6 +194,14 @@ def _write_config(source: Path, *, ask: bool) -> None:
         _ui.ok(f"written: {env}; type the values yourself")
     for extra in extras_for(answers):
         _ui.info(f"this setup needs the extra {extra}: in the source checkout, run `uv sync --inexact --extra {extra}`")
+
+
+def _name_terms(text: str) -> None:
+    """Show the terms of Binance when the file switches it on, as using it counts as agreement (design 7.2)."""
+    if tomllib.loads(text).get("providers", {}).get("binance", {}).get("enabled"):
+        _ui.info("Binance is on in this file. Using its data means accepting its terms; read them:")
+        for licence in BinanceProvider.licences.values():
+            _ui.info(f"  {licence.terms_url}")
 
 
 def _ask_answers() -> Answers:

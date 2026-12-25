@@ -181,7 +181,13 @@ SCHEMA = Schema(
             ),
         ),
     ),
-    named=_frozen(),
+    named=_frozen(
+        providers=_frozen(
+            binance=_frozen(
+                enabled=Key("bool", "Use the public data of Binance: instruments and venue status", protected=True)
+            )
+        )
+    ),
     rules=(
         _available_mode,
         _http_rule("request_max_s", "be above", "read_timeout_s"),

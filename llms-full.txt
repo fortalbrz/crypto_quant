@@ -8,11 +8,11 @@ Sister project and model for structure: https://github.com/fortalbrz/commodities
 STATUS, 2026-12-25: MILESTONES M0a AND M0b ARE COMPLETE; M0c IS NEXT.
   What exists: the version, the error classes, the compute backend, the normal distribution functions, the configuration (schema,
   loading, .env, repair, reference page) and the checks of the machine; the commands `--version`, `init`,
-  `config show | diff | profile`, `doctor`, `providers list | test` and `test providers`; the protocols, the registry and an invented
-  market of data providers (providers/); the contract suite of data providers (testing/); the time vocabulary and the table schemas (models.py); the dated specifications of instruments
+  `config show | diff | profile`, `doctor`, `providers list | test` and `test providers`; the protocols, the registry, an invented
+  market and the Binance instruments and status of data providers (providers/); the contract suite of data providers (testing/); the time vocabulary and the table schemas (models.py); the dated specifications of instruments
   (instruments.py); licences and values that keep their sources (licence.py); the append-only store of the tables (storage.py);
   the record of what was fetched and what is missing (coverage.py); the tooling and the tests.
-  No data is fetched yet and no command stores any; no backtest or order code. No release on PyPI.
+  Only Binance instruments and status are fetched, from Python, and no command stores any data; no backtest or order code. No release on PyPI.
   It runs from a source checkout only (<install>). Never tell a user to install a package from an index under this name, and do not
   describe a planned command or function as if it could be used.
   Every block that describes code carries a mark; <ideas> and <milestones> describe the plan; <data_facts> are facts, valid today.
@@ -35,7 +35,7 @@ src/crypto_quant/ [implemented: skeleton, backend, special functions, configurat
   The version, the error classes, backend.py, special.py and the configuration: schema and validation (config/schema.py), loading
   (config/loader.py), .env (config/secrets.py), the answers of init (config/wizard.py), the repair and the checks of the machine
   (config/doctor.py), the reference page (config/reference.py -> docs/configuration.md, `make docs`) and the shipped profile
-  profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py, registry.py and synthetic.py, testing/data.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
+  profiles/paper-free.toml, models.py, instruments.py with instruments.toml, providers/base.py, registry.py, binance.py and synthetic.py, testing/data.py (all listed under <python_api>); the command line cli/ (see <cli>); the internal _ui.py
   (console output) and providers/_http.py (the HTTP client of the providers: every failed request is a reason, never an exception) with providers/_limit.py (the deadline of a try, kept by the TLS socket).
   With it: the tooling (pyproject.toml, uv.lock, ruff.toml, Makefile, CI and release workflows) and tests/.
 The rest of the repository is research notes, design and plans.
@@ -258,7 +258,7 @@ Tables (key | other columns). Common, except in downloads and coverage: venue, i
 Conventions: prices and sizes float64; missing is NaN, never 0; volatility and rates are fractions; funding above zero means longs pay;
   a year has 365 days; two venues are never spliced into one series.
 
-# --- instruments (instruments.py, instruments.toml) --- [implemented; no provider of real data fetches specifications yet]
+# --- instruments (instruments.py, instruments.toml) --- [implemented; of real venues only Binance gives specifications yet]
 instrument_id = "{venue}:{kind}:{symbol}", e.g. "binance:perp:BTCUSDT"; "#2" when a venue reuses a symbol for another coin.
   Venue: a-z 0-9 _. Symbol: as the venue writes it, printable, without ":" "#" and blanks. asset_id joins the same coin across
   venues; a ticker does not.
@@ -296,7 +296,7 @@ AssetMap(reviewed_on, stables, wrapped, tradfi, reused)     load_asset_map() rea
 standard_fees(venue, kind) -> FeeSchedule     lowest tier, no token discount; binance and deribit spot, perp, future, read on
   2026-12-24 (sources in instruments.toml); another pair: DataNotFoundError. Not the fees of an account.
 
-# --- licences (licence.py) --- [implemented; only the synthetic market has a record; enforcement in services: M1]
+# --- licences (licence.py) --- [implemented; only the synthetic market and Binance have records; enforcement in services: M1]
 Licence(storage, redistribute, publish_charts, allow_ml, allow_index, commercial, share_models, automated, retention, terms_url, read_on)
   Frozen, by keyword. storage = allowed local none; retention = perpetual while_account_open delete_on_cancel unknown.
   An unknown permission is False (retention "unknown"); storage, terms_url and read_on have no default. A permission that is no bool,
@@ -387,7 +387,7 @@ HttpLimits(requests_per_second, connect_timeout_s, read_timeout_s, request_max_s
   is that to one provider: two hosts of one share it or are asked one after the other. A longer wait of a venue than max_wait_s is a gap
   at once, and is held for all calls for max_hold_s at most
 ProviderEntry(factory(table, env, limits), licences, needs_terms, tables, keys, probe, network=True)    frozen
-providers() -> Mapping[name, ProviderEntry]     built in (synthetic) and entry points of group "crypto_quant.providers"; a plugin
+providers() -> Mapping[name, ProviderEntry]     built in (synthetic, binance) and entry points of group "crypto_quant.providers"; a plugin
   that fails to load, is no ProviderEntry, takes a taken name or is named "*" is skipped with a warning
 build(name, settings, entries=None, *, today=None) -> Source    loads only the plugin of that name. A provider with network, terms
   or keys needs [providers.<name>], enabled = true, with needs_terms a date YYYY-MM-DD in accept_terms, not after today (typed by
@@ -418,7 +418,19 @@ SyntheticProvider(world, clock)     venue synthetic, source synthetic:world (eve
   of volatility, theta per day of a 365-day year. A block trade of the last 8 h is not served yet and no gap says so: ask again.
   What instruments gives is a history for Specs: after day 30 BBB's perpetual has two rows, which changes() refuses.
 
-# --- providers (providers/) --- [planned: binance, deribit M0c; others M1; databento, tardis M3b; bitstamp, chainlink M5b]
+# --- Binance (providers/binance.py) --- [implemented: instruments and status; bars, funding, open interest planned: M1]
+BinanceProvider(spot: Http, futures: Http)     name "binance"; InstrumentSource, StatusSource; source binance:rest. Built by the
+  registry ([providers.binance] enabled = true, on in paper-free.toml), one private client per host. No key. licences "rest" (local,
+  automated, nothing published) and "archive" (also charts, ML, index; used from M1). SPOT_PER_SECOND = 5 (6000 weight a minute).
+  .instruments(): spot (valid_from first_seen) and USD-M (valid_from = onboardDate, basis venue). Kinds: PERPETUAL and
+  TRADIFI_PERPETUAL -> perp, CURRENT_QUARTER and NEXT_QUARTER -> future. Class by underlyingType; COIN by the asset map. valid_to =
+  deliveryDate for DELIVERING, DELIVERED, SETTLING, CLOSE and a delivered future. asset_id = baseAsset as written (1000SHIB stays).
+  Silent: PENDING_TRADING, spot BREAK. Warned and left out: unknown status, contractType or underlyingType, a symbol no id holds.
+  A symbol that cannot be read: warned, left out, a gap. fundingInfo failed: perpetuals left out, a gap. Trading perpetual without
+  a row: schedule None, warning. maintenance_tiers empty; fees standard.
+  .status(): venue_status item "system", state "normal" | "maintenance", else no row and a gap.
+
+# --- providers (providers/) --- [planned: deribit M0c; others M1; databento, tardis M3b; bitstamp, chainlink M5b]
 They fetch from venues and public sources (design 7.2).
 
 # --- contract suite of data providers (testing/data.py) --- [implemented]
@@ -554,6 +566,7 @@ Keys of this release [implemented]:
   [paths]     store extra_stores
   [compute]   device n_jobs seed
   [http]      requests_per_second connect_timeout_s read_timeout_s request_max_s max_body_mb retries backoff_s rate_limit_wait_s rate_limit_tries max_wait_s max_hold_s
+  [providers.binance] enabled
 Profiles: paper-free.toml (default), research-paid.toml, live-guarded.toml. "unset" is allowed for limits in paper, an error in demo and live.
 Tables named after something that can be added may be absent; every other table of the installed release must be present and complete. A
   table of a later release is an unknown key, so an error: start from `init`, never from this list.

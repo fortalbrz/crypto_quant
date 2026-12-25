@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Binance** (`crypto_quant.providers.binance`), the first provider of real data: instruments of spot and USD-M futures and
+  the status of the venue, without a key. `[providers.binance]` ships switched on; `init` shows the terms of the venue.
 - **Package skeleton** (`crypto_quant`, distribution `PyCryptoQuant`): the version, the error hierarchy under
   `CryptoQuantError`, the tooling (uv, ruff, pyrefly, pytest with a 90 % branch coverage gate) and the CI and release
   workflows.

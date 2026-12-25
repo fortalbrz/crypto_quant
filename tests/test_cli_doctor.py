@@ -6,17 +6,15 @@ import os
 import subprocess
 import sys
 import tomllib
-from dataclasses import replace
-from functools import partial
 
 import pytest
 
 from crypto_quant.cli import config_cmds
 from crypto_quant.config.loader import load_settings, profile_text
-from crypto_quant.config.schema import SCHEMA, Key
 from tests.conftest import run
 
 GOOD = profile_text().encode()
+BARE = GOOD.split(b"\n[providers.binance]")[0]
 BROKEN = GOOD.replace(b"seed =", b"sede =").replace(b'device = "cpu"', b'# MARKER\ndevice = "cpu"')
 
 
@@ -195,15 +193,10 @@ def test_the_access_rights_are_named_on_windows(config, terminal):
 
 
 @pytest.fixture
-def offered(empty_folder, monkeypatch):
+def offered(empty_folder):
     """A valid file without a table that the profile has, which doctor offers to add."""
-    named = {"providers": {"binance": {"enabled": Key("bool", "Use this source", protected=True)}}}
-    schema = replace(SCHEMA, named=named)
-    monkeypatch.setattr(config_cmds, "SCHEMA", schema)
-    monkeypatch.setattr(config_cmds, "load_settings", partial(load_settings, schema=schema))
-    monkeypatch.setattr(config_cmds, "profile_text", lambda: profile_text() + "\n[providers.binance]\nenabled = true\n")
     path = empty_folder / "config.toml"
-    path.write_bytes(GOOD)
+    path.write_bytes(BARE)
     return path
 
 
@@ -215,7 +208,7 @@ def test_an_offer_alone_does_not_make_the_file_wrong(offered, terminal, args, an
     assert result.exit_code == 0, result.output
     assert "added the table [providers.binance], switched off" in result.stdout
     assert "checks of the machine:" in result.stdout
-    assert offered.read_bytes() == GOOD
+    assert offered.read_bytes() == BARE
 
 
 def test_an_offer_that_is_taken_is_written(offered, terminal):
@@ -228,4 +221,4 @@ def test_an_offer_without_a_terminal_writes_nothing(offered, monkeypatch):
     monkeypatch.setattr(config_cmds, "interactive", lambda: False)
     result = run("doctor")
     assert result.exit_code == 0, result.output
-    assert offered.read_bytes() == GOOD
+    assert offered.read_bytes() == BARE

@@ -91,7 +91,7 @@ Missing market data is not an error. A provider returns the rows that it has, an
 | [Store](#crypto_quantstorage): append and read the dated tables | `storage` | works today |
 | [Coverage](#crypto_quantcoverage): what was fetched and what is missing | `coverage` | works today |
 | [Profiles](#crypto_quantprofiles) | `profiles` | works today |
-| [Providers](#crypto_quantproviders): protocols, registry, synthetic market | `providers` | works today |
+| [Providers](#crypto_quantproviders): protocols, registry, synthetic market, Binance | `providers` | works today |
 | [Tests for a data provider](#crypto_quanttesting): contract checks | `testing` | works today |
 | [Data fetch](#data-fetch), with Binance and Deribit | `fetch`, `providers` | planned, M0c |
 | [Recorder](#recorder) | `recorder` | planned, M0c |
@@ -1136,7 +1136,8 @@ assert message == "no standard fees are known for 'demo', 'spot'"
 
 What you may do with the rows of a source, and values that remember which sources they came from. A source is named by provider and
 endpoint family, such as `demo:archive`. A permission that nobody stated counts as no, and a value whose sources are not known counts
-as private. Only the [synthetic market](#crypto_quantproviderssynthetic) has a licence record yet, so you write those of other sources yourself. From M1 on the services will enforce them.
+as private. Only the [synthetic market](#crypto_quantproviderssynthetic) and [Binance](#crypto_quantprovidersbinance) have licence records yet,
+so you write those of other sources yourself. From M1 on the services will enforce them.
 
 **`Licence(*, storage: str, redistribute: bool = False, publish_charts: bool = False, allow_ml: bool = False, allow_index: bool = False, commercial: bool = False, share_models: bool = False, automated: bool = False, retention: str = "unknown", terms_url: str, read_on: date)`**
 
@@ -1340,8 +1341,8 @@ assert 'mode = "paper"' in profile_text("paper-free")
 
 ### crypto_quant.providers
 
-The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base`, `registry` and `synthetic`. One
-provider ships, an [invented market](#crypto_quantproviderssynthetic); no provider of real data does yet. You can
+The sources of data. The package exports nothing itself: its `__all__` is empty. Import from `base`, `binance`, `registry` and `synthetic`.
+Two providers ship: [Binance](#crypto_quantprovidersbinance) and an [invented market](#crypto_quantproviderssynthetic). You can
 [write one](#write-a-provider-of-your-own).
 
 ```python
@@ -1420,7 +1421,7 @@ What the registry knows of a provider without building it.
 
 **`providers() -> Mapping[str, ProviderEntry]`**
 
-The built-in providers (`synthetic`) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
+The built-in providers (`synthetic`, `binance`) and those of the installed plugins. A plugin that cannot be loaded, gives no `ProviderEntry` or takes
 a name that is taken is skipped with a warning.
 
 **`build(name: str, settings: Settings, entries: Mapping[str, ProviderEntry] | None = None, *, today: date | None = None) -> Source`**
@@ -1527,6 +1528,30 @@ mine = "my_package.provider:ENTRY"
 ```
 
 A plugin is code that runs on your machine, with your rights and with the variables of your `.env`. Install only one that you trust.
+
+### crypto_quant.providers.binance
+
+The public data of Binance, without a key or an account: spot and USD-M futures. The registry holds it as `binance`, and builds it
+when `[providers.binance]` says `enabled = true`, as the shipped file does. Using the data means accepting the
+[terms](quickstart.md#services-without-an-account) of Binance. `build("binance", settings)` gives the provider; its two methods ask
+the venue over the network, so this guide runs no example of them.
+
+**`BinanceProvider(spot: Http, futures: Http)`**
+
+Takes one HTTP client for each host of the venue; the client is private, so build the provider through the registry. It keeps
+nothing between calls. `licences` holds `rest` (local use only) and `archive` (for the files that come with M1).
+
+- `.instruments() -> Batch`: the spot pairs that trade and the contracts of USD-M futures. `valid_from` of a contract is its listing
+  date, that of a spot pair the time of the snapshot. Left out without a word: what is not trading yet, and a spot pair in a break.
+  Left out with a warning: a type or a state that the package does not know, and a symbol that no id can hold. A symbol that cannot
+  be read is left out and is a gap. Without the funding information the perpetuals are left out, with a gap. A trading perpetual
+  that has no funding row is kept without a schedule, with a warning. `maintenance_tiers` is empty, and the fees are the standard
+  ones.
+- `.status() -> Batch`: one row of `venue_status`, item `system`, state `normal` or `maintenance`.
+
+**`SPOT_PER_SECOND`**
+
+The requests in a second to the spot host at most, a limit of the venue; `[http] requests_per_second` can only be lower in effect.
 
 ### crypto_quant.providers.synthetic
 
@@ -1737,17 +1762,8 @@ Once a provider is installed and allowed in your file, `crypto-quant providers t
 
 #### Data fetch
 
-M0c brings the first providers of real data. Binance gives the specifications of its instruments and the status of the venue. Deribit
-gives option chains and option trades. [Deribit](quickstart.md#deribit) stays off until you accept its terms.
-
-```python
-# planned: M0c - does not run yet
-from crypto_quant.providers.registry import build
-
-binance = build("binance", settings)
-snapshot = binance.instruments()  # a Batch of the table instruments
-status = binance.status()  # a Batch of the table venue_status
-```
+M0c brings the first providers of real data. [Binance](#crypto_quantprovidersbinance) already gives its instruments and status.
+Deribit gives option chains and option trades. [Deribit](quickstart.md#deribit) stays off until you accept its terms.
 
 A long download will first load one week, show the size of the whole, and refuse when the disk is too small. It continues where it
 stopped.

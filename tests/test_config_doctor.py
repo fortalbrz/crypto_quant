@@ -19,6 +19,7 @@ from crypto_quant.errors import ConfigError, ConfigMissingError
 from tests.config_samples import HTTP_TEXT, SAMPLE, SAMPLE_TEXT
 
 NOW = datetime(2026, 12, 24, 13, 5, 9, tzinfo=UTC)
+SHIPPED_ON = {"binance"}
 
 
 def fix(text, profile=SAMPLE_TEXT, schema=SAMPLE):
@@ -114,7 +115,12 @@ def test_the_profile_holds_the_inactive_value_of_every_protected_key(schema, pro
         "mode": "paper",
         "protective_stop": True,
     }
-    protected = _protected(schema, tomllib.loads(profile))
+    data = tomllib.loads(profile)
+    # The author ships these sources on (design 7.2); doctor still adds them switched off.
+    for name in SHIPPED_ON if schema is SCHEMA else ():
+        assert data["providers"][name]["enabled"] is True
+        data["providers"][name]["enabled"] = False
+    protected = _protected(schema, data)
     assert protected
     for name, value in protected:
         assert type(value) is type(inactive[name])
